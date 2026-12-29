@@ -1,0 +1,31 @@
+# Runtime state & secrets
+companion.json
+ip.txt
+clip_history.json
+archive_prefs.json
+autobackup_prefs.json
+.env
+*.log
+*.key
+*.keystore
+*.jks
+
+# Build & backup folders
+_build/
+_backup_before_fix/
+android_app/build*/
+android_clip/build*/
+bin/
+node_modules/
+.gradle/
+
+# Binary & compiled artifacts
+*.exe
+*.dll
+*.apk
+*.idsig
+*.dex
+*.jar
+*.class
+*.zip
+!android_app/libs/zxing-core-3.5.3.jar
