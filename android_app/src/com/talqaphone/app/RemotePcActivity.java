@@ -13,13 +13,17 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -32,6 +36,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -59,6 +65,7 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -136,6 +143,17 @@ public class RemotePcActivity extends Activity {
     private TextView headerSub;
     private TextView tabScreenBtn, tabPadBtn, tabCtrlBtn;
     private FrameLayout screenTabWrap;
+    private TextureView videoTextureView;
+    private volatile Surface videoSurface = null;
+    private volatile boolean h264Supported = true;
+    private volatile boolean h264Active = false;
+    private volatile int h264VideoW = 0, h264VideoH = 0;
+    private final Object codecLock = new Object();
+    private MediaCodec h264Codec = null;
+    private Thread h264OutThread = null;
+    private volatile boolean h264Running = false;
+    private volatile boolean h264NeedKey = true;
+    private long h264PtsUs = 0L;
     private LinearLayout padTabWrap;
     private ScrollView ctrlTabWrap;
     private RemoteScreenCanvas screenCanvas;
@@ -329,6 +347,7 @@ public class RemotePcActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         alive = false;
         streaming = false;
+        releaseH264Decoder();
         closePcInputWebSocket();
         mainHandler.removeCallbacks(autoHideDockTask);
     }
@@ -337,6 +356,7 @@ public class RemotePcActivity extends Activity {
     protected void onDestroy() {
         alive = false;
         streaming = false;
+        releaseH264Decoder();
         closePcInputWebSocket();
         mainHandler.removeCallbacksAndMessages(null);
         try { inputExec.shutdownNow(); } catch (Exception ignored) {}
@@ -525,9 +545,33 @@ public class RemotePcActivity extends Activity {
                     sq = 86;
                     fps = isRem ? 26 : 30;
                 }
-                writePcWsJson(String.format(Locale.US,
-                        "{\"type\":\"stream\",\"active\":true,\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d,\"fps\":%d}",
-                        w, q, sw, sq, fps));
+                if (h264Supported) {
+                    int hFps, hCq, hKbps, hGop;
+                    if (!isRem) {
+                        if (qualityMode == QUAL_HD) {
+                            hFps = 60; hCq = 20; hKbps = 6000; hGop = 60;
+                        } else if (qualityMode == QUAL_ECO) {
+                            hFps = 45; hCq = 28; hKbps = 1800; hGop = 60;
+                        } else {
+                            hFps = 60; hCq = 24; hKbps = 4000; hGop = 60;
+                        }
+                    } else {
+                        if (qualityMode == QUAL_HD) {
+                            hFps = 45; hCq = 23; hKbps = 3000; hGop = 45;
+                        } else if (qualityMode == QUAL_ECO) {
+                            hFps = 30; hCq = 31; hKbps = 950; hGop = 45;
+                        } else {
+                            hFps = 45; hCq = 27; hKbps = 1600; hGop = 45;
+                        }
+                    }
+                    writePcWsJson(String.format(Locale.US,
+                            "{\"type\":\"stream\",\"active\":true,\"codec\":\"h264\",\"fps\":%d,\"cq\":%d,\"maxKbps\":%d,\"gop\":%d,\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d}",
+                            hFps, hCq, hKbps, hGop, w, q, sw, sq));
+                } else {
+                    writePcWsJson(String.format(Locale.US,
+                            "{\"type\":\"stream\",\"active\":true,\"codec\":\"jpeg\",\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d,\"fps\":%d}",
+                            w, q, sw, sq, fps));
+                }
             }
         });
     }
@@ -602,19 +646,40 @@ public class RemotePcActivity extends Activity {
 
                             if (pktType == 0x01) {
                                 String ln = new String(payload, StandardCharsets.UTF_8);
-                                boolean hasCaret = false;
-                                try { hasCaret = new JSONObject(ln).optBoolean("caret", false); } catch (Exception ignored) {}
-                                if (hasCaret) {
-                                    mainHandler.post(new Runnable() {
-                                        @Override public void run() {
-                                            if (alive && activeTab == TAB_SCREEN) {
-                                                if (!keyboardOpen) showLiveKeyboard();
-                                                else if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+                                try {
+                                    JSONObject ev = new JSONObject(ln);
+                                    if (ev.has("video")) {
+                                        JSONObject v = ev.optJSONObject("video");
+                                        if (v != null && "h264".equals(v.optString("codec"))) {
+                                            final int vw = Math.max(320, v.optInt("w", 1440));
+                                            final int vh = Math.max(240, v.optInt("h", 900));
+                                            if (vw != h264VideoW || vh != h264VideoH) {
+                                                h264VideoW = vw;
+                                                h264VideoH = vh;
+                                                releaseH264Decoder();
                                             }
+                                            mainHandler.post(new Runnable() {
+                                                @Override public void run() {
+                                                    if (screenCanvas != null) screenCanvas.setVideoSize(vw, vh);
+                                                }
+                                            });
+                                        } else if (v != null && "jpeg".equals(v.optString("codec"))) {
+                                            releaseH264Decoder();
                                         }
-                                    });
-                                }
+                                    }
+                                    if (ev.optBoolean("caret", false) || "caret".equals(ev.optString("event", ""))) {
+                                        mainHandler.post(new Runnable() {
+                                            @Override public void run() {
+                                                if (alive && activeTab == TAB_SCREEN) {
+                                                    if (!keyboardOpen) showLiveKeyboard();
+                                                    else if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+                                                }
+                                            }
+                                        });
+                                    }
+                                } catch (Exception ignored) {}
                             } else if (pktType == 0x02) {
+                                if (h264Active) releaseH264Decoder();
                                 // ACK immediately so server pipelines next frame with 0ms idle gap!
                                 writePcWsJson("{\"type\":\"ack\"}");
                                 Bitmap bmpTmp = null;
@@ -630,12 +695,15 @@ public class RemotePcActivity extends Activity {
                                         }
                                     });
                                 }
+                            } else if (pktType == 0x03) {
+                                feedH264Packet(payload);
                             }
                         }
                     } catch (Exception ignored) {
                     } finally {
                         boolean wasStreaming = pcWsStreaming;
                         pcWsStreaming = false;
+                        releaseH264Decoder();
                         synchronized (wsLock) {
                             if (pcWs == sock) { pcWs = null; pcWsUrl = ""; }
                         }
@@ -648,6 +716,179 @@ public class RemotePcActivity extends Activity {
                 wsLoopRunning = false;
             }
         }, "TalqaPcWsInput").start();
+    }
+
+    private static byte[] extractNalByType(byte[] data, int off, int len, int targetType) {
+        int end = off + len;
+        int i = off;
+        while (i + 3 < end) {
+            int scLen = 0;
+            if (data[i] == 0 && data[i + 1] == 0) {
+                if (data[i + 2] == 1) scLen = 3;
+                else if (i + 4 < end && data[i + 2] == 0 && data[i + 3] == 1) scLen = 4;
+            }
+            if (scLen > 0) {
+                int nalType = data[i + scLen] & 0x1f;
+                int j = i + scLen;
+                while (j + 3 < end) {
+                    if (data[j] == 0 && data[j + 1] == 0 && (data[j + 2] == 1 || (j + 3 < end && data[j + 2] == 0 && data[j + 3] == 1))) {
+                        break;
+                    }
+                    j++;
+                }
+                int nalEnd = (j + 3 < end) ? j : end;
+                if (nalType == targetType) {
+                    byte[] out = new byte[nalEnd - i];
+                    System.arraycopy(data, i, out, 0, out.length);
+                    return out;
+                }
+                i = nalEnd;
+            } else {
+                i++;
+            }
+        }
+        return null;
+    }
+
+    private void releaseH264Decoder() {
+        synchronized (codecLock) {
+            h264Running = false;
+            h264NeedKey = true;
+            if (h264Codec != null) {
+                try { h264Codec.stop(); } catch (Exception ignored) {}
+                try { h264Codec.release(); } catch (Exception ignored) {}
+                h264Codec = null;
+            }
+            h264OutThread = null;
+        }
+        if (h264Active) {
+            h264Active = false;
+            mainHandler.post(new Runnable() {
+                @Override public void run() {
+                    if (videoTextureView != null) videoTextureView.setVisibility(View.GONE);
+                    if (screenCanvas != null) screenCanvas.invalidate();
+                }
+            });
+        }
+    }
+
+    private boolean startH264DecoderLocked(int w, int h, byte[] sps, byte[] pps) {
+        if (videoSurface == null || !videoSurface.isValid() || w <= 0 || h <= 0) return false;
+        try {
+            if (h264Codec != null) {
+                try { h264Codec.stop(); } catch (Exception ignored) {}
+                try { h264Codec.release(); } catch (Exception ignored) {}
+                h264Codec = null;
+            }
+            MediaFormat fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
+            if (sps != null) fmt.setByteBuffer("csd-0", ByteBuffer.wrap(sps));
+            if (pps != null) fmt.setByteBuffer("csd-1", ByteBuffer.wrap(pps));
+            fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Math.max(w * h, 512 * 1024));
+            if (Build.VERSION.SDK_INT >= 30) {
+                try { fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1); } catch (Exception ignored) {}
+            }
+            final MediaCodec codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            codec.configure(fmt, videoSurface, null, 0);
+            codec.start();
+            h264Codec = codec;
+            h264Running = true;
+            h264PtsUs = 0L;
+
+            h264OutThread = new Thread(new Runnable() {
+                @Override public void run() {
+                    MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                    boolean notifiedOnline = false;
+                    while (h264Running && alive) {
+                        try {
+                            int outIdx = codec.dequeueOutputBuffer(info, 16000L);
+                            if (outIdx >= 0) {
+                                codec.releaseOutputBuffer(outIdx, true);
+                                if (!notifiedOnline) {
+                                    notifiedOnline = true;
+                                    pcOnline = true;
+                                    mainHandler.post(new Runnable() {
+                                        @Override public void run() {
+                                            h264Active = true;
+                                            if (videoTextureView != null) videoTextureView.setVisibility(View.VISIBLE);
+                                            if (screenCanvas != null) {
+                                                screenCanvas.setVideoSize(h264VideoW > 0 ? h264VideoW : 1440, h264VideoH > 0 ? h264VideoH : 900);
+                                            }
+                                            showOnlineUi();
+                                        }
+                                    });
+                                }
+                            } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                                MediaFormat outFmt = codec.getOutputFormat();
+                                int cw = outFmt.getInteger(MediaFormat.KEY_WIDTH);
+                                int ch = outFmt.getInteger(MediaFormat.KEY_HEIGHT);
+                                if (outFmt.containsKey("crop-right") && outFmt.containsKey("crop-left")) {
+                                    cw = outFmt.getInteger("crop-right") - outFmt.getInteger("crop-left") + 1;
+                                }
+                                if (outFmt.containsKey("crop-bottom") && outFmt.containsKey("crop-top")) {
+                                    ch = outFmt.getInteger("crop-bottom") - outFmt.getInteger("crop-top") + 1;
+                                }
+                                final int fw = cw, fh = ch;
+                                if (fw > 0 && fh > 0) {
+                                    h264VideoW = fw;
+                                    h264VideoH = fh;
+                                    mainHandler.post(new Runnable() {
+                                        @Override public void run() {
+                                            if (screenCanvas != null) screenCanvas.setVideoSize(fw, fh);
+                                        }
+                                    });
+                                }
+                            }
+                        } catch (Exception e) {
+                            break;
+                        }
+                    }
+                }
+            }, "TalqaH264Out");
+            h264OutThread.setDaemon(true);
+            h264OutThread.start();
+            return true;
+        } catch (Exception e) {
+            releaseH264Decoder();
+            h264Supported = false;
+            sendStreamConfigToWs();
+            return false;
+        }
+    }
+
+    private void feedH264Packet(byte[] payload) {
+        if (payload == null || payload.length <= 5) return;
+        boolean isKey = (payload[0] & 0x01) != 0;
+        int nalLen = payload.length - 1;
+        synchronized (codecLock) {
+            if (videoSurface == null || !videoSurface.isValid()) return;
+            try {
+                if (h264Codec == null) {
+                    if (!isKey) return;
+                    byte[] sps = extractNalByType(payload, 1, nalLen, 7);
+                    byte[] pps = extractNalByType(payload, 1, nalLen, 8);
+                    int w = h264VideoW > 0 ? h264VideoW : 1440;
+                    int h = h264VideoH > 0 ? h264VideoH : 900;
+                    if (!startH264DecoderLocked(w, h, sps, pps)) return;
+                }
+                if (h264NeedKey && !isKey) return;
+                int inIdx = h264Codec.dequeueInputBuffer(8000L);
+                if (inIdx < 0) {
+                    if (!isKey) h264NeedKey = true;
+                    return;
+                }
+                ByteBuffer inBuf = h264Codec.getInputBuffer(inIdx);
+                if (inBuf == null) return;
+                inBuf.clear();
+                inBuf.put(payload, 1, nalLen);
+                h264PtsUs += 16667L;
+                h264Codec.queueInputBuffer(inIdx, 0, nalLen, h264PtsUs, isKey ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
+                if (isKey) h264NeedKey = false;
+            } catch (Exception e) {
+                releaseH264Decoder();
+                h264Supported = false;
+                sendStreamConfigToWs();
+            }
+        }
     }
 
     private boolean writePcWsJson(String jsonLine) {
@@ -996,6 +1237,35 @@ public class RemotePcActivity extends Activity {
         // 1) LIVE SCREEN TAB
         screenTabWrap = new FrameLayout(this);
         screenTabWrap.setBackgroundColor(Color.parseColor("#08080B"));
+
+        videoTextureView = new TextureView(this);
+        videoTextureView.setOpaque(false);
+        videoTextureView.setVisibility(View.GONE);
+        videoTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
+                videoSurface = new Surface(st);
+                h264NeedKey = true;
+                if (screenCanvas != null) screenCanvas.updateVideoTransform();
+            }
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
+                if (screenCanvas != null) screenCanvas.updateVideoTransform();
+            }
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                releaseH264Decoder();
+                if (videoSurface != null) {
+                    try { videoSurface.release(); } catch (Exception ignored) {}
+                    videoSurface = null;
+                }
+                return true;
+            }
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture st) {}
+        });
+        screenTabWrap.addView(videoTextureView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         screenCanvas = new RemoteScreenCanvas(this);
         screenCanvas.setKeepScreenOn(true);
         screenTabWrap.addView(screenCanvas, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2447,6 +2717,7 @@ public class RemotePcActivity extends Activity {
             startScreenLoop();
             scheduleDockAutoHide(3200L);
         } else {
+            releaseH264Decoder();
             sendStreamConfigToWs();
             streaming = false;
         }
@@ -3248,9 +3519,31 @@ public class RemotePcActivity extends Activity {
             invalidate();
         }
 
+        private int videoW = 0, videoH = 0;
+        private final Matrix videoMatrix = new Matrix();
+        private final RectF videoSrcRect = new RectF();
+        private final RectF videoDstRect = new RectF();
+
         void setFrame(Bitmap bmp) {
             this.frameBmp = bmp;
             invalidate();
+        }
+
+        void setVideoSize(int w, int h) {
+            this.videoW = w;
+            this.videoH = h;
+            updateVideoTransform();
+            invalidate();
+        }
+
+        void updateVideoTransform() {
+            computeLayoutAndSyncVideo();
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            computeLayoutAndSyncVideo();
         }
 
         void resetZoom() {
@@ -3315,17 +3608,21 @@ public class RemotePcActivity extends Activity {
             return new float[]{ nx, ny };
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            canvas.drawColor(Color.parseColor("#07080B"));
-            if (frameBmp == null || frameBmp.isRecycled()) return;
+        private boolean computeLayoutAndSyncVideo() {
             float vw = getWidth(), vh = getHeight();
-            float bw = frameBmp.getWidth(), bh = frameBmp.getHeight();
-            if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
+            float bw, bh;
+            if (h264Active && videoW > 0 && videoH > 0) {
+                bw = videoW;
+                bh = videoH;
+            } else if (frameBmp != null && !frameBmp.isRecycled()) {
+                bw = frameBmp.getWidth();
+                bh = frameBmp.getHeight();
+            } else {
+                return false;
+            }
+            if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return false;
 
             if (kbFocused && vh < vw * 0.45f) {
-                // Landscape + Keyboard open: fill full width cleanly and pan vertically onto the tapped field!
                 float dw = vw;
                 float dh = bh * (vw / bw);
                 float l = 0f;
@@ -3342,11 +3639,13 @@ public class RemotePcActivity extends Activity {
                     panX = 0f;
                     panY = Math.max(-maxPy, Math.min(maxPy, panY));
                 }
-                canvas.save();
-                canvas.translate(panX, panY);
-                canvas.drawBitmap(frameBmp, null, baseRect, bmpPaint);
-                canvas.restore();
-                return;
+                if (h264Active && videoTextureView != null) {
+                    videoSrcRect.set(0f, 0f, vw, vh);
+                    videoDstRect.set(baseRect.left + panX, baseRect.top + panY, baseRect.right + panX, baseRect.bottom + panY);
+                    videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
+                    videoTextureView.setTransform(videoMatrix);
+                }
+                return true;
             }
 
             float scale = Math.min(vw / bw, vh / bh);
@@ -3355,7 +3654,6 @@ public class RemotePcActivity extends Activity {
             baseRect.set(l, tTop, l + dw, tTop + dh);
 
             if (kbFocused) {
-                // Portrait + Keyboard open: gently zoom 1.45x onto the tapped field so it's big & crystal sharp!
                 zoom = Math.max(savedZoom, 1.45f);
                 float targetX = baseRect.left + kbFocusNx * baseRect.width();
                 float targetY = baseRect.top + kbFocusNy * baseRect.height();
@@ -3364,12 +3662,42 @@ public class RemotePcActivity extends Activity {
                 clampPan();
             }
 
-            canvas.save();
-            canvas.translate(baseRect.centerX() + panX, baseRect.centerY() + panY);
-            canvas.scale(zoom, zoom);
-            canvas.translate(-baseRect.centerX(), -baseRect.centerY());
-            canvas.drawBitmap(frameBmp, null, baseRect, bmpPaint);
-            canvas.restore();
+            if (h264Active && videoTextureView != null) {
+                float cx = baseRect.centerX() + panX;
+                float cy = baseRect.centerY() + panY;
+                float sw = baseRect.width() * zoom;
+                float sh = baseRect.height() * zoom;
+                videoSrcRect.set(0f, 0f, vw, vh);
+                videoDstRect.set(cx - sw * 0.5f, cy - sh * 0.5f, cx + sw * 0.5f, cy + sh * 0.5f);
+                videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
+                videoTextureView.setTransform(videoMatrix);
+            }
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (!h264Active) {
+                canvas.drawColor(Color.parseColor("#07080B"));
+            }
+            if (!computeLayoutAndSyncVideo()) return;
+
+            if (!h264Active && frameBmp != null && !frameBmp.isRecycled()) {
+                if (kbFocused && getHeight() < getWidth() * 0.45f) {
+                    canvas.save();
+                    canvas.translate(panX, panY);
+                    canvas.drawBitmap(frameBmp, null, baseRect, bmpPaint);
+                    canvas.restore();
+                } else {
+                    canvas.save();
+                    canvas.translate(baseRect.centerX() + panX, baseRect.centerY() + panY);
+                    canvas.scale(zoom, zoom);
+                    canvas.translate(-baseRect.centerX(), -baseRect.centerY());
+                    canvas.drawBitmap(frameBmp, null, baseRect, bmpPaint);
+                    canvas.restore();
+                }
+            }
 
             // Instant 0ms tactile tap ripple feedback!
             long rAge = SystemClock.uptimeMillis() - rippleStartMs;

@@ -8,7 +8,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const { execFile, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { createConnectionManager } = require('./connection_manager');
 const { createRemoteTunnelManager, upgradeToWsDuplex } = require('./remote_tunnel');
 
@@ -6430,7 +6430,7 @@ server.on('upgrade', async (req, socket) => {
     if (!ws) return;
 
     // Binary packet writer: [1-byte type][4-byte uint32BE len][payload]
-    // type 1 = JSON event, type 2 = raw JPEG frame
+    // type 1 = JSON event, type 2 = raw JPEG frame, type 3 = H.264 Annex-B AU [1B flags][NALs]
     const sendPacket = (pktType, payloadBuf) => {
       if (ws.destroyed || ws._closed) return false;
       try {
@@ -6440,6 +6440,49 @@ server.on('upgrade', async (req, socket) => {
         ws.write(Buffer.concat([hdr, payloadBuf]));
         return true;
       } catch (_) { return false; }
+    };
+
+    const findFfmpegForPcStream = () => {
+      if (global.__cachedPcFfmpegInfo !== undefined) return global.__cachedPcFfmpegInfo;
+      const candidates = [path.join(__dirname, 'ffmpeg.exe')];
+      try {
+        const capApps = path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'Apps');
+        if (fs.existsSync(capApps)) {
+          const dirs = fs.readdirSync(capApps).sort().reverse();
+          for (const d of dirs) {
+            const p = path.join(capApps, d, 'ffmpeg.exe');
+            if (fs.existsSync(p)) candidates.push(p);
+          }
+        }
+      } catch (_) {}
+      candidates.push(
+        'C:\\Program Files\\Wondershare\\Recoverit - Data Recovery\\ffmpeg.exe',
+        'C:\\Program Files\\Tenorshare\\Tenorshare 4DDiG\\ffmpeg.exe',
+        'ffmpeg'
+      );
+
+      let fallbackInfo = null;
+      for (const exe of candidates) {
+        if (exe !== 'ffmpeg' && !fs.existsSync(exe)) continue;
+        const cwd = exe === 'ffmpeg' ? __dirname : path.dirname(exe);
+        try {
+          const encOut = execFileSync(exe, ['-hide_banner', '-encoders'], { cwd, timeout: 3000, encoding: 'utf8', windowsHide: true });
+          const fltOut = execFileSync(exe, ['-hide_banner', '-filters'], { cwd, timeout: 3000, encoding: 'utf8', windowsHide: true });
+          const hasNvenc = encOut.includes('h264_nvenc');
+          const hasMf = encOut.includes('h264_mf');
+          const hasX264 = encOut.includes('libx264');
+          const hasDda = fltOut.includes('ddagrab');
+          if (!hasNvenc && !hasMf && !hasX264) continue;
+          const info = { exe, cwd, hasNvenc, hasMf, hasX264, hasDda };
+          if (hasDda && hasNvenc) {
+            global.__cachedPcFfmpegInfo = info;
+            return info;
+          }
+          if (!fallbackInfo) fallbackInfo = info;
+        } catch (_) {}
+      }
+      global.__cachedPcFfmpegInfo = fallbackInfo;
+      return fallbackInfo;
     };
 
     let streamCfg = { active: false, w: 680, q: 34, settleW: 1024, settleQ: 68, fps: 18 };
@@ -6454,14 +6497,36 @@ server.on('upgrade', async (req, socket) => {
     let pushing = false;
     let closed = false;
 
+    let useH264 = false;
+    let ffProc = null;
+    let ffKey = '';
+    let ffGen = 0;
+    let h264Failed = false;
+    let h264WaitingIdr = true;
+
+    const stopH264Proc = () => {
+      ffGen++;
+      ffKey = '';
+      h264WaitingIdr = true;
+      if (ffProc) {
+        const p = ffProc;
+        ffProc = null;
+        try { p.stdout && p.stdout.removeAllListeners(); } catch (_) {}
+        try { p.stderr && p.stderr.removeAllListeners(); } catch (_) {}
+        try { p.removeAllListeners(); } catch (_) {}
+        try { p.kill('SIGKILL'); } catch (_) {}
+      }
+    };
+
     const schedulePush = (delayMs) => {
-      if (closed || !streamCfg.active) return;
+      if (closed || !streamCfg.active || useH264) return;
       clearTimeout(pushTimer);
       pushTimer = setTimeout(() => { pushOneFrame(); }, Math.max(0, delayMs));
     };
 
     const kickPusher = (forceFresh = false) => {
       lastInputAt = Date.now();
+      if (useH264) return;
       settled = false;
       sameStreak = 0;
       if (forceFresh) lastHash = '';
@@ -6470,6 +6535,194 @@ server.on('upgrade', async (req, socket) => {
       }
     };
     activePcStreamKickFn = () => kickPusher(false);
+
+    const startH264Stream = async (cfg) => {
+      const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
+      const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 24));
+      const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4000));
+      const gop = Math.max(30, Math.min(120, parseInt(cfg.gop, 10) || fps));
+      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
+      if (ffProc && ffKey === nextKey) return;
+
+      const ffInfo = findFfmpegForPcStream();
+      if (!ffInfo) {
+        h264Failed = true;
+        useH264 = false;
+        sendPacket(0x01, Buffer.from('{"video":{"codec":"jpeg"}}', 'utf8'));
+        kickPusher(true);
+        return;
+      }
+
+      stopH264Proc();
+      clearTimeout(pushTimer);
+      const myGen = ++ffGen;
+
+      let sw = 1440, sh = 900;
+      try {
+        const infoResp = await sendPcRemoteCmd('INFO', 1500);
+        if (infoResp && infoResp.startsWith('OK|')) {
+          const ps = infoResp.split('|');
+          const rw = parseInt(ps[1], 10);
+          const rh = parseInt(ps[2], 10);
+          if (rw >= 320 && rh >= 240) {
+            sw = rw & ~1;
+            sh = rh & ~1;
+          }
+        }
+      } catch (_) {}
+      if (closed || !streamCfg.active || !useH264 || myGen !== ffGen) return;
+
+      let args;
+      if (ffInfo.hasDda && ffInfo.hasNvenc) {
+        args = [
+          '-hide_banner', '-loglevel', 'warning',
+          '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1`,
+          '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
+          '-zerolatency', '1', '-rc', 'vbr', '-cq', String(cq), '-b:v', '0',
+          '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(400, Math.round(maxKbps / 4))}k`,
+          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
+          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
+          '-f', 'h264', 'pipe:1'
+        ];
+      } else if (ffInfo.hasX264) {
+        args = [
+          '-hide_banner', '-loglevel', 'warning',
+          '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
+          '-vf', 'format=yuv420p',
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(400, Math.round(maxKbps / 3))}k`,
+          '-g', String(gop), '-bf', '0',
+          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
+          '-f', 'h264', 'pipe:1'
+        ];
+      } else {
+        args = [
+          '-hide_banner', '-loglevel', 'warning',
+          '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
+          '-vf', 'format=nv12',
+          '-c:v', 'h264_mf', '-rate_control', 'cbr', '-b:v', `${maxKbps}k`, '-g', String(gop),
+          '-f', 'h264', 'pipe:1'
+        ];
+      }
+
+      ffKey = nextKey;
+      h264WaitingIdr = true;
+      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: sw, h: sh, fps } }), 'utf8'));
+
+      const proc = spawn(ffInfo.exe, args, {
+        cwd: ffInfo.cwd,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      ffProc = proc;
+
+      let acc = Buffer.alloc(0);
+      let cachedSps = null;
+      let cachedPps = null;
+      let gotFirstFrame = false;
+      let idleFlushTimer = null;
+
+      const findStartCode = (buf, fromIdx) => {
+        const limit = buf.length - 3;
+        for (let i = fromIdx; i <= limit; i++) {
+          if (buf[i] === 0 && buf[i + 1] === 0) {
+            if (buf[i + 2] === 1) return { idx: i, scLen: 3 };
+            if (i + 3 < buf.length && buf[i + 2] === 0 && buf[i + 3] === 1) return { idx: i, scLen: 4 };
+          }
+        }
+        return null;
+      };
+
+      const emitNalUnit = (nalBuf, scLen) => {
+        if (nalBuf.length <= scLen) return;
+        const nalType = nalBuf[scLen] & 0x1f;
+        if (nalType === 7) {
+          cachedSps = nalBuf;
+          return;
+        }
+        if (nalType === 8) {
+          cachedPps = nalBuf;
+          return;
+        }
+        if (nalType === 6 || nalType === 9 || nalType === 12) return;
+        if (nalType === 5) {
+          gotFirstFrame = true;
+          h264WaitingIdr = false;
+          const parts = [Buffer.from([0x03])];
+          if (cachedSps) parts.push(cachedSps);
+          if (cachedPps) parts.push(cachedPps);
+          parts.push(nalBuf);
+          sendPacket(0x03, Buffer.concat(parts));
+          return;
+        }
+        if (nalType === 1) {
+          const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
+          if (qBytes > 256 * 1024) {
+            h264WaitingIdr = true;
+            return;
+          }
+          if (!h264WaitingIdr) {
+            sendPacket(0x03, Buffer.concat([Buffer.from([0x00]), nalBuf]));
+          }
+        }
+      };
+
+      const drainAnnexB = (flushTrailing) => {
+        if (closed || myGen !== ffGen) return;
+        let first = findStartCode(acc, 0);
+        if (!first) {
+          if (acc.length > 512 * 1024) acc = Buffer.alloc(0);
+          return;
+        }
+        if (first.idx > 0) acc = acc.subarray(first.idx);
+        while (true) {
+          const cur = findStartCode(acc, 0);
+          if (!cur) break;
+          const next = findStartCode(acc, cur.scLen);
+          if (!next) {
+            if (flushTrailing && acc.length > cur.scLen) {
+              const nt = acc[cur.scLen] & 0x1f;
+              if (nt === 1 || nt === 5) {
+                emitNalUnit(acc, cur.scLen);
+                acc = Buffer.alloc(0);
+              }
+            }
+            break;
+          }
+          const nal = acc.subarray(0, next.idx);
+          acc = acc.subarray(next.idx);
+          emitNalUnit(nal, cur.scLen);
+        }
+      };
+
+      proc.stdout.on('data', (chunk) => {
+        if (closed || myGen !== ffGen) return;
+        acc = acc.length === 0 ? chunk : Buffer.concat([acc, chunk]);
+        drainAnnexB(false);
+        clearTimeout(idleFlushTimer);
+        if (acc.length > 4) {
+          idleFlushTimer = setTimeout(() => drainAnnexB(true), 6);
+        }
+      });
+
+      proc.stderr.on('data', () => {});
+
+      const onProcGone = () => {
+        clearTimeout(idleFlushTimer);
+        if (ffProc === proc) {
+          ffProc = null;
+          ffKey = '';
+        }
+        if (!closed && myGen === ffGen && streamCfg.active && useH264 && !gotFirstFrame) {
+          h264Failed = true;
+          useH264 = false;
+          sendPacket(0x01, Buffer.from('{"video":{"codec":"jpeg"}}', 'utf8'));
+          kickPusher(true);
+        }
+      };
+      proc.on('error', onProcGone);
+      proc.on('exit', onProcGone);
+    };
 
     const pushOneFrame = async () => {
       if (closed || !streamCfg.active || pushing) return;
@@ -6564,16 +6817,28 @@ server.on('upgrade', async (req, socket) => {
             const nq = Math.max(25, Math.min(92, parseInt(obj.q, 10) || 36));
             const sw = obj.settleW ? Math.max(360, Math.min(1920, parseInt(obj.settleW, 10) || 1120)) : 0;
             const sq = obj.settleQ ? Math.max(25, Math.min(92, parseInt(obj.settleQ, 10) || 72)) : 0;
-            const nfps = Math.max(4, Math.min(30, parseInt(obj.fps, 10) || 24));
+            const nfps = Math.max(4, Math.min(60, parseInt(obj.fps, 10) || 24));
             const changed = (nw !== streamCfg.w || nq !== streamCfg.q || sw !== streamCfg.settleW || !streamCfg.active);
             streamCfg = { active: obj.active !== false, w: nw, q: nq, settleW: sw, settleQ: sq, fps: nfps };
-            if (streamCfg.active) kickPusher(changed);
+            if (!streamCfg.active) {
+              stopH264Proc();
+              useH264 = false;
+              clearTimeout(pushTimer);
+            } else if (obj.codec === 'h264' && !h264Failed) {
+              useH264 = true;
+              clearTimeout(pushTimer);
+              startH264Stream(obj);
+            } else {
+              stopH264Proc();
+              useH264 = false;
+              kickPusher(changed);
+            }
             continue;
           }
           execPcRemoteInputObj(obj).then((resObj) => {
             kickPusher(false);
             if (resObj && resObj.caret && !closed) {
-              sendPacket(0x01, Buffer.from('{"event":"caret"}', 'utf8'));
+              sendPacket(0x01, Buffer.from('{"event":"caret","caret":true}', 'utf8'));
             }
           }).catch(() => {});
         } catch (_) {}
@@ -6583,6 +6848,8 @@ server.on('upgrade', async (req, socket) => {
     const cleanupWs = () => {
       closed = true;
       streamCfg.active = false;
+      useH264 = false;
+      stopH264Proc();
       clearTimeout(pushTimer);
     };
     ws.on('close', cleanupWs);
