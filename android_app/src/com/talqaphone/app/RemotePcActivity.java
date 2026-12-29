@@ -480,27 +480,31 @@ public class RemotePcActivity extends Activity {
                     q = 62;
                     sw = 1520;
                     sq = 82;
-                    fps = 24;
+                    fps = 26;
                 } else if (curZoom >= 1.25f || kbFoc) {
                     w = 1600;
                     q = isRem ? 84 : 90;
-                    fps = 22;
+                    sw = 1600;
+                    sq = isRem ? 84 : 90;
+                    fps = isRem ? 26 : 30;
                 } else if (qualityMode == QUAL_HD) {
                     w = 1600;
                     q = isRem ? 82 : 88;
-                    fps = 22;
+                    sw = 1600;
+                    sq = isRem ? 82 : 88;
+                    fps = isRem ? 26 : 30;
                 } else if (qualityMode == QUAL_ECO) {
                     w = 1080;
                     q = 60;
                     sw = 1360;
                     sq = 76;
-                    fps = 22;
+                    fps = 24;
                 } else {
                     w = isRem ? 1360 : 1440;
                     q = isRem ? 74 : 80;
                     sw = 1600;
                     sq = 86;
-                    fps = 26;
+                    fps = isRem ? 26 : 30;
                 }
                 writePcWsJson(String.format(Locale.US,
                         "{\"type\":\"stream\",\"active\":true,\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d,\"fps\":%d}",
@@ -1634,16 +1638,14 @@ public class RemotePcActivity extends Activity {
                         long now = SystemClock.uptimeMillis();
                         float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
                         float dpMove = accScroll / dens;
-                        if (Math.abs(dpMove) >= 1.2f && now - lastSendTs >= 16L) {
-                            int delta = Math.round(dpMove * 4.0f);
-                            if (delta > 240) delta = 240;
-                            if (delta < -240) delta = -240;
-                            if (delta != 0) {
-                                accScroll -= (delta / 4.0f) * dens;
-                                lastSendTs = now;
-                                notifyUserActivity();
-                                sendCoalescedScroll(delta);
-                            }
+                        int delta = Math.round(dpMove * 4.5f);
+                        if (Math.abs(delta) >= 24 && now - lastSendTs >= 24L) {
+                            if (delta > 180) delta = 180;
+                            if (delta < -180) delta = -180;
+                            accScroll -= (delta / 4.5f) * dens;
+                            lastSendTs = now;
+                            notifyUserActivity();
+                            sendCoalescedScroll(delta);
                         }
                         return true;
                     }
@@ -3053,16 +3055,14 @@ public class RemotePcActivity extends Activity {
                             long now = SystemClock.uptimeMillis();
                             float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
                             float dpMove = twoAccScroll / dens;
-                            if (Math.abs(dpMove) >= 1.2f && now - lastScrollSendTs >= 16L) {
-                                int delta = Math.round(dpMove * 4.2f);
-                                if (delta > 240) delta = 240;
-                                if (delta < -240) delta = -240;
-                                if (delta != 0) {
-                                    twoAccScroll -= (delta / 4.2f) * dens;
-                                    lastScrollSendTs = now;
-                                    notifyUserActivity();
-                                    sendCoalescedScroll(delta);
-                                }
+                            int delta = Math.round(dpMove * 4.5f);
+                            if (Math.abs(delta) >= 24 && now - lastScrollSendTs >= 24L) {
+                                if (delta > 180) delta = 180;
+                                if (delta < -180) delta = -180;
+                                twoAccScroll -= (delta / 4.5f) * dens;
+                                lastScrollSendTs = now;
+                                notifyUserActivity();
+                                sendCoalescedScroll(delta);
                             }
                             return true;
                         }

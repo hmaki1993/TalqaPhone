@@ -6469,22 +6469,28 @@ server.on('upgrade', async (req, socket) => {
         schedulePush(0);
       }
     };
-    activePcStreamKickFn = () => kickPusher(true);
+    activePcStreamKickFn = () => kickPusher(false);
 
     const pushOneFrame = async () => {
       if (closed || !streamCfg.active || pushing) return;
-      const activeNow = (Date.now() - lastInputAt) < 750;
-      const maxFlight = activeNow ? 4 : 1;
+      const nowMs = Date.now();
+      const activeNow = (nowMs - lastInputAt) < 750;
+      const inMotion = (nowMs - lastInputAt) < 420;
+      const maxFlight = activeNow ? 3 : 1;
       if (inFlight >= maxFlight) {
-        if (Date.now() - lastSentAt > 1800) inFlight = 0;
+        if (nowMs - lastSentAt > 1800) inFlight = 0;
         else { schedulePush(8); return; }
       }
       pushing = true;
       const t0 = Date.now();
       try {
-        const wantSettle = (!settled && sameStreak >= 2 && streamCfg.settleW > streamCfg.w && (Date.now() - lastInputAt) >= 260);
-        const reqW = wantSettle ? streamCfg.settleW : streamCfg.w;
-        const reqQ = wantSettle ? streamCfg.settleQ : streamCfg.q;
+        const fullW = Math.max(streamCfg.w, streamCfg.settleW || 0);
+        const fullQ = Math.max(streamCfg.q, streamCfg.settleQ || 0);
+        const wantSettle = (!inMotion && !settled && sameStreak >= 1 && (nowMs - lastInputAt) >= 240 && fullW > 0);
+        const motionW = Math.min(streamCfg.w, avgAckRttMs > 180 ? 780 : 960);
+        const motionQ = Math.min(streamCfg.q, avgAckRttMs > 180 ? 44 : 54);
+        const reqW = wantSettle ? fullW : (inMotion ? motionW : streamCfg.w);
+        const reqQ = wantSettle ? fullQ : (inMotion ? motionQ : streamCfg.q);
         const reqHash = wantSettle ? '' : lastHash;
 
         const r = await sendPcRemoteCmd(`SCREEN_MEM|${reqW}|${reqQ}|${reqHash}`, 3500);
@@ -6501,9 +6507,12 @@ server.on('upgrade', async (req, socket) => {
               lastHash = hash;
               if (wantSettle) {
                 settled = true;
+              } else if (inMotion) {
+                sameStreak = 0;
+                settled = false;
               } else {
                 sameStreak = 0;
-                settled = !(streamCfg.settleW > streamCfg.w);
+                settled = !(fullW > streamCfg.w || fullQ > streamCfg.q);
               }
               inFlight++;
               lastSentAt = Date.now();
@@ -6514,11 +6523,11 @@ server.on('upgrade', async (req, socket) => {
       } catch (_) {
       } finally {
         pushing = false;
-        if (!closed && streamCfg.active && inFlight < (Date.now() - lastInputAt < 750 ? 3 : 1)) {
+        const act2 = (Date.now() - lastInputAt) < 750;
+        if (!closed && streamCfg.active && inFlight < (act2 ? 3 : 1)) {
           const elapsed = Date.now() - t0;
-          const act2 = (Date.now() - lastInputAt) < 750;
           let targetGap;
-          if (act2) targetGap = Math.round(1000 / Math.max(18, Math.min(30, streamCfg.fps || 28)));
+          if (act2) targetGap = Math.round(1000 / Math.max(20, Math.min(30, streamCfg.fps || 28)));
           else if (sameStreak >= 5) targetGap = 220;
           else if (sameStreak >= 2) targetGap = 70;
           else targetGap = Math.round(1000 / Math.max(12, Math.min(24, streamCfg.fps || 20)));
