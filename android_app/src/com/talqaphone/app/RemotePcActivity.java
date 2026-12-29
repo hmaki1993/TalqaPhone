@@ -100,6 +100,7 @@ public class RemotePcActivity extends Activity {
     private boolean dockVisible = true;
     private boolean keyboardOpen = false;
     private int lastInsetTop = 0, lastInsetBottom = 0;
+    private int lastInsetLeft = 0, lastInsetRight = 0;
     private int currentImeHeight = 0;
     private float lastTapNormX = 0.5f, lastTapNormY = 0.5f;
 
@@ -153,7 +154,13 @@ public class RemotePcActivity extends Activity {
     private FrameLayout keyboardBar;
     private LinearLayout kbMiniPill;
     private LinearLayout kbExpandedWrap;
+    private LinearLayout kbPreviewBar;
+    private HorizontalScrollView kbPreviewScroll;
+    private TextView kbPreviewTxt;
+    private android.widget.ImageView miniPreviewBtn;
     private boolean kbKeysExpanded = false;
+    private boolean kbPeekScreen = false;
+    private final StringBuilder liveTypedPreview = new StringBuilder();
     private LiveKeyEditText liveKeyInput;
     private TextView macInfoTxt;
     private EditText openUrlInput;
@@ -774,6 +781,40 @@ public class RemotePcActivity extends Activity {
         super.onBackPressed();
     }
 
+    private void applyTabWindowBackdrop() {
+        boolean screenTab = (activeTab == TAB_SCREEN);
+        int bgCol = screenTab ? Color.parseColor("#08080B") : pal.bg;
+        if (rootLayout != null) {
+            rootLayout.setBackgroundColor(bgCol);
+        }
+        android.view.Window w = getWindow();
+        if (w == null) return;
+        try {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bgCol));
+        } catch (Exception ignored) {}
+        if (!screenTab) {
+            TalqaTheme.applyWindowBars(this, pal);
+            return;
+        }
+        w.setStatusBarColor(bgCol);
+        w.setNavigationBarColor(bgCol);
+        View decor = w.getDecorView();
+        if (decor == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController ctrl = decor.getWindowInsetsController();
+            if (ctrl != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(0, mask);
+            }
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            int flags = decor.getSystemUiVisibility();
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
     private void applyOrientationChrome() {
         boolean fullScreen = isLandscape && activeTab == TAB_SCREEN;
         if (landRotPill != null) landRotPill.setVisibility(fullScreen ? View.VISIBLE : View.GONE);
@@ -813,6 +854,8 @@ public class RemotePcActivity extends Activity {
                 decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
             }
         } catch (Exception ignored) {}
+        applyTabWindowBackdrop();
+        updateKeyboardBarLayout();
     }
 
     private void onImeHeightChanged(int newImePx) {
@@ -908,6 +951,17 @@ public class RemotePcActivity extends Activity {
                 public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                     int sysTop = insets.getSystemWindowInsetTop();
                     int sysBot = insets.getSystemWindowInsetBottom();
+                    int sysLeft = insets.getSystemWindowInsetLeft();
+                    int sysRight = insets.getSystemWindowInsetRight();
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        android.view.DisplayCutout dc = insets.getDisplayCutout();
+                        if (dc != null) {
+                            sysLeft = Math.max(sysLeft, dc.getSafeInsetLeft());
+                            sysRight = Math.max(sysRight, dc.getSafeInsetRight());
+                        }
+                    }
+                    lastInsetLeft = sysLeft;
+                    lastInsetRight = sysRight;
                     if (sysTop > 0) lastInsetTop = sysTop;
                     if (!isLandscape && sysBot > 0 && sysBot < dp(90)) lastInsetBottom = sysBot;
                     int imePx = 0;
@@ -1248,25 +1302,47 @@ public class RemotePcActivity extends Activity {
         topMenuOverlay.addView(topMenuCard, mcLp);
         body.addView(topMenuOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ─── Ultra-Simple Floating iOS Keyboard Shortcuts Pill (Tap ⌘ to Expand Glass Keycaps!) ───
+        // ─── Always-Dark Obsidian Floating Keyboard Bar + Landscape Live Typing Preview ───
         keyboardBar = new FrameLayout(this);
         keyboardBar.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) keyboardBar.setElevation(dp(18));
 
-        // Collapsed Mini-Pill: [ ⌘ | ⌄ ] tucked cleanly at bottom-right above the keyboard
+        int kbGlassBg = Color.parseColor("#F2111217");
+        int kbGlassLine = Color.parseColor("#2AFFFFFF");
+        int kbChipBg = Color.parseColor("#222530");
+        int kbTextStrong = Color.parseColor("#FAFAFA");
+        int kbTextSoft = Color.parseColor("#B8BCC8");
+        int kbAccentBg = Color.parseColor("#E50914");
+        int kbRipple = Color.parseColor("#28FFFFFF");
+
+        // 1) Collapsed Mini-Pill: [ (⌨ when peeking) | ⌘ | ⌄ ] tucked cleanly at bottom-right above keyboard
         kbMiniPill = new LinearLayout(this);
         kbMiniPill.setOrientation(LinearLayout.HORIZONTAL);
         kbMiniPill.setGravity(Gravity.CENTER_VERTICAL);
         kbMiniPill.setPadding(dp(5), dp(4), dp(5), dp(4));
-        kbMiniPill.setBackground(TalqaTheme.strokeCard(this, glassPanelBg, pal.line, 99));
+        kbMiniPill.setBackground(TalqaTheme.strokeCard(this, kbGlassBg, kbGlassLine, 99));
         if (Build.VERSION.SDK_INT >= 21) kbMiniPill.setElevation(dp(12));
 
-        android.widget.ImageView openKeysBtn = makeGlassIconBtn("command", 30, 15, pal.textStrong, pal.surface2, 0, new View.OnClickListener() {
+        miniPreviewBtn = makeGlassIconBtn("keyboard", 30, 15, Color.WHITE, kbAccentBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                kbPeekScreen = false;
+                updateKeyboardBarLayout();
+            }
+        });
+        miniPreviewBtn.setVisibility(View.GONE);
+        ((LinearLayout.LayoutParams) miniPreviewBtn.getLayoutParams()).setMarginEnd(dp(4));
+        kbMiniPill.addView(miniPreviewBtn);
+
+        android.widget.ImageView openKeysBtn = makeGlassIconBtn("command", 30, 15, kbTextStrong, kbChipBg, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { setKbKeysExpanded(true); }
         });
         kbMiniPill.addView(openKeysBtn);
-        kbMiniPill.addView(makeHairlineSep(16));
-        android.widget.ImageView miniHideKbBtn = makeGlassIconBtn("down", 30, 15, pal.textSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
+
+        View miniSep = makeHairlineSep(16);
+        miniSep.setBackgroundColor(Color.parseColor("#26FFFFFF"));
+        kbMiniPill.addView(miniSep);
+
+        android.widget.ImageView miniHideKbBtn = makeGlassIconBtn("down", 30, 15, kbTextSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { hideLiveKeyboard(); }
         });
         kbMiniPill.addView(miniHideKbBtn);
@@ -1278,12 +1354,86 @@ public class RemotePcActivity extends Activity {
         kmpLp.rightMargin = dp(6);
         keyboardBar.addView(kbMiniPill, kmpLp);
 
-        // Expanded Floating iOS Liquid-Glass Keycaps Capsule (100% Responsive Full-Fit, ZERO Clipping!)
+        // 2) Landscape Live Typing Preview Bar: shows live text above keyboard + [↵] + [👁] + [⌘] + [⌄]
+        kbPreviewBar = new LinearLayout(this);
+        kbPreviewBar.setOrientation(LinearLayout.HORIZONTAL);
+        kbPreviewBar.setGravity(Gravity.CENTER_VERTICAL);
+        kbPreviewBar.setPadding(dp(10), dp(4), dp(5), dp(4));
+        kbPreviewBar.setBackground(TalqaTheme.strokeCard(this, kbGlassBg, kbGlassLine, 99));
+        kbPreviewBar.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 21) kbPreviewBar.setElevation(dp(14));
+
+        View previewDot = new View(this);
+        GradientDrawable dotGd = new GradientDrawable();
+        dotGd.setShape(GradientDrawable.OVAL);
+        dotGd.setColor(kbAccentBg);
+        previewDot.setBackground(dotGd);
+        LinearLayout.LayoutParams pdLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        pdLp.setMarginEnd(dp(8));
+        kbPreviewBar.addView(previewDot, pdLp);
+
+        kbPreviewScroll = new HorizontalScrollView(this);
+        kbPreviewScroll.setHorizontalScrollBarEnabled(false);
+        kbPreviewScroll.setFillViewport(true);
+        kbPreviewTxt = new TextView(this);
+        kbPreviewTxt.setTextSize(14.5f);
+        kbPreviewTxt.setTextColor(kbTextStrong);
+        kbPreviewTxt.setHint(t("Type here — live on PC...", "\u0627\u0643\u062a\u0628 \u0647\u0646\u0627 \u2014 \u0628\u064a\u0638\u0647\u0631 \u0645\u0628\u0627\u0634\u0631\u0629 \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631..."));
+        kbPreviewTxt.setHintTextColor(Color.parseColor("#8A8F9E"));
+        kbPreviewTxt.setSingleLine(true);
+        kbPreviewTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        if (Build.VERSION.SDK_INT >= 17) kbPreviewTxt.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        kbPreviewTxt.setGravity(Gravity.CENTER_VERTICAL);
+        kbPreviewTxt.setPadding(dp(2), dp(5), dp(6), dp(5));
+        kbPreviewScroll.addView(kbPreviewTxt, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        kbPreviewBar.addView(kbPreviewScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.ImageView prevEnterBtn = makeGlassIconBtn("enter", 30, 15, Color.WHITE, kbAccentBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                notifyUserActivity();
+                sendKey("enter");
+                clearLivePreview();
+            }
+        });
+        ((LinearLayout.LayoutParams) prevEnterBtn.getLayoutParams()).setMarginStart(dp(4));
+        kbPreviewBar.addView(prevEnterBtn);
+
+        android.widget.ImageView prevPeekBtn = makeGlassIconBtn("eye", 30, 15, kbTextSoft, kbChipBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                kbPeekScreen = true;
+                updateKeyboardBarLayout();
+            }
+        });
+        ((LinearLayout.LayoutParams) prevPeekBtn.getLayoutParams()).setMarginStart(dp(4));
+        kbPreviewBar.addView(prevPeekBtn);
+
+        android.widget.ImageView prevCmdBtn = makeGlassIconBtn("command", 30, 15, kbTextStrong, kbChipBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) { setKbKeysExpanded(true); }
+        });
+        ((LinearLayout.LayoutParams) prevCmdBtn.getLayoutParams()).setMarginStart(dp(4));
+        kbPreviewBar.addView(prevCmdBtn);
+
+        android.widget.ImageView prevHideBtn = makeGlassIconBtn("down", 28, 14, kbTextSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) { hideLiveKeyboard(); }
+        });
+        ((LinearLayout.LayoutParams) prevHideBtn.getLayoutParams()).setMarginStart(dp(2));
+        kbPreviewBar.addView(prevHideBtn);
+
+        FrameLayout.LayoutParams kpbLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        kpbLp.bottomMargin = dp(4);
+        kpbLp.leftMargin = dp(8);
+        kpbLp.rightMargin = dp(8);
+        keyboardBar.addView(kbPreviewBar, kpbLp);
+
+        // 3) Expanded Floating Obsidian Liquid-Glass Keycaps Capsule (100% Responsive Full-Fit, ZERO Clipping!)
         kbExpandedWrap = new LinearLayout(this);
         kbExpandedWrap.setOrientation(LinearLayout.HORIZONTAL);
         kbExpandedWrap.setGravity(Gravity.CENTER_VERTICAL);
         kbExpandedWrap.setPadding(dp(5), dp(4), dp(5), dp(4));
-        kbExpandedWrap.setBackground(TalqaTheme.strokeCard(this, glassPanelBg, pal.line, 99));
+        kbExpandedWrap.setBackground(TalqaTheme.strokeCard(this, kbGlassBg, kbGlassLine, 99));
         kbExpandedWrap.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) kbExpandedWrap.setElevation(dp(14));
 
@@ -1293,13 +1443,13 @@ public class RemotePcActivity extends Activity {
         for (final String[] k : quickKeys) {
             TextView kb = new TextView(this);
             kb.setText(k[0]);
-            kb.setTextColor(pal.textStrong);
+            kb.setTextColor(kbTextStrong);
             kb.setTextSize(10.5f);
             kb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             kb.setGravity(Gravity.CENTER);
             kb.setSingleLine(true);
             kb.setPadding(dp(2), dp(6), dp(2), dp(6));
-            kb.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.surface2, 99), pal.ripple));
+            kb.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, kbChipBg, 99), kbRipple));
             kb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     notifyUserActivity();
@@ -1311,24 +1461,24 @@ public class RemotePcActivity extends Activity {
             kbExpandedWrap.addView(kb, klp);
         }
 
-        android.widget.ImageView bsBtn = makeGlassIconBtn("backspace", 28, 14, pal.textStrong, pal.surface2, 0, new View.OnClickListener() {
-            @Override public void onClick(View v) { notifyUserActivity(); sendKey("backspace"); }
+        android.widget.ImageView bsBtn = makeGlassIconBtn("backspace", 28, 14, kbTextStrong, kbChipBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) { notifyUserActivity(); sendKey("backspace"); appendLivePreview(1, ""); }
         });
         ((LinearLayout.LayoutParams) bsBtn.getLayoutParams()).setMargins(dp(2), 0, dp(2), 0);
         kbExpandedWrap.addView(bsBtn);
 
-        android.widget.ImageView entBtn = makeGlassIconBtn("enter", 28, 14, pal.textStrong, pal.surface2, 0, new View.OnClickListener() {
-            @Override public void onClick(View v) { notifyUserActivity(); sendKey("enter"); }
+        android.widget.ImageView entBtn = makeGlassIconBtn("enter", 28, 14, kbTextStrong, kbChipBg, 0, new View.OnClickListener() {
+            @Override public void onClick(View v) { notifyUserActivity(); sendKey("enter"); clearLivePreview(); }
         });
         ((LinearLayout.LayoutParams) entBtn.getLayoutParams()).setMargins(dp(1), 0, dp(2), 0);
         kbExpandedWrap.addView(entBtn);
 
-        android.widget.ImageView collapseKbKeysBtn = makeGlassIconBtn("close", 28, 13, pal.textSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
+        android.widget.ImageView collapseKbKeysBtn = makeGlassIconBtn("close", 28, 13, kbTextSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { setKbKeysExpanded(false); }
         });
         kbExpandedWrap.addView(collapseKbKeysBtn);
 
-        android.widget.ImageView hideKbBtn = makeGlassIconBtn("down", 28, 13, Color.WHITE, pal.accentBg, 0, new View.OnClickListener() {
+        android.widget.ImageView hideKbBtn = makeGlassIconBtn("down", 28, 13, Color.WHITE, kbAccentBg, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { hideLiveKeyboard(); }
         });
         ((LinearLayout.LayoutParams) hideKbBtn.getLayoutParams()).setMargins(dp(2), 0, dp(1), 0);
@@ -1347,31 +1497,118 @@ public class RemotePcActivity extends Activity {
         setContentView(rootLayout);
     }
 
-    private void setKbKeysExpanded(boolean expanded) {
-        kbKeysExpanded = expanded;
-        if (kbMiniPill == null || kbExpandedWrap == null) return;
+    private void updateKeyboardBarLayout() {
+        if (keyboardBar == null || kbMiniPill == null || kbExpandedWrap == null || kbPreviewBar == null) return;
+        int safeL = isLandscape ? Math.max(dp(8), lastInsetLeft + dp(4)) : dp(8);
+        int safeR = isLandscape ? Math.max(dp(8), lastInsetRight + dp(4)) : dp(8);
+        if (kbPreviewBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) kbPreviewBar.getLayoutParams();
+            if (lp.leftMargin != safeL || lp.rightMargin != safeR) {
+                lp.leftMargin = safeL;
+                lp.rightMargin = safeR;
+                kbPreviewBar.setLayoutParams(lp);
+            }
+        }
+        if (kbExpandedWrap.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) kbExpandedWrap.getLayoutParams();
+            if (lp.leftMargin != safeL || lp.rightMargin != safeR) {
+                lp.leftMargin = safeL;
+                lp.rightMargin = safeR;
+                kbExpandedWrap.setLayoutParams(lp);
+            }
+        }
+        if (kbMiniPill.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) kbMiniPill.getLayoutParams();
+            int mr = Math.max(dp(6), safeR);
+            if (lp.rightMargin != mr) {
+                lp.rightMargin = mr;
+                kbMiniPill.setLayoutParams(lp);
+            }
+        }
+        if (miniPreviewBtn != null) {
+            miniPreviewBtn.setVisibility((isLandscape && kbPeekScreen) ? View.VISIBLE : View.GONE);
+        }
+
         kbMiniPill.animate().cancel();
         kbExpandedWrap.animate().cancel();
-        if (expanded) {
+        kbPreviewBar.animate().cancel();
+        if (kbKeysExpanded) {
             kbMiniPill.setVisibility(View.GONE);
+            kbPreviewBar.setVisibility(View.GONE);
             kbExpandedWrap.setVisibility(View.VISIBLE);
-            kbExpandedWrap.setAlpha(0f);
-            kbExpandedWrap.setTranslationY(dp(10));
-            kbExpandedWrap.animate().alpha(1f).translationY(0f).setDuration(180L).start();
+            kbExpandedWrap.setAlpha(1f);
+            kbExpandedWrap.setTranslationY(0f);
+        } else if (isLandscape && !kbPeekScreen) {
+            kbMiniPill.setVisibility(View.GONE);
+            kbExpandedWrap.setVisibility(View.GONE);
+            kbPreviewBar.setVisibility(View.VISIBLE);
+            kbPreviewBar.setAlpha(1f);
         } else {
             kbExpandedWrap.setVisibility(View.GONE);
+            kbPreviewBar.setVisibility(View.GONE);
             kbMiniPill.setVisibility(View.VISIBLE);
-            kbMiniPill.setAlpha(0f);
-            kbMiniPill.animate().alpha(0.90f).setDuration(160L).start();
+            kbMiniPill.setAlpha(0.92f);
         }
+    }
+
+    private void setKbKeysExpanded(boolean expanded) {
+        kbKeysExpanded = expanded;
+        updateKeyboardBarLayout();
+    }
+
+    private void clearLivePreview() {
+        Runnable r = new Runnable() {
+            @Override public void run() {
+                liveTypedPreview.setLength(0);
+                if (kbPreviewTxt != null) kbPreviewTxt.setText("");
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else mainHandler.post(r);
+    }
+
+    private void appendLivePreview(final int bs, final String text) {
+        Runnable r = new Runnable() {
+            @Override public void run() {
+                int rem = Math.min(Math.max(0, bs), liveTypedPreview.length());
+                if (rem > 0) liveTypedPreview.delete(liveTypedPreview.length() - rem, liveTypedPreview.length());
+                if (text != null && !text.isEmpty()) {
+                    liveTypedPreview.append(text.replace('\r', ' ').replace('\n', ' '));
+                }
+                if (liveTypedPreview.length() > 300) {
+                    liveTypedPreview.delete(0, liveTypedPreview.length() - 300);
+                }
+                if (kbPreviewTxt != null) {
+                    final String val = liveTypedPreview.toString();
+                    kbPreviewTxt.setText(val);
+                    if (kbPreviewScroll != null) {
+                        kbPreviewScroll.post(new Runnable() {
+                            @Override public void run() {
+                                if (kbPreviewScroll == null) return;
+                                boolean hasAr = false;
+                                for (int i = 0; i < val.length(); i++) {
+                                    char c = val.charAt(i);
+                                    if (c >= '\u0600' && c <= '\u06FF') { hasAr = true; break; }
+                                }
+                                kbPreviewScroll.fullScroll(hasAr ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
+                            }
+                        });
+                    }
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else mainHandler.post(r);
     }
 
     private void resetLiveKeyBuffer() {
         if (liveKeyInput != null) liveKeyInput.resetComposing();
+        clearLivePreview();
     }
 
     private void showLiveKeyboard() {
         keyboardOpen = true;
+        kbPeekScreen = false;
         setDockVisible(false);
         keyboardBar.setVisibility(View.VISIBLE);
         setKbKeysExpanded(false);
@@ -1417,6 +1654,7 @@ public class RemotePcActivity extends Activity {
 
     private void sendLiveEdit(int bs, String text) {
         lastUserActionMs = SystemClock.uptimeMillis();
+        appendLivePreview(bs, text);
         boolean schedule = false;
         synchronized (editQueueLock) {
             int remBs = bs;
@@ -2849,6 +3087,7 @@ public class RemotePcActivity extends Activity {
                 public boolean performEditorAction(int editorAction) {
                     composing = "";
                     sendKey("enter");
+                    clearLivePreview();
                     return true;
                 }
 
@@ -2865,6 +3104,7 @@ public class RemotePcActivity extends Activity {
                         } else if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
                             composing = "";
                             sendKey("enter");
+                            clearLivePreview();
                             return true;
                         } else {
                             int uni = event.getUnicodeChar();
