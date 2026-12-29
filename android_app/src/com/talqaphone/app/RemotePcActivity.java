@@ -1579,14 +1579,16 @@ public class RemotePcActivity extends Activity {
             boolean twoFinger;
             long lastSendTs;
             float accDx, accDy, accScroll;
+            int activePointerId = MotionEvent.INVALID_POINTER_ID;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
                 int act = e.getActionMasked();
                 int ptrs = e.getPointerCount();
                 if (act == MotionEvent.ACTION_DOWN) {
-                    downX = lastX = e.getX();
-                    downY = lastY = e.getY();
+                    activePointerId = e.getPointerId(0);
+                    downX = lastX = e.getX(0);
+                    downY = lastY = e.getY(0);
                     downTs = SystemClock.uptimeMillis();
                     moved = false;
                     twoFinger = false;
@@ -1596,6 +1598,30 @@ public class RemotePcActivity extends Activity {
                 if (act == MotionEvent.ACTION_POINTER_DOWN && ptrs >= 2) {
                     twoFinger = true;
                     lastY = (e.getY(0) + e.getY(1)) * 0.5f;
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_POINTER_UP) {
+                    int upIdx = e.getActionIndex();
+                    int upId = e.getPointerId(upIdx);
+                    if (ptrs - 1 <= 1) {
+                        int remIdx = (upIdx == 0) ? 1 : 0;
+                        if (remIdx < ptrs) {
+                            activePointerId = e.getPointerId(remIdx);
+                            lastX = e.getX(remIdx);
+                            lastY = e.getY(remIdx);
+                        }
+                        twoFinger = false;
+                        accDx = accDy = accScroll = 0f;
+                    } else if (upId == activePointerId) {
+                        for (int i = 0; i < ptrs; i++) {
+                            if (i != upIdx) {
+                                activePointerId = e.getPointerId(i);
+                                lastX = e.getX(i);
+                                lastY = e.getY(i);
+                                break;
+                            }
+                        }
+                    }
                     return true;
                 }
                 if (act == MotionEvent.ACTION_MOVE) {
@@ -1622,17 +1648,27 @@ public class RemotePcActivity extends Activity {
                         return true;
                     }
                     if (!twoFinger) {
-                        float dx = e.getX() - lastX;
-                        float dy = e.getY() - lastY;
-                        lastX = e.getX();
-                        lastY = e.getY();
-                        if (Math.hypot(e.getX() - downX, e.getY() - downY) > dp(4)) moved = true;
+                        int idx = e.findPointerIndex(activePointerId);
+                        if (idx < 0) {
+                            idx = 0;
+                            activePointerId = e.getPointerId(0);
+                            lastX = e.getX(0);
+                            lastY = e.getY(0);
+                            return true;
+                        }
+                        float cx = e.getX(idx);
+                        float cy = e.getY(idx);
+                        float dx = cx - lastX;
+                        float dy = cy - lastY;
+                        lastX = cx;
+                        lastY = cy;
+                        if (Math.hypot(cx - downX, cy - downY) > dp(4)) moved = true;
                         float speed = (float) Math.hypot(dx, dy);
                         float gain = speed > 22f ? 3.2f : (speed > 10f ? 2.3f : 1.75f);
                         accDx += dx * gain;
                         accDy += dy * gain;
                         long now = SystemClock.uptimeMillis();
-                        if ((Math.abs(accDx) >= 1.2f || Math.abs(accDy) >= 1.2f) && now - lastSendTs >= 10L) {
+                        if ((Math.abs(accDx) >= 1.2f || Math.abs(accDy) >= 1.2f) && now - lastSendTs >= 16L) {
                             int sendX = Math.round(accDx);
                             int sendY = Math.round(accDy);
                             accDx -= sendX;
@@ -1644,10 +1680,22 @@ public class RemotePcActivity extends Activity {
                     }
                     return true;
                 }
-                if (act == MotionEvent.ACTION_UP) {
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (moved && !twoFinger) {
+                        int remX = Math.round(accDx);
+                        int remY = Math.round(accDy);
+                        if (remX != 0 || remY != 0) {
+                            accDx = accDy = 0f;
+                            notifyUserActivity();
+                            sendCoalescedRelMove(remX, remY);
+                        }
+                    }
                     long dur = SystemClock.uptimeMillis() - downTs;
-                    if (!moved && dur < 280L) {
-                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (twoFinger ? "right" : "left") + "\"}");
+                    boolean wasTwo = twoFinger;
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                    twoFinger = false;
+                    if (act == MotionEvent.ACTION_UP && !moved && dur < 280L) {
+                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (wasTwo ? "right" : "left") + "\"}");
                     }
                     return true;
                 }
@@ -1674,8 +1722,24 @@ public class RemotePcActivity extends Activity {
         leftClick.setGravity(Gravity.CENTER);
         leftClick.setPadding(dp(12), dp(16), dp(12), dp(16));
         leftClick.setBackground(withRipple(makeCard("#00000000", 18), "#28FFFFFF"));
-        leftClick.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { sendInputJson("{\"type\":\"click\",\"btn\":\"left\"}"); }
+        leftClick.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    v.setPressed(true);
+                    notifyUserActivity();
+                    sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    v.setPressed(false);
+                    notifyUserActivity();
+                    sendInputJson("{\"type\":\"click\",\"btn\":\"up\"}");
+                    return true;
+                }
+                return false;
+            }
         });
         clickRow.addView(leftClick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -2257,21 +2321,31 @@ public class RemotePcActivity extends Activity {
     private boolean scrollFlushQueued = false;
 
     private void sendFastMoveJson(final String jsonBody) {
-        latestPendingMoveJson = jsonBody;
-        if (moveFlushQueued) return;
-        moveFlushQueued = true;
-        inputExec.execute(new Runnable() {
-            @Override
-            public void run() {
-                moveFlushQueued = false;
-                String payload = latestPendingMoveJson;
-                latestPendingMoveJson = null;
-                if (payload != null) {
-                    writeFastInputWsJson(payload);
-                    wakeScreenLoopNow();
-                }
+        boolean schedule = false;
+        synchronized (coalesceLock) {
+            latestPendingMoveJson = jsonBody;
+            if (!moveFlushQueued) {
+                moveFlushQueued = true;
+                schedule = true;
             }
-        });
+        }
+        if (schedule) {
+            editExec.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String payload;
+                    synchronized (coalesceLock) {
+                        payload = latestPendingMoveJson;
+                        latestPendingMoveJson = null;
+                        moveFlushQueued = false;
+                    }
+                    if (payload != null) {
+                        writeFastInputWsJson(payload);
+                        wakeScreenLoopNow();
+                    }
+                }
+            });
+        }
     }
 
     private void sendCoalescedRelMove(int dx, int dy) {
@@ -2669,6 +2743,7 @@ public class RemotePcActivity extends Activity {
         private float twoStartSpan, twoStartY0, twoStartY1, twoStartMidY, twoLastMidY, twoAccScroll, twoLastVel;
         private long lastTapTs, lastScrollSendTs;
         private boolean moved, scaling, twoFingerActive, twoFingerScrolling, twoFingerCursorMoved, longPressed;
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
         private final Runnable scrollInertiaTask = new Runnable() {
             @Override
             public void run() {
@@ -2906,8 +2981,9 @@ public class RemotePcActivity extends Activity {
                 notifyUserActivity();
                 if (dockVisible) setDockVisible(false);
                 if (topMenuOpen) setTopMenuOpen(false);
-                downX = lastX = e.getX();
-                downY = lastY = e.getY();
+                activePointerId = e.getPointerId(0);
+                downX = lastX = e.getX(0);
+                downY = lastY = e.getY(0);
                 moved = false;
                 scaling = false;
                 twoFingerActive = false;
@@ -2915,6 +2991,34 @@ public class RemotePcActivity extends Activity {
                 twoFingerCursorMoved = false;
                 longPressed = false;
                 postDelayed(longPressTask, 480L);
+                return true;
+            }
+            if (act == MotionEvent.ACTION_POINTER_UP) {
+                int ptrs = e.getPointerCount();
+                int upIdx = e.getActionIndex();
+                int upId = e.getPointerId(upIdx);
+                if (ptrs - 1 <= 1) {
+                    int remIdx = (upIdx == 0) ? 1 : 0;
+                    if (remIdx < ptrs) {
+                        activePointerId = e.getPointerId(remIdx);
+                        lastX = e.getX(remIdx);
+                        lastY = e.getY(remIdx);
+                    }
+                    twoFingerActive = false;
+                    twoFingerScrolling = false;
+                    twoFingerCursorMoved = false;
+                    scaling = false;
+                    moved = true;
+                } else if (upId == activePointerId) {
+                    for (int i = 0; i < ptrs; i++) {
+                        if (i != upIdx) {
+                            activePointerId = e.getPointerId(i);
+                            lastX = e.getX(i);
+                            lastY = e.getY(i);
+                            break;
+                        }
+                    }
+                }
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
@@ -2965,9 +3069,19 @@ public class RemotePcActivity extends Activity {
                     }
                     return true;
                 }
-                float dx = e.getX() - lastX;
-                float dy = e.getY() - lastY;
-                if (Math.hypot(e.getX() - downX, e.getY() - downY) > dp(5)) {
+                int idx = e.findPointerIndex(activePointerId);
+                if (idx < 0) {
+                    idx = 0;
+                    activePointerId = e.getPointerId(0);
+                    lastX = e.getX(0);
+                    lastY = e.getY(0);
+                    return true;
+                }
+                float cx = e.getX(idx);
+                float cy = e.getY(idx);
+                float dx = cx - lastX;
+                float dy = cy - lastY;
+                if (Math.hypot(cx - downX, cy - downY) > dp(5)) {
                     moved = true;
                     removeCallbacks(longPressTask);
                 }
@@ -2981,9 +3095,9 @@ public class RemotePcActivity extends Activity {
                         invalidate();
                     } else {
                         long now = SystemClock.uptimeMillis();
-                        if (now - lastMoveSendTs >= 10L) {
+                        if (now - lastMoveSendTs >= 16L) {
                             lastMoveSendTs = now;
-                            float[] norm = viewToNormalized(e.getX(), e.getY());
+                            float[] norm = viewToNormalized(cx, cy);
                             if (norm != null) {
                                 notifyUserActivity();
                                 sendFastMoveJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
@@ -2991,16 +3105,19 @@ public class RemotePcActivity extends Activity {
                         }
                     }
                 }
-                lastX = e.getX(); lastY = e.getY();
+                lastX = cx; lastY = cy;
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                 removeCallbacks(longPressTask);
-                if (!moved && !scaling && !twoFingerActive && !longPressed) {
-                    float[] norm = viewToNormalized(e.getX(), e.getY());
+                int idx = e.findPointerIndex(activePointerId);
+                float ux = idx >= 0 ? e.getX(idx) : e.getX();
+                float uy = idx >= 0 ? e.getY(idx) : e.getY();
+                if (act == MotionEvent.ACTION_UP && !moved && !scaling && !twoFingerActive && !longPressed) {
+                    float[] norm = viewToNormalized(ux, uy);
                     if (norm != null) {
-                        rippleX = e.getX();
-                        rippleY = e.getY();
+                        rippleX = ux;
+                        rippleY = uy;
                         rippleStartMs = SystemClock.uptimeMillis();
                         invalidate();
                         long now = SystemClock.uptimeMillis();
@@ -3008,7 +3125,14 @@ public class RemotePcActivity extends Activity {
                         lastTapTs = now;
                         sendTapWithAutoKeyboard(norm[0], norm[1], isDbl ? "double" : "left");
                     }
+                } else if (moved && !scaling && !twoFingerActive && zoom <= 1.05f && !kbFocused) {
+                    float[] norm = viewToNormalized(ux, uy);
+                    if (norm != null) {
+                        notifyUserActivity();
+                        sendFastMoveJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
+                    }
                 }
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
                 twoLastVel = 0f;
                 twoFingerActive = false;
                 twoFingerScrolling = false;

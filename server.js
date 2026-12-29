@@ -529,7 +529,42 @@ function drainPcInputQueue() {
 
 function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
   return new Promise((resolve) => {
-    pcInputQueue.push({ cmdLine, timeoutMs, resolve });
+    const isMoveAbs = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_ABS|');
+    const isMoveRel = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_REL|');
+    const isScroll = typeof cmdLine === 'string' && cmdLine.startsWith('SCROLL|');
+    const effTimeout = (isMoveAbs || isMoveRel || isScroll) ? Math.min(timeoutMs, 900) : timeoutMs;
+    const last = pcInputQueue.length ? pcInputQueue[pcInputQueue.length - 1] : null;
+    if (last && typeof last.cmdLine === 'string') {
+      if (isMoveAbs && last.cmdLine.startsWith('MOVE_ABS|')) {
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = cmdLine;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
+      if (isMoveRel && last.cmdLine.startsWith('MOVE_REL|')) {
+        const p1 = last.cmdLine.split('|');
+        const p2 = cmdLine.split('|');
+        const dx = (parseInt(p1[1] || '0', 10) || 0) + (parseInt(p2[1] || '0', 10) || 0);
+        const dy = (parseInt(p1[2] || '0', 10) || 0) + (parseInt(p2[2] || '0', 10) || 0);
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = `MOVE_REL|${dx}|${dy}`;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
+      if (isScroll && last.cmdLine.startsWith('SCROLL|')) {
+        const d1 = parseInt(last.cmdLine.slice(7), 10) || 0;
+        const d2 = parseInt(cmdLine.slice(7), 10) || 0;
+        const sum = Math.max(-360, Math.min(360, d1 + d2));
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = `SCROLL|${sum}`;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
+    }
+    pcInputQueue.push({ cmdLine, timeoutMs: effTimeout, resolve });
     drainPcInputQueue();
   });
 }
