@@ -83,6 +83,7 @@ public class RemotePcActivity extends Activity {
     private volatile int qualityMode = QUAL_FAST;
     private volatile boolean qualityUserPicked = false;
     private volatile boolean pcOnline = false;
+    private volatile boolean uiShowingOnline = false;
     private volatile boolean privacyOn = false;
     private volatile String activeBaseUrl = "";
     private volatile String activeEdgeIp = "";
@@ -398,6 +399,8 @@ public class RemotePcActivity extends Activity {
                         pingT.setDaemon(true);
                         pingT.start();
 
+                        final BitmapFactory.Options fastOpts = new BitmapFactory.Options();
+                        fastOpts.inPreferredConfig = Bitmap.Config.RGB_565;
                         InputStream is = sock.getInputStream();
                         StringBuilder lineBuf = new StringBuilder();
                         int rd;
@@ -567,6 +570,8 @@ public class RemotePcActivity extends Activity {
                         pingT.setDaemon(true);
                         pingT.start();
 
+                        final BitmapFactory.Options fastOpts = new BitmapFactory.Options();
+                        fastOpts.inPreferredConfig = Bitmap.Config.RGB_565;
                         InputStream is = sock.getInputStream();
                         while (alive && !sock.isClosed()) {
                             if (!readExact(is, hdr5, 5)) break;
@@ -597,14 +602,15 @@ public class RemotePcActivity extends Activity {
                                 // ACK immediately so server pipelines next frame with 0ms idle gap!
                                 writePcWsJson("{\"type\":\"ack\"}");
                                 Bitmap bmpTmp = null;
-                                try { bmpTmp = BitmapFactory.decodeByteArray(payload, 0, payload.length); } catch (OutOfMemoryError oom) {}
+                                try { bmpTmp = BitmapFactory.decodeByteArray(payload, 0, payload.length, fastOpts); } catch (OutOfMemoryError oom) {}
                                 final Bitmap bmp = bmpTmp;
                                 if (bmp != null && alive) {
                                     pcOnline = true;
+                                    final boolean needShowOnline = !uiShowingOnline;
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
                                             screenCanvas.setFrame(bmp);
-                                            showOnlineUi();
+                                            if (needShowOnline) showOnlineUi();
                                         }
                                     });
                                 }
@@ -660,6 +666,7 @@ public class RemotePcActivity extends Activity {
         pcOnline = false;
         mainHandler.post(new Runnable() {
             @Override public void run() {
+                uiShowingOnline = false;
                 setStatusDotColor("#8F90A0");
                 if (headerSub != null) {
                     headerSub.setText(t("Offline \u00b7 No connection", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0627\u0646\u0642\u0637\u0639 \u0627\u0644\u0627\u062a\u0635\u0627\u0644"));
@@ -673,6 +680,8 @@ public class RemotePcActivity extends Activity {
     }
 
     private void showOnlineUi() {
+        if (uiShowingOnline) return;
+        uiShowingOnline = true;
         setStatusDotColor("#22C55E");
         if (headerSub != null) {
             headerSub.setText(activeBaseUrl != null && activeBaseUrl.startsWith("https://")
@@ -2259,7 +2268,9 @@ public class RemotePcActivity extends Activity {
                             sameStreak = Math.min(sameStreak + 1, 20);
                             pcOnline = true;
                         } else if (r.code == 200 && r.body != null && r.body.length > 0) {
-                            final Bitmap bmp = BitmapFactory.decodeByteArray(r.body, 0, r.body.length);
+                            BitmapFactory.Options httpOpts = new BitmapFactory.Options();
+                            httpOpts.inPreferredConfig = Bitmap.Config.RGB_565;
+                            final Bitmap bmp = BitmapFactory.decodeByteArray(r.body, 0, r.body.length, httpOpts);
                             if (bmp != null) {
                                 if (r.frameHash != null && !r.frameHash.isEmpty()) lastFrameHash = r.frameHash;
                                 failStreak = 0;
@@ -2343,7 +2354,7 @@ public class RemotePcActivity extends Activity {
                     }
                     if (payload != null) {
                         writeFastInputWsJson(payload);
-                        wakeScreenLoopNow();
+                        if (!pcWsStreaming) wakeScreenLoopNow();
                     }
                 }
             });
@@ -2374,7 +2385,7 @@ public class RemotePcActivity extends Activity {
                     }
                     if (sx != 0 || sy != 0) {
                         writeFastInputWsJson("{\"type\":\"move_rel\",\"dx\":" + sx + ",\"dy\":" + sy + "}");
-                        wakeScreenLoopNow();
+                        if (!pcWsStreaming) wakeScreenLoopNow();
                     }
                 }
             });
@@ -2402,7 +2413,7 @@ public class RemotePcActivity extends Activity {
                     }
                     if (d != 0) {
                         writeFastInputWsJson("{\"type\":\"scroll\",\"delta\":" + d + "}");
-                        wakeScreenLoopNow();
+                        if (!pcWsStreaming) wakeScreenLoopNow();
                     }
                 }
             });
@@ -2785,7 +2796,7 @@ public class RemotePcActivity extends Activity {
                 public boolean onScale(ScaleGestureDetector d) {
                     if (twoFingerScrolling) return false;
                     float spanDelta = Math.abs(d.getCurrentSpan() - twoStartSpan);
-                    if (!scaling && spanDelta < dp(12)) return false;
+                    if (!scaling && spanDelta < dp(24)) return false;
                     scaling = true;
                     kbFocused = false;
                     boolean wasZoomed = zoom >= 1.22f;
@@ -2839,10 +2850,8 @@ public class RemotePcActivity extends Activity {
         }
 
         void setFrame(Bitmap bmp) {
-            Bitmap old = this.frameBmp;
             this.frameBmp = bmp;
             invalidate();
-            if (old != null && old != bmp && !old.isRecycled()) old.recycle();
         }
 
         void resetZoom() {
@@ -2975,7 +2984,7 @@ public class RemotePcActivity extends Activity {
                 lastX = (e.getX(0) + e.getX(1)) * 0.5f;
                 lastY = twoLastMidY;
             }
-            scaleDet.onTouchEvent(e);
+            if (e.getPointerCount() >= 2) scaleDet.onTouchEvent(e);
 
             if (act == MotionEvent.ACTION_DOWN) {
                 removeCallbacks(scrollInertiaTask);
@@ -3037,10 +3046,10 @@ public class RemotePcActivity extends Activity {
                         // AND pinch span barely changed (ZERO accidental scrolling while zooming!)
                         float dy0 = e.getY(0) - twoStartY0;
                         float dy1 = e.getY(1) - twoStartY1;
-                        boolean bothSameVertDir = (dy0 > dp(9) && dy1 > dp(9)) || (dy0 < -dp(9) && dy1 < -dp(9));
+                        boolean bothSameVertDir = (dy0 > dp(4) && dy1 > dp(4)) || (dy0 < -dp(4) && dy1 < -dp(4));
                         float dSpan = Math.abs(curSpan - twoStartSpan);
                         float dMidY = Math.abs(my - twoStartMidY);
-                        if (!twoFingerScrolling && bothSameVertDir && dSpan < Math.max(dp(12), dMidY * 0.45f)) {
+                        if (!twoFingerScrolling && bothSameVertDir && dSpan < Math.max(dp(20), dMidY * 0.7f)) {
                             twoFingerScrolling = true;
                         }
                         if (twoFingerScrolling) {
@@ -3048,18 +3057,18 @@ public class RemotePcActivity extends Activity {
                                 twoFingerCursorMoved = true;
                                 float[] norm = viewToNormalized(mx, my);
                                 if (norm != null) {
-                                    sendInputJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
+                                    sendFastMoveJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
                                 }
                             }
                             twoAccScroll += dyMid;
                             long now = SystemClock.uptimeMillis();
                             float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
                             float dpMove = twoAccScroll / dens;
-                            int delta = Math.round(dpMove * 4.5f);
-                            if (Math.abs(delta) >= 24 && now - lastScrollSendTs >= 24L) {
+                            int delta = Math.round(dpMove * 5.0f);
+                            if (Math.abs(delta) >= 20 && now - lastScrollSendTs >= 16L) {
                                 if (delta > 180) delta = 180;
                                 if (delta < -180) delta = -180;
-                                twoAccScroll -= (delta / 4.5f) * dens;
+                                twoAccScroll -= (delta / 5.0f) * dens;
                                 lastScrollSendTs = now;
                                 notifyUserActivity();
                                 sendCoalescedScroll(delta);
@@ -3081,7 +3090,7 @@ public class RemotePcActivity extends Activity {
                 float cy = e.getY(idx);
                 float dx = cx - lastX;
                 float dy = cy - lastY;
-                if (Math.hypot(cx - downX, cy - downY) > dp(5)) {
+                if (Math.hypot(cx - downX, cy - downY) > dp(3)) {
                     moved = true;
                     removeCallbacks(longPressTask);
                 }

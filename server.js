@@ -6487,8 +6487,9 @@ server.on('upgrade', async (req, socket) => {
         const fullW = Math.max(streamCfg.w, streamCfg.settleW || 0);
         const fullQ = Math.max(streamCfg.q, streamCfg.settleQ || 0);
         const wantSettle = (!inMotion && !settled && sameStreak >= 1 && (nowMs - lastInputAt) >= 240 && fullW > 0);
-        const motionW = Math.min(streamCfg.w, avgAckRttMs > 180 ? 780 : 960);
-        const motionQ = Math.min(streamCfg.q, avgAckRttMs > 180 ? 44 : 54);
+        const slowLink = avgAckRttMs > 180;
+        const motionW = slowLink ? Math.min(streamCfg.w, 860) : streamCfg.w;
+        const motionQ = Math.min(streamCfg.q, slowLink ? 44 : 56);
         const reqW = wantSettle ? fullW : (inMotion ? motionW : streamCfg.w);
         const reqQ = wantSettle ? fullQ : (inMotion ? motionQ : streamCfg.q);
         const reqHash = wantSettle ? '' : lastHash;
