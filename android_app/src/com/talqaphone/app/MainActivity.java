@@ -114,6 +114,14 @@ public class MainActivity extends Activity {
     private boolean pendingInstallPermRetry = false;
     private boolean launchingChild = false;
     private boolean pendingOemBgReturn = false;
+    private boolean openedAsSettings = false;
+    private TextView openAppBtn;
+
+    private void openHubAndFinish() {
+        startActivity(new Intent(this, TalqaHubActivity.class));
+        overridePendingTransition(0, 0);
+        finish();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,12 +137,11 @@ public class MainActivity extends Activity {
         }
         Intent in = getIntent();
         boolean openSettings = in != null && in.getBooleanExtra("open_settings", false);
+        openedAsSettings = openSettings;
         boolean openUpdate = in != null && in.getBooleanExtra("open_update", false);
         boolean isScan = in != null && "scan_doc".equals(in.getStringExtra("action"));
-        if (!openSettings && !openUpdate && !isScan && hasAllRequiredPermissions() && alreadyPaired) {
-            startActivity(new Intent(this, TalqaHubActivity.class));
-            overridePendingTransition(0, 0);
-            finish();
+        if (!openSettings && !openUpdate && !isScan && hasStoragePerm() && alreadyPaired) {
+            openHubAndFinish();
             return;
         }
         buildUi(openSettings);
@@ -145,7 +152,24 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        boolean openSettings = intent != null && intent.getBooleanExtra("open_settings", false);
+        boolean openUpdate = intent != null && intent.getBooleanExtra("open_update", false);
+        boolean isScan = intent != null && "scan_doc".equals(intent.getStringExtra("action"));
+        if (!openSettings && !openUpdate && !isScan && (isPaired() || hasStoragePerm())) {
+            openHubAndFinish();
+            return;
+        }
+        openedAsSettings = openSettings;
         handleUpdateIntent(intent);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (isTaskRoot() && !isFinishing()) {
+            openHubAndFinish();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private String getAllowedPcApkUrl() {
@@ -381,7 +405,10 @@ public class MainActivity extends Activity {
             backBtn.setScaleType(ImageView.ScaleType.CENTER);
             backBtn.setBackground(TalqaTheme.ripple(TalqaTheme.surfacePill(this, pal, 99), pal.ripple));
             backBtn.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { finish(); }
+                @Override public void onClick(View v) {
+                    if (isTaskRoot()) openHubAndFinish();
+                    else finish();
+                }
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
             blp.setMarginEnd(dp(12));
@@ -514,7 +541,12 @@ public class MainActivity extends Activity {
         updLaterBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!updateDownloading) updateCard.setVisibility(View.GONE);
+                if (!updateDownloading) {
+                    updateCard.setVisibility(View.GONE);
+                    if (!openedAsSettings && isPaired()) {
+                        openHubAndFinish();
+                    }
+                }
             }
         });
         updActions.addView(updLaterBtn);
@@ -662,6 +694,26 @@ public class MainActivity extends Activity {
         infoCard.addView(acRow);
 
         root.addView(infoCard, icp);
+
+        // Primary Direct Entry CTA: Open TalqaPhone Hub (Phone & PC sections)
+        openAppBtn = new TextView(this);
+        openAppBtn.setText(t("Open TalqaPhone \u00b7 Phone & PC", "\u0641\u062a\u062d \u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u00b7 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644 \u0648\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"));
+        openAppBtn.setTextColor(Color.WHITE);
+        openAppBtn.setTextSize(14.5f);
+        openAppBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        openAppBtn.setGravity(Gravity.CENTER);
+        openAppBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "display", 17, Color.WHITE), null, null, null);
+        openAppBtn.setCompoundDrawablePadding(dp(8));
+        openAppBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
+        openAppBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.accentBg, 14), pal.rippleOnAccent));
+        openAppBtn.setVisibility(asSettings ? View.GONE : View.VISIBLE);
+        openAppBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { openHubAndFinish(); }
+        });
+        LinearLayout.LayoutParams oap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oap.bottomMargin = dp(12);
+        root.addView(openAppBtn, oap);
 
         // Primary CTA: Scan QR Code (Calm crimson style)
         scanBtn = new TextView(this);
@@ -959,7 +1011,10 @@ public class MainActivity extends Activity {
         final int pcPort = prefs.getInt("pc_port", 8780);
         String pcName = prefs.getString("pc_name", "");
         boolean paired = isPaired();
-        applyRecentsExclusion(paired);
+        applyRecentsExclusion(false);
+        if (openAppBtn != null) {
+            openAppBtn.setVisibility(openedAsSettings ? View.GONE : View.VISIBLE);
+        }
         applyKeepScreenOn(prefs.getBoolean("keep_screen_on", false));
         updateOverlayProtectUi();
 
@@ -1218,11 +1273,14 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (isFinishing() || isDestroyed()) return;
-                            applyRecentsExclusion(finalOk);
+                            applyRecentsExclusion(false);
                             refreshState();
                             Toast.makeText(MainActivity.this,
                                     finalOk ? t("Connected to PC!", "تم الاتصال بالكمبيوتر!") : t("Failed to reach PC — check Internet", "تعذر الوصول للكمبيوتر — تأكد من الإنترنت"),
                                     Toast.LENGTH_LONG).show();
+                            if (finalOk) {
+                                openHubAndFinish();
+                            }
                         }
                     });
                 }
