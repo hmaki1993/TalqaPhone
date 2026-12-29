@@ -23,12 +23,14 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -5695,11 +5697,15 @@ public class TalqaHubActivity extends Activity {
 
                 if (dir != 0 && !oldViews.isEmpty()) {
                     for (final View ov : oldViews) {
-                        ov.animate().translationX(-dir * screenW).alpha(0.35f).setDuration(220)
-                                .setInterpolator(new DecelerateInterpolator(2f))
-                                .withEndAction(new Runnable() {
-                                    @Override public void run() { stage.removeView(ov); }
-                                }).start();
+                        if ("has_video".equals(ov.getTag())) {
+                            stage.removeView(ov);
+                        } else {
+                            ov.animate().translationX(-dir * screenW).alpha(0.35f).setDuration(220)
+                                    .setInterpolator(new DecelerateInterpolator(2f))
+                                    .withEndAction(new Runnable() {
+                                        @Override public void run() { stage.removeView(ov); }
+                                    }).start();
+                        }
                     }
                     slideWrap.setTranslationX(dir * screenW);
                     slideWrap.setAlpha(0.75f);
@@ -5772,10 +5778,70 @@ public class TalqaHubActivity extends Activity {
                         }
                     }
                 } else if (cur.isVideo && !cur.isPc) {
+                    slideWrap.setTag("has_video");
                     final android.widget.VideoView vv = new android.widget.VideoView(TalqaHubActivity.this);
                     FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
                     slideWrap.addView(vv, vlp);
+
+                    // Full-screen swipe + tap gesture layer over VideoView (below vCtrl)
+                    View videoTouchLayer = new View(TalqaHubActivity.this);
+                    videoTouchLayer.setBackgroundColor(Color.TRANSPARENT);
+                    videoTouchLayer.setOnTouchListener(new View.OnTouchListener() {
+                        float downX = 0f, downY = 0f;
+                        long downTs = 0L;
+                        boolean draggingHoriz = false;
+                        @Override public boolean onTouch(View v, MotionEvent e) {
+                            int act = e.getActionMasked();
+                            if (act == MotionEvent.ACTION_DOWN) {
+                                downX = e.getX();
+                                downY = e.getY();
+                                downTs = SystemClock.uptimeMillis();
+                                draggingHoriz = false;
+                                return true;
+                            }
+                            if (act == MotionEvent.ACTION_MOVE) {
+                                float dx = e.getX() - downX;
+                                float dy = e.getY() - downY;
+                                if (!draggingHoriz && mediaList.size() > 1
+                                        && Math.abs(dx) > dp(14) && Math.abs(dx) > Math.abs(dy) * 1.25f) {
+                                    draggingHoriz = true;
+                                }
+                                if (draggingHoriz) {
+                                    slideWrap.setTranslationX(dx * 0.25f);
+                                }
+                                return true;
+                            }
+                            if (act == MotionEvent.ACTION_UP) {
+                                float dx = e.getX() - downX;
+                                float dy = e.getY() - downY;
+                                if (draggingHoriz && mediaList.size() > 1) {
+                                    long dt = Math.max(1L, SystemClock.uptimeMillis() - downTs);
+                                    float vel = Math.abs(dx) / dt;
+                                    if (Math.abs(dx) > dp(52) || (Math.abs(dx) > dp(24) && vel > 0.35f)) {
+                                        int delta = dx < 0 ? 1 : -1;
+                                        slideDir[0] = delta;
+                                        curIdx[0] += delta;
+                                        renderCurrent[0].run();
+                                    } else {
+                                        slideWrap.animate().translationX(0f).setDuration(140).start();
+                                    }
+                                } else if (Math.hypot(dx, dy) < dp(12)) {
+                                    toggleChrome.run();
+                                } else {
+                                    slideWrap.animate().translationX(0f).setDuration(120).start();
+                                }
+                                return true;
+                            }
+                            if (act == MotionEvent.ACTION_CANCEL) {
+                                if (draggingHoriz) slideWrap.animate().translationX(0f).setDuration(120).start();
+                                return true;
+                            }
+                            return false;
+                        }
+                    });
+                    slideWrap.addView(videoTouchLayer, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
                     // Sleek PC-Style Floating Glass Video Controls Bar
                     LinearLayout vCtrl = new LinearLayout(TalqaHubActivity.this);
@@ -5794,8 +5860,35 @@ public class TalqaHubActivity extends Activity {
                     vRow.setGravity(Gravity.CENTER_VERTICAL);
                     vRow.setPadding(0, dp(4), 0, 0);
 
+                    boolean hasMulti = mediaList.size() > 1;
+                    int btnSz = dp(hasMulti ? 34 : 38);
+                    if (hasMulti) {
+                        ImageView vPrevBtn = makeLightboxDockBtn("prev", Color.parseColor("#E4E4E7"), new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                slideDir[0] = -1;
+                                curIdx[0] -= 1;
+                                renderCurrent[0].run();
+                            }
+                        });
+                        vPrevBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSz, btnSz));
+                        vRow.addView(vPrevBtn);
+                    }
+
                     final ImageView vPlayBtn = makeLightboxDockBtn("play_pause", Color.WHITE, null);
+                    vPlayBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSz, btnSz));
                     vRow.addView(vPlayBtn);
+
+                    if (hasMulti) {
+                        ImageView vNextBtn = makeLightboxDockBtn("next", Color.parseColor("#E4E4E7"), new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                slideDir[0] = 1;
+                                curIdx[0] += 1;
+                                renderCurrent[0].run();
+                            }
+                        });
+                        vNextBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSz, btnSz));
+                        vRow.addView(vNextBtn);
+                    }
 
                     TextView vBack10 = new TextView(TalqaHubActivity.this);
                     vBack10.setText("-10s");
@@ -5828,6 +5921,7 @@ public class TalqaHubActivity extends Activity {
                     final boolean[] muted = new boolean[]{ false };
                     final android.media.MediaPlayer[] mpRef = new android.media.MediaPlayer[]{ null };
                     final ImageView vMuteBtn = makeLightboxDockBtn("vol_up", Color.parseColor("#E4E4E7"), null);
+                    vMuteBtn.setLayoutParams(new LinearLayout.LayoutParams(btnSz, btnSz));
                     vRow.addView(vMuteBtn);
                     vCtrl.addView(vRow);
 
@@ -5865,11 +5959,6 @@ public class TalqaHubActivity extends Activity {
                             videoPlaying[0] = true;
                             mainHandler.post(ticker[0]);
                             scheduleVideoAutoHide[0].run();
-                        }
-                    });
-                    vv.setOnClickListener(new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            toggleChrome.run();
                         }
                     });
                     vPlayBtn.setOnClickListener(new View.OnClickListener() {
@@ -5963,8 +6052,74 @@ public class TalqaHubActivity extends Activity {
                     aRow.setGravity(Gravity.CENTER_VERTICAL);
                     aRow.setPadding(0, dp(6), 0, 0);
 
+                    boolean aHasMulti = mediaList.size() > 1;
+                    int aBtnSz = dp(aHasMulti ? 34 : 38);
+                    if (aHasMulti) {
+                        ImageView aPrevBtn = makeLightboxDockBtn("prev", Color.parseColor("#E4E4E7"), new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                slideDir[0] = -1;
+                                curIdx[0] -= 1;
+                                renderCurrent[0].run();
+                            }
+                        });
+                        aPrevBtn.setLayoutParams(new LinearLayout.LayoutParams(aBtnSz, aBtnSz));
+                        aRow.addView(aPrevBtn);
+                    }
+
                     final ImageView aPlayBtn = makeLightboxDockBtn("play_pause", Color.WHITE, null);
+                    aPlayBtn.setLayoutParams(new LinearLayout.LayoutParams(aBtnSz, aBtnSz));
                     aRow.addView(aPlayBtn);
+
+                    if (aHasMulti) {
+                        ImageView aNextBtn = makeLightboxDockBtn("next", Color.parseColor("#E4E4E7"), new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                slideDir[0] = 1;
+                                curIdx[0] += 1;
+                                renderCurrent[0].run();
+                            }
+                        });
+                        aNextBtn.setLayoutParams(new LinearLayout.LayoutParams(aBtnSz, aBtnSz));
+                        aRow.addView(aNextBtn);
+
+                        slideWrap.setOnTouchListener(new View.OnTouchListener() {
+                            float downX = 0f, downY = 0f;
+                            long downTs = 0L;
+                            boolean draggingHoriz = false;
+                            @Override public boolean onTouch(View v, MotionEvent e) {
+                                int act = e.getActionMasked();
+                                if (act == MotionEvent.ACTION_DOWN) {
+                                    downX = e.getX(); downY = e.getY(); downTs = SystemClock.uptimeMillis(); draggingHoriz = false;
+                                    return true;
+                                }
+                                if (act == MotionEvent.ACTION_MOVE) {
+                                    float dx = e.getX() - downX, dy = e.getY() - downY;
+                                    if (!draggingHoriz && Math.abs(dx) > dp(14) && Math.abs(dx) > Math.abs(dy) * 1.25f) draggingHoriz = true;
+                                    if (draggingHoriz) slideWrap.setTranslationX(dx * 0.25f);
+                                    return true;
+                                }
+                                if (act == MotionEvent.ACTION_UP) {
+                                    float dx = e.getX() - downX;
+                                    if (draggingHoriz) {
+                                        long dt = Math.max(1L, SystemClock.uptimeMillis() - downTs);
+                                        if (Math.abs(dx) > dp(52) || (Math.abs(dx) > dp(24) && (Math.abs(dx) / dt) > 0.35f)) {
+                                            int delta = dx < 0 ? 1 : -1;
+                                            slideDir[0] = delta;
+                                            curIdx[0] += delta;
+                                            renderCurrent[0].run();
+                                        } else {
+                                            slideWrap.animate().translationX(0f).setDuration(140).start();
+                                        }
+                                    }
+                                    return true;
+                                }
+                                if (act == MotionEvent.ACTION_CANCEL && draggingHoriz) {
+                                    slideWrap.animate().translationX(0f).setDuration(120).start();
+                                    return true;
+                                }
+                                return false;
+                            }
+                        });
+                    }
 
                     TextView aBack10 = new TextView(TalqaHubActivity.this);
                     aBack10.setText("-10s");
