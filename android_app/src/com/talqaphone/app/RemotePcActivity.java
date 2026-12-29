@@ -600,8 +600,7 @@ public class RemotePcActivity extends Activity {
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
                                             screenCanvas.setFrame(bmp);
-                                            screenOverlayMsg.setVisibility(View.GONE);
-                                            setStatusDotColor("#22C55E");
+                                            showOnlineUi();
                                         }
                                     });
                                 }
@@ -609,11 +608,13 @@ public class RemotePcActivity extends Activity {
                         }
                     } catch (Exception ignored) {
                     } finally {
+                        boolean wasStreaming = pcWsStreaming;
                         pcWsStreaming = false;
                         synchronized (wsLock) {
                             if (pcWs == sock) { pcWs = null; pcWsUrl = ""; }
                         }
                         if (sock != null) try { sock.close(); } catch (Exception ignored) {}
+                        if (wasStreaming && alive) showOfflineUi();
                         wakeScreenLoopNow();
                     }
                     if (alive) SystemClock.sleep(900);
@@ -649,6 +650,34 @@ public class RemotePcActivity extends Activity {
     private void setStatusDotColor(String hex) {
         if (statusDot != null) statusDot.setBackground(makeCard(hex, 99));
         if (islandDot != null) islandDot.setBackground(makeCard(hex, 99));
+    }
+
+    private void showOfflineUi() {
+        pcOnline = false;
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                setStatusDotColor("#8F90A0");
+                if (headerSub != null) {
+                    headerSub.setText(t("Offline \u00b7 No connection", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0627\u0646\u0642\u0637\u0639 \u0627\u0644\u0627\u062a\u0635\u0627\u0644"));
+                }
+                if (screenOverlayMsg != null) {
+                    screenOverlayMsg.setText(t("Offline \u00b7 PC unreachable", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d"));
+                    screenOverlayMsg.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    private void showOnlineUi() {
+        setStatusDotColor("#22C55E");
+        if (headerSub != null) {
+            headerSub.setText(activeBaseUrl != null && activeBaseUrl.startsWith("https://")
+                    ? t("Cloud Live \u00b7 Encrypted", "\u0627\u062a\u0635\u0627\u0644 \u0633\u062d\u0627\u0628\u064a \u0645\u0634\u0641\u0651\u0631")
+                    : t("Local Direct", "\u0627\u062a\u0635\u0627\u0644 \u0645\u0628\u0627\u0634\u0631"));
+        }
+        if (screenOverlayMsg != null) {
+            screenOverlayMsg.setVisibility(View.GONE);
+        }
     }
 
     private void updateIslandPillLabel() {
@@ -2088,15 +2117,7 @@ public class RemotePcActivity extends Activity {
                         if (tryConnectInfoAt(freshUrl, freshIp, prefs)) return;
                     }
                 }
-                pcOnline = false;
-                mainHandler.post(new Runnable() {
-                    @Override public void run() {
-                        setStatusDotColor("#F59E0B");
-                        if (screenOverlayMsg.getVisibility() == View.VISIBLE) {
-                            screenOverlayMsg.setText(t("PC is offline or sleeping — tap \u26A1 Wake above", "\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0645\u063a\u0644\u0642 \u0623\u0648 \u0641\u064a \u0648\u0636\u0639 Sleep \u2014 \u0627\u0636\u063a\u0637 \u26A1 \u0625\u064a\u0642\u0627\u0638 \u0641\u0648\u0642"));
-                        }
-                    }
-                });
+                showOfflineUi();
             }
         });
     }
@@ -2181,13 +2202,13 @@ public class RemotePcActivity extends Activity {
                                 mainHandler.post(new Runnable() {
                                     @Override public void run() {
                                         screenCanvas.setFrame(bmp);
-                                        screenOverlayMsg.setVisibility(View.GONE);
-                                        setStatusDotColor("#22C55E");
+                                        showOnlineUi();
                                     }
                                 });
                             }
                         } else {
                             failStreak++;
+                            if (failStreak >= 1) showOfflineUi();
                             if (failStreak == 2) {
                                 lastFrameHash = "";
                                 refreshPcInfoAsync();
@@ -2195,6 +2216,7 @@ public class RemotePcActivity extends Activity {
                         }
                     } catch (Exception e) {
                         failStreak++;
+                        if (failStreak >= 1) showOfflineUi();
                         if (failStreak == 2) {
                             lastFrameHash = "";
                             refreshPcInfoAsync();

@@ -426,6 +426,17 @@
     }
     .pill:hover { background: var(--hover-bg); }
     .pill.on { color: var(--accent); }
+    .pill.off {
+      color: var(--muted);
+      background: var(--pill-bg);
+      padding: 4px 10px;
+    }
+    .conn-off-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      margin-inline-start: 4px;
+    }
     #connTxt { display: inline-flex; align-items: center; justify-content: center; }
     #connTxt svg { width: 16px; height: 16px; overflow: visible; }
     @keyframes wifiWaveRise {
@@ -7793,7 +7804,10 @@
       const nowConn = !!r.connected;
       updateConnToggleBtn(nowConn);
       if (nowConn) {
-        if (pill) pill.classList.add('on');
+        if (pill) {
+          pill.classList.remove('off');
+          pill.classList.add('on');
+        }
         const ch = r.channel || '';
         const isUsb = !!r.usbTurbo || r.mode === 'mtp' || ch === 'usb-companion' || ch === 'usb-tether' || ch === 'usb-adb';
         const isCloud = ch === 'remote-cloud' && !r.usbTurbo;
@@ -7823,14 +7837,19 @@
       } else {
         if (pill) {
           pill.classList.remove('on', 'sig-1', 'sig-2', 'sig-3');
+          pill.classList.add('off');
           pill.title = L('غير متصل — تحديث الاتصال (F5)', 'Offline — Refresh connection (F5)');
         }
-        if (txt && txt.dataset.iconType !== 'off') {
-          txt.dataset.iconType = 'off';
-          txt.innerHTML = ICO_OFF;
+        const offKey = 'off:' + (typeof currentLang !== 'undefined' ? currentLang : 'ar');
+        if (txt && txt.dataset.iconType !== offKey) {
+          txt.dataset.iconType = offKey;
+          txt.innerHTML = ICO_OFF + `<span class="conn-off-lbl">${L('غير متصل', 'Offline')}</span>`;
         }
         const dc = document.getElementById('deviceCard');
         if (dc) dc.classList.remove('show');
+        if (prevConnectedState === true) {
+          showToast(L('انقطع الاتصال بالموبايل — غير متصل', 'Phone disconnected — Offline'));
+        }
       }
       prevConnectedState = nowConn;
     }
@@ -7839,10 +7858,13 @@
       if (_refreshStatusInFlight && !forceFresh) return;
       _refreshStatusInFlight = true;
       try {
-        const r = await (await fetch('/api/status' + (forceFresh ? '?fresh=1' : ''))).json();
+        const resp = await fetch('/api/status' + (forceFresh ? '?fresh=1' : ''));
+        if (!resp.ok) throw new Error('status');
+        const r = await resp.json();
         applyStatusSnapshot(r);
         return r;
       } catch (_) {
+        applyStatusSnapshot({ connected: false, mode: 'none', channel: 'none' });
         return null;
       } finally {
         _refreshStatusInFlight = false;
@@ -18442,7 +18464,7 @@
             if (d && d.name) showToast(L(`تم نسخ صورة الكاميرا تلقائياً: ${d.name}`, `Auto-backed up: ${d.name}`));
           } catch (_) {}
         });
-        es.onerror = () => { sseConnected = false; };
+        es.onerror = () => { sseConnected = false; refreshStatus(true); };
       } catch (_) {}
     }
     connectSseEvents();
@@ -21030,7 +21052,9 @@
       }
     }
 
-    setInterval(() => { if (!document.hidden && (!sseConnected || isPhoneConnectedNow)) refreshStatus(false); }, 6000);
+    setInterval(() => { if (!document.hidden && (!sseConnected || isPhoneConnectedNow)) refreshStatus(false); }, 2500);
+    window.addEventListener('offline', () => applyStatusSnapshot({ connected: false, mode: 'none', channel: 'none' }));
+    window.addEventListener('online', () => refreshStatus(true));
     setInterval(() => { if (!document.hidden) liveSyncCurrentView(); }, 10000);
     let initialDir = '__albums__';
     try {

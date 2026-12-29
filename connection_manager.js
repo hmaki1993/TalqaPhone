@@ -262,7 +262,7 @@ function createConnectionManager(opts) {
 
   async function getActiveSerial(force = false) {
     const now = Date.now();
-    if (!force && cachedSerialTs > 0 && (now - cachedSerialTs < (cachedSerial ? 6000 : 4000))) return cachedSerial;
+    if (!force && cachedSerialTs > 0 && (now - cachedSerialTs < (cachedSerial ? 2500 : 2000))) return cachedSerial;
     if (serialInflight) return serialInflight;
     serialInflight = (async () => {
       const res = await runAdb(['devices'], 2500);
@@ -288,10 +288,6 @@ function createConnectionManager(opts) {
         return chosen;
       }
       serialFailStreak++;
-      if (!force && cachedSerial && serialFailStreak < 2) {
-        cachedSerialTs = Date.now();
-        return cachedSerial;
-      }
       cachedSerial = null;
       usbFwdActive = false;
       usbFwdSerial = '';
@@ -711,6 +707,9 @@ function createConnectionManager(opts) {
       else if (activeChannel !== 'usb-tether') activeChannel = 'wifi-direct';
     } else if (!r.ok && r.status === 0 && usedUsb) {
       usbFwdActive = false;
+    }
+    if (!r.ok && r.status === 0 && companionAlive && !manualDisconnected) {
+      getCompanion(true).catch(() => {});
     }
     return r;
   }
@@ -1219,7 +1218,7 @@ function createConnectionManager(opts) {
     } catch (_) {}
   }
 
-  // Rocket-fast liveness watchdog (2.5s): detects Wi-Fi drop, 4G switch, or reconnect in ~1 second!
+  // Rocket-fast liveness watchdog (1.5s): detects Wi-Fi drop, 4G switch, or unplug in ~1.5s!
   let livenessTick = 0;
   const livenessTimer = setInterval(() => {
     if (manualDisconnected) return;
@@ -1230,7 +1229,7 @@ function createConnectionManager(opts) {
       if (activeChannel === 'remote-cloud' && companionState.token && (livenessTick % 4 === 0)) {
         broadcastFindPhone();
       }
-      // Check every 5s if user plugged/unplugged USB cable (USB Debugging, USB Tethering, OR plain USB MTP File Transfer!)
+      // Check every 3s if user plugged/unplugged USB cable (USB Debugging, USB Tethering, OR plain USB MTP File Transfer!)
       if (livenessTick % 2 === 0) {
         (async () => {
           if (activeChannel !== 'usb-companion' && activeChannel !== 'usb-tether') {
@@ -1240,10 +1239,16 @@ function createConnectionManager(opts) {
           await probeWpdUsb(true);
         })().catch(() => {});
       }
-      if (now - lastCompanionRxAt > 2400) {
+      if (now - lastCompanionRxAt > 1800) {
         getCompanion(true).catch(() => {});
       }
     } else {
+      if (cachedSerial) {
+        getActiveSerial(true).then(() => emitStatusIfChanged()).catch(() => {});
+      }
+      if (mtpCachedDev) {
+        getMtpDevice(true).then(() => emitStatusIfChanged()).catch(() => {});
+      }
       if (companionState.token && (livenessTick % 2 === 0)) {
         broadcastFindPhone();
       }
@@ -1251,7 +1256,7 @@ function createConnectionManager(opts) {
         getCompanion(true).catch(() => {});
       }
     }
-  }, 2500);
+  }, 1500);
   if (livenessTimer.unref) livenessTimer.unref();
 
   startUdpDiscovery();
@@ -1292,7 +1297,7 @@ function createConnectionManager(opts) {
       const idx = tunnelPool.indexOf(socket);
       if (idx >= 0) tunnelPool.splice(idx, 1);
       if (getLiveTunnelCount() === 0 && !manualDisconnected && (activeChannel === 'wifi-tunnel' || activeChannel === 'remote-cloud')) {
-        setTimeout(() => getCompanion(true).catch(() => {}), 150);
+        setTimeout(() => getCompanion(true).catch(() => {}), 50);
       }
     };
     socket.on('close', removeSock);
@@ -1335,7 +1340,7 @@ function createConnectionManager(opts) {
       const idx = tunnelPool.indexOf(duplex);
       if (idx >= 0) tunnelPool.splice(idx, 1);
       if (getLiveTunnelCount() === 0 && !manualDisconnected && (activeChannel === 'remote-cloud' || activeChannel === 'wifi-tunnel')) {
-        setTimeout(() => getCompanion(true).catch(() => {}), 150);
+        setTimeout(() => getCompanion(true).catch(() => {}), 50);
       }
     };
     duplex.on('close', removeSock);

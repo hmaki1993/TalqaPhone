@@ -273,11 +273,11 @@ public class MainActivity extends Activity {
             statusTxt.setText(t("Connected", "متصل"));
             if (liveWifiView != null) liveWifiView.setState(true, false, TalqaTheme.readWifiSignalLevel(this));
         } else if (state == TalqaLinkManager.STATE_NO_WIFI) {
-            statusTxt.setText(t("No Wi-Fi", "لا يوجد واي فاي"));
+            statusTxt.setText(t("Offline \u00b7 No Signal", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0644\u0627 \u062a\u0648\u062c\u062f \u0625\u0634\u0627\u0631\u0629"));
             if (liveWifiView != null) liveWifiView.setState(false, false, 1);
         } else {
-            statusTxt.setText(t("Searching PC...", "جاري البحث عن الكمبيوتر..."));
-            if (liveWifiView != null) liveWifiView.setState(false, true, 3);
+            statusTxt.setText(t("Offline", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644"));
+            if (liveWifiView != null) liveWifiView.setState(false, false, 1);
         }
     }
 

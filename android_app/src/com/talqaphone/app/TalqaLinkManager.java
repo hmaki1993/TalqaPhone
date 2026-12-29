@@ -87,6 +87,7 @@ public class TalqaLinkManager {
     private volatile long lastRdvDiscoverTs = 0L;
     private volatile long lastUpdateCheckTs = 0L;
     private volatile long lastCloudLanProbeAt = 0L;
+    private volatile long lastTunnelDropProbeTs = 0L;
     private volatile int lastNotifiedApkVer = -1;
     private static volatile boolean globalRemoteCloud = false;
 
@@ -126,7 +127,7 @@ public class TalqaLinkManager {
                     public void run() { sendHeartbeatAndMaybeCheckUpdate(); }
                 });
             }
-            mainHandler.postDelayed(this, pcReachable ? 8000L : 3500L);
+            mainHandler.postDelayed(this, pcReachable ? 3000L : 2500L);
         }
     };
 
@@ -339,6 +340,14 @@ public class TalqaLinkManager {
                 @Override
                 public void onLost(Network network) {
                     isLanConnected = checkLanUpNow();
+                    isInternetConnected = checkAnyInternetUpNow();
+                    if (!isLanConnected && !isInternetConnected) {
+                        pcReachable = false;
+                        closeAllTunnels();
+                        SharedPreferences prefs = ctx.getSharedPreferences("talqa_phone", Context.MODE_PRIVATE);
+                        updateState(STATE_NO_WIFI, prefs.getString("pc_host", ""));
+                        return;
+                    }
                     if (!isLanConnected) {
                         closeAllTunnels();
                         reconnectNow();
@@ -592,6 +601,13 @@ public class TalqaLinkManager {
                 if (!handedOff && s != null) {
                     try { s.close(); } catch (Exception ignored) {}
                 }
+                if (alive && activeTunnels.isEmpty() && pcReachable) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastTunnelDropProbeTs > 1200L) {
+                        lastTunnelDropProbeTs = now;
+                        reconnectNow();
+                    }
+                }
             }
         }
     }
@@ -792,6 +808,9 @@ public class TalqaLinkManager {
         isLanConnected = checkLanUpNow();
         isInternetConnected = checkAnyInternetUpNow();
         if (!isLanConnected && !isInternetConnected) {
+            pcReachable = false;
+            hbFailStreak = 0;
+            closeAllTunnels();
             updateState(STATE_NO_WIFI, pcHost);
             return;
         }
@@ -855,7 +874,7 @@ public class TalqaLinkManager {
             }
 
             hbFailStreak++;
-            if (hbFailStreak >= 2) {
+            if (hbFailStreak >= 1) {
                 pcReachable = false;
                 updateState(STATE_SEARCHING, pcHost);
             }

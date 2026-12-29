@@ -276,6 +276,8 @@ public class TalqaHubActivity extends Activity {
 
         buildUi();
         SmartMediaCompressor.ensureAutoWatcher(getApplicationContext());
+        pcOnline = (TalqaServerService.getLiveLinkState() == TalqaLinkManager.STATE_CONNECTED);
+        updateConnectionDot();
         switchMode(MODE_PHONE);
         refreshPhoneHomeAsync();
         refreshPcRootsAsync();
@@ -293,6 +295,7 @@ public class TalqaHubActivity extends Activity {
         } else if (currentMode == MODE_PC && SEC_HOME.equals(currentSection)) {
             refreshPcRootsAsync();
         }
+        pcOnline = (TalqaServerService.getLiveLinkState() == TalqaLinkManager.STATE_CONNECTED);
         updateConnectionDot();
         SharedPreferences sp = getSharedPreferences("talqa_phone", MODE_PRIVATE);
         if (sp.getBoolean("paired_ok", false)) {
@@ -307,9 +310,13 @@ public class TalqaHubActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             if (isFinishing() || isDestroyed()) return;
+                            boolean prev = pcOnline;
                             if (state == TalqaLinkManager.STATE_CONNECTED) {
                                 pcOnline = true;
                                 updateConnectionDot();
+                                if (!prev && currentMode == MODE_PHONE && SEC_HOME.equals(currentSection)) {
+                                    renderPhoneHome();
+                                }
                                 if ((currentMode == MODE_PC && SEC_HOME.equals(currentSection))
                                         || cachedPcRoots == null || !cachedPcRoots.ok) {
                                     refreshPcRootsAsync();
@@ -317,6 +324,10 @@ public class TalqaHubActivity extends Activity {
                             } else {
                                 pcOnline = false;
                                 updateConnectionDot();
+                                if (prev || (currentMode == MODE_PC && SEC_HOME.equals(currentSection))) {
+                                    if (currentMode == MODE_PC && SEC_HOME.equals(currentSection)) renderPcHome();
+                                    else if (currentMode == MODE_PHONE && SEC_HOME.equals(currentSection)) renderPhoneHome();
+                                }
                             }
                         }
                     });
@@ -391,10 +402,8 @@ public class TalqaHubActivity extends Activity {
     }
 
     private void updateConnectionDot() {
-        String active = TalqaLinkManager.getActivePcBaseUrl(this);
-        boolean hasConn = pcOnline || (active != null && !active.isEmpty());
         if (liveWifiView != null) {
-            liveWifiView.setState(hasConn, false, TalqaTheme.readWifiSignalLevel(this));
+            liveWifiView.setState(pcOnline, false, TalqaTheme.readWifiSignalLevel(this));
         }
     }
 
@@ -944,7 +953,7 @@ public class TalqaHubActivity extends Activity {
         View pcLiveShortcut = makeFlatHomeRow(
                 "display",
                 t("PC Live Screen", "\u0634\u0627\u0634\u0629 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0645\u0628\u0627\u0634\u0631"),
-                pcOnline ? t("Live", "\u0645\u062a\u0635\u0644") : "",
+                pcOnline ? t("Live", "\u0645\u062a\u0635\u0644") : t("Offline", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644"),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         startActivity(new Intent(TalqaHubActivity.this, RemotePcActivity.class));
@@ -1140,6 +1149,7 @@ public class TalqaHubActivity extends Activity {
             @Override public void run() {
                 final TalqaHubData.PcRootsResult res = TalqaHubData.fetchPcRoots(TalqaHubActivity.this);
                 final List<TalqaHubData.PcWindow> wins = res.ok ? TalqaHubData.fetchPcWindows(TalqaHubActivity.this) : new ArrayList<TalqaHubData.PcWindow>();
+                final boolean prevOnline = pcOnline;
                 cachedPcRoots = res;
                 pcOnline = res.ok;
                 pcIsCloud = res.isCloud;
@@ -1152,6 +1162,8 @@ public class TalqaHubActivity extends Activity {
                         updateConnectionDot();
                         if (currentMode == MODE_PC && SEC_HOME.equals(currentSection)) {
                             renderPcHome();
+                        } else if (prevOnline != pcOnline && currentMode == MODE_PHONE && SEC_HOME.equals(currentSection)) {
+                            renderPhoneHome();
                         }
                     }
                 });
@@ -1194,7 +1206,7 @@ public class TalqaHubActivity extends Activity {
         TextView st = new TextView(this);
         String stateStr = pcOnline
                 ? (pcIsCloud ? t("Cloud Live · Encrypted 4G/5G", "\u0645\u062a\u0635\u0644 \u0633\u062d\u0627\u0628\u064a\u0627\u064b \u0648\u0645\u0634\u0641\u0651\u0631") : t("Connected · Local Wi-Fi", "\u0645\u062a\u0635\u0644 \u0639\u0628\u0631 \u0627\u0644\u0648\u0627\u064a \u0641\u0627\u064a"))
-                : t("Tap Wake or Refresh to connect", "\u0627\u0636\u063a\u0637 \u0625\u064a\u0642\u0627\u0638 \u0623\u0648 \u062a\u062d\u062f\u064a\u062b \u0644\u0644\u0627\u062a\u0635\u0627\u0644");
+                : t("Offline \u00b7 PC unreachable", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d");
         st.setText(stateStr);
         st.setTextColor(pcOnline ? pal.textSoft : pal.muted);
         st.setTextSize(11.5f);
