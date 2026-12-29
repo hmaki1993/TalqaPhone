@@ -84,6 +84,8 @@ public class RemotePcActivity extends Activity {
     private volatile boolean qualityUserPicked = false;
     private volatile boolean pcOnline = false;
     private volatile boolean uiShowingOnline = false;
+    private boolean touchMode = true;
+    private long lastBackPressMs = 0L;
     private volatile boolean privacyOn = false;
     private volatile String activeBaseUrl = "";
     private volatile String activeEdgeIp = "";
@@ -140,6 +142,11 @@ public class RemotePcActivity extends Activity {
     private HorizontalScrollView screenDockWrap;
     private android.widget.ImageView dockTogglePill;
     private TextView qualityBtn;
+    private TextView touchModeBtn;
+    private TextView fillFitBtn;
+    private LinearLayout drawerWindowsRow;
+    private HorizontalScrollView drawerWindowsScroll;
+    private final java.util.Map<String, Bitmap> winIconCache = new java.util.HashMap<String, Bitmap>();
     private android.widget.ImageView privacyDockBtn;
     private TextView privacyCtrlBtn;
     private android.widget.ImageView landRotPill;
@@ -261,6 +268,7 @@ public class RemotePcActivity extends Activity {
         activeBaseUrl = TalqaLinkManager.getActivePcBaseUrl(this);
         qualityMode = prefs.getInt("remote_quality_mode", QUAL_FAST);
         if (qualityMode < QUAL_ECO || qualityMode > QUAL_HD) qualityMode = QUAL_FAST;
+        touchMode = prefs.getBoolean("remote_touch_mode", true);
         isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
 
         buildUi();
@@ -301,6 +309,7 @@ public class RemotePcActivity extends Activity {
         lastFrameHash = "";
         applyOrientationChrome();
         refreshPcInfoAsync();
+        refreshDrawerWindowsAsync();
         startPcInputWebSocketLoop();
         startDedicatedInputSocketLoop();
         if (activeTab == TAB_SCREEN) startScreenLoop();
@@ -726,6 +735,7 @@ public class RemotePcActivity extends Activity {
             topMenuCard.setScaleY(0.96f);
             topMenuCard.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(210L).start();
             if (topIslandPill != null) topIslandPill.setVisibility(View.INVISIBLE);
+            refreshDrawerWindowsAsync();
         } else {
             topMenuCard.animate().translationY(-dp(14)).scaleX(0.97f).scaleY(0.97f).setDuration(150L).start();
             topMenuOverlay.animate().alpha(0f).setDuration(150L).withEndAction(new Runnable() {
@@ -743,6 +753,22 @@ public class RemotePcActivity extends Activity {
     public void onBackPressed() {
         if (topMenuOpen) {
             setTopMenuOpen(false);
+            return;
+        }
+        if (keyboardOpen) {
+            hideLiveKeyboard();
+            return;
+        }
+        if (activeTab == TAB_SCREEN) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastBackPressMs < 1200L) {
+                super.onBackPressed();
+                return;
+            }
+            lastBackPressMs = now;
+            notifyUserActivity();
+            sendKey("browser_back");
+            Toast.makeText(this, t("PC Back \u00b7 Press again to exit", "\u0631\u062c\u0648\u0639 \u0641\u064a \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u00b7 \u0627\u0636\u063a\u0637 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649 \u0644\u0644\u062e\u0631\u0648\u062c"), Toast.LENGTH_SHORT).show();
             return;
         }
         super.onBackPressed();
@@ -962,20 +988,30 @@ public class RemotePcActivity extends Activity {
 
         screenDock.addView(makeHairlineSep(16));
 
-        screenDock.addView(makeGlassIconBtn("up", 30, 15, pal.textSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
+        touchModeBtn = makeDockPill("", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                notifyUserActivity();
-                sendInputJson("{\"type\":\"scroll\",\"delta\":340}");
+                touchMode = !touchMode;
+                getSharedPreferences("talqa_phone", MODE_PRIVATE).edit().putBoolean("remote_touch_mode", touchMode).apply();
+                updateTouchModeBtnUi();
+                Toast.makeText(RemotePcActivity.this,
+                        touchMode ? t("Mobile Mode: 1-finger scroll & tap", "\u0648\u0636\u0639 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644: \u0635\u0628\u0627\u0639 \u0648\u0627\u062d\u062f \u0644\u0644\u0633\u0643\u0631\u0648\u0644 \u0648\u0644\u0645\u0633\u0629 \u0644\u0644\u0643\u0644\u064a\u0643")
+                                  : t("Mouse Mode: direct cursor move", "\u0648\u0636\u0639 \u0627\u0644\u0645\u0627\u0648\u0633: \u062a\u062d\u0631\u064a\u0643 \u0627\u0644\u0645\u0624\u0634\u0631 \u0645\u0628\u0627\u0634\u0631\u0629"),
+                        Toast.LENGTH_SHORT).show();
                 scheduleDockAutoHide(3000L);
             }
-        }));
-        screenDock.addView(makeGlassIconBtn("down", 30, 15, pal.textSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
+        });
+        updateTouchModeBtnUi();
+        screenDock.addView(touchModeBtn);
+
+        fillFitBtn = makeDockPill("", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                notifyUserActivity();
-                sendInputJson("{\"type\":\"scroll\",\"delta\":-340}");
-                scheduleDockAutoHide(3000L);
+                screenCanvas.toggleFillScreen();
+                updateFillFitBtnUi();
+                scheduleDockAutoHide(2500L);
             }
-        }));
+        });
+        updateFillFitBtnUi();
+        screenDock.addView(fillFitBtn);
 
         screenDock.addView(makeHairlineSep(16));
 
@@ -1000,13 +1036,6 @@ public class RemotePcActivity extends Activity {
         });
         updateQualityButtonStyle();
         screenDock.addView(qualityBtn);
-
-        screenDock.addView(makeGlassIconBtn("zoom_reset", 32, 15, pal.textSoft, Color.TRANSPARENT, 0, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                screenCanvas.resetZoom();
-                scheduleDockAutoHide(2500L);
-            }
-        }));
 
         landRotPill = makeGlassIconBtn("rotate", 32, 15, pal.textStrong, Color.TRANSPARENT, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleOrientation(); }
@@ -1198,6 +1227,17 @@ public class RemotePcActivity extends Activity {
         segWrap.addView(tabPadBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         segWrap.addView(tabCtrlBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         topMenuCard.addView(segWrap, swLp);
+
+        drawerWindowsScroll = new HorizontalScrollView(this);
+        drawerWindowsScroll.setHorizontalScrollBarEnabled(false);
+        drawerWindowsScroll.setVisibility(View.GONE);
+        drawerWindowsRow = new LinearLayout(this);
+        drawerWindowsRow.setOrientation(LinearLayout.HORIZONTAL);
+        drawerWindowsRow.setGravity(Gravity.CENTER_VERTICAL);
+        drawerWindowsScroll.addView(drawerWindowsRow);
+        LinearLayout.LayoutParams dwsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dwsLp.topMargin = dp(10);
+        topMenuCard.addView(drawerWindowsScroll, dwsLp);
 
         FrameLayout.LayoutParams mcLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1432,6 +1472,121 @@ public class RemotePcActivity extends Activity {
         if (qualityMode == QUAL_ECO) return t("Eco", "\u062a\u0648\u0641\u064a\u0631");
         if (qualityMode == QUAL_HD) return "HD";
         return t("Fast", "\u0633\u0631\u064a\u0639");
+    }
+
+    private void updateTouchModeBtnUi() {
+        if (touchModeBtn == null) return;
+        touchModeBtn.setText(touchMode ? t("Touch", "\u0644\u0645\u0633") : t("Mouse", "\u0645\u0627\u0648\u0633"));
+        touchModeBtn.setTextColor(touchMode ? pal.accentText : pal.textSoft);
+        touchModeBtn.setBackground(TalqaTheme.ripple(
+                touchMode ? TalqaTheme.calmActivePill(this, pal, 99) : TalqaTheme.card(this, pal.surface2, 99),
+                pal.ripple));
+    }
+
+    private void updateFillFitBtnUi() {
+        if (fillFitBtn == null) return;
+        boolean filled = screenCanvas != null && screenCanvas.getCurrentZoom() > 1.05f;
+        fillFitBtn.setText(filled ? t("Fit", "\u0643\u0627\u0645\u0644") : t("Fill", "\u0645\u0644\u0621"));
+        fillFitBtn.setTextColor(filled ? pal.accentText : pal.textStrong);
+        fillFitBtn.setBackground(TalqaTheme.ripple(
+                filled ? TalqaTheme.calmActivePill(this, pal, 99) : TalqaTheme.card(this, pal.surface2, 99),
+                pal.ripple));
+    }
+
+    private String cleanWinAppName(TalqaHubData.PcWindow w) {
+        String p = w.proc != null ? w.proc.trim() : "";
+        if (p.toLowerCase(Locale.US).endsWith(".exe")) p = p.substring(0, p.length() - 4);
+        if (!p.isEmpty()) {
+            return p.substring(0, 1).toUpperCase(Locale.US) + p.substring(1);
+        }
+        return w.title != null ? w.title.trim() : "App";
+    }
+
+    private void refreshDrawerWindowsAsync() {
+        if (drawerWindowsRow == null || drawerWindowsScroll == null) return;
+        infoExec.execute(new Runnable() {
+            @Override public void run() {
+                final java.util.List<TalqaHubData.PcWindow> wins = TalqaHubData.fetchPcWindows(RemotePcActivity.this);
+                if (!alive) return;
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (drawerWindowsRow == null || drawerWindowsScroll == null) return;
+                        drawerWindowsRow.removeAllViews();
+                        if (wins == null || wins.isEmpty()) {
+                            drawerWindowsScroll.setVisibility(View.GONE);
+                            return;
+                        }
+                        drawerWindowsScroll.setVisibility(View.VISIBLE);
+                        int shown = Math.min(wins.size(), 10);
+                        for (int i = 0; i < shown; i++) {
+                            final TalqaHubData.PcWindow w = wins.get(i);
+                            LinearLayout tile = new LinearLayout(RemotePcActivity.this);
+                            tile.setOrientation(LinearLayout.VERTICAL);
+                            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                            tile.setPadding(dp(4), dp(4), dp(4), dp(4));
+                            tile.setBackground(TalqaTheme.ripple(TalqaTheme.card(RemotePcActivity.this, Color.TRANSPARENT, 12), pal.ripple));
+
+                            android.widget.FrameLayout icoBox = new android.widget.FrameLayout(RemotePcActivity.this);
+                            icoBox.setBackground(w.active ? TalqaTheme.calmActivePill(RemotePcActivity.this, pal, 12) : TalqaTheme.card(RemotePcActivity.this, pal.surface2, 12));
+                            final android.widget.ImageView iv = new android.widget.ImageView(RemotePcActivity.this);
+                            iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                            final String cacheKey = (w.proc != null ? w.proc : "") + "#" + w.pid;
+                            Bitmap cached = winIconCache.get(cacheKey);
+                            if (cached != null && !cached.isRecycled()) {
+                                iv.setImageBitmap(cached);
+                            } else {
+                                iv.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this, "display", 18, w.active ? pal.accentText : pal.muted));
+                                infoExec.execute(new Runnable() {
+                                    @Override public void run() {
+                                        final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, w.pid, w.proc);
+                                        if (bmp != null && alive) {
+                                            winIconCache.put(cacheKey, bmp);
+                                            mainHandler.post(new Runnable() {
+                                                @Override public void run() {
+                                                    if (!bmp.isRecycled()) iv.setImageBitmap(bmp);
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            icoBox.addView(iv, new android.widget.FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+                            tile.addView(icoBox, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+                            TextView lbl = new TextView(RemotePcActivity.this);
+                            lbl.setText(cleanWinAppName(w));
+                            lbl.setTextColor(w.active ? pal.textStrong : pal.textSoft);
+                            lbl.setTextSize(9.5f);
+                            lbl.setSingleLine(true);
+                            lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                            lbl.setGravity(Gravity.CENTER);
+                            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(54), ViewGroup.LayoutParams.WRAP_CONTENT);
+                            llp.topMargin = dp(4);
+                            tile.addView(lbl, llp);
+
+                            tile.setOnClickListener(new View.OnClickListener() {
+                                @Override public void onClick(View v) {
+                                    try { v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                                    setTopMenuOpen(false);
+                                    infoExec.execute(new Runnable() {
+                                        @Override public void run() {
+                                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "focus");
+                                            notifyUserActivity();
+                                            lastFrameHash = "";
+                                            wakeScreenLoopNow();
+                                        }
+                                    });
+                                }
+                            });
+
+                            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT);
+                            if (i < shown - 1) tlp.setMarginEnd(dp(4));
+                            drawerWindowsRow.addView(tile, tlp);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void updateQualityButtonStyle() {
@@ -2753,19 +2908,22 @@ public class RemotePcActivity extends Activity {
 
         private final ScaleGestureDetector scaleDet;
         private float downX, downY, lastX, lastY;
-        private float twoStartSpan, twoStartY0, twoStartY1, twoStartMidY, twoLastMidY, twoAccScroll, twoLastVel;
+        private float twoStartSpan, twoStartY0, twoStartY1, twoStartMidY, twoLastMidX, twoLastMidY, twoAccScroll, twoLastVel;
+        private float oneAccScroll = 0f, oneScrollVel = 0f;
+        private int oneAxisLock = 0; // 0=undecided, 1=vertical scroll, 2=horizontal pan
+        private boolean oneCursorAnchored = false;
         private long lastTapTs, lastScrollSendTs;
         private boolean moved, scaling, twoFingerActive, twoFingerScrolling, twoFingerCursorMoved, longPressed;
         private int activePointerId = MotionEvent.INVALID_POINTER_ID;
         private final Runnable scrollInertiaTask = new Runnable() {
             @Override
             public void run() {
-                if (Math.abs(twoLastVel) < 65f || !alive) { twoLastVel = 0f; return; }
-                int d = Math.round(twoLastVel);
-                twoLastVel *= 0.55f;
+                if (Math.abs(twoLastVel) < 22f || !alive) { twoLastVel = 0f; return; }
+                int d = Math.max(-110, Math.min(110, Math.round(twoLastVel)));
+                twoLastVel *= 0.52f;
                 notifyUserActivity();
-                sendInputJson("{\"type\":\"scroll\",\"delta\":" + d + "}");
-                postDelayed(this, 26L);
+                sendCoalescedScroll(d);
+                postDelayed(this, 24L);
             }
         };
         private final Runnable longPressTask = new Runnable() {
@@ -2807,6 +2965,7 @@ public class RemotePcActivity extends Activity {
                         lastFrameHash = "";
                         sendStreamConfigToWs();
                         notifyUserActivity();
+                        updateFillFitBtnUi();
                     }
                     clampPan();
                     invalidate();
@@ -2863,7 +3022,28 @@ public class RemotePcActivity extends Activity {
                 sendStreamConfigToWs();
                 notifyUserActivity();
             }
+            updateFillFitBtnUi();
             invalidate();
+        }
+
+        void toggleFillScreen() {
+            if (zoom > 1.05f || kbFocused) {
+                resetZoom();
+                return;
+            }
+            float bh = baseRect.height();
+            float vh = getHeight();
+            if (bh > 1f && vh > 1f) {
+                zoom = Math.max(1.55f, Math.min(3.2f, (vh * 0.94f) / bh));
+                panX = 0f;
+                panY = 0f;
+                clampPan();
+                lastFrameHash = "";
+                sendStreamConfigToWs();
+                notifyUserActivity();
+                updateFillFitBtnUi();
+                invalidate();
+            }
         }
 
         private void clampPan() {
@@ -2981,7 +3161,8 @@ public class RemotePcActivity extends Activity {
                 twoStartY0 = e.getY(0);
                 twoStartY1 = e.getY(1);
                 twoStartMidY = twoLastMidY = (twoStartY0 + twoStartY1) * 0.5f;
-                lastX = (e.getX(0) + e.getX(1)) * 0.5f;
+                twoLastMidX = (e.getX(0) + e.getX(1)) * 0.5f;
+                lastX = twoLastMidX;
                 lastY = twoLastMidY;
             }
             if (e.getPointerCount() >= 2) scaleDet.onTouchEvent(e);
@@ -2989,6 +3170,10 @@ public class RemotePcActivity extends Activity {
             if (act == MotionEvent.ACTION_DOWN) {
                 removeCallbacks(scrollInertiaTask);
                 twoLastVel = 0f;
+                oneAccScroll = 0f;
+                oneScrollVel = 0f;
+                oneAxisLock = 0;
+                oneCursorAnchored = false;
                 notifyUserActivity();
                 if (dockVisible) setDockVisible(false);
                 if (topMenuOpen) setTopMenuOpen(false);
@@ -3039,8 +3224,21 @@ public class RemotePcActivity extends Activity {
                         float mx = (e.getX(0) + e.getX(1)) * 0.5f;
                         float my = (e.getY(0) + e.getY(1)) * 0.5f;
                         float curSpan = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+                        float dxMid = mx - twoLastMidX;
                         float dyMid = my - twoLastMidY;
+                        twoLastMidX = mx;
                         twoLastMidY = my;
+
+                        if (touchMode && zoom > 1.05f && !twoFingerScrolling) {
+                            float dSpanZoom = Math.abs(curSpan - twoStartSpan);
+                            if (dSpanZoom < dp(20)) {
+                                panX += dxMid;
+                                panY += dyMid;
+                                clampPan();
+                                invalidate();
+                                return true;
+                            }
+                        }
 
                         // 100% Mathematical Separation: Scroll ONLY if BOTH fingers glide in the SAME vertical direction
                         // AND pinch span barely changed (ZERO accidental scrolling while zooming!)
@@ -3095,10 +3293,66 @@ public class RemotePcActivity extends Activity {
                     removeCallbacks(longPressTask);
                 }
                 if (moved) {
-                    if (zoom > 1.05f || kbFocused) {
-                        if (!(kbFocused && getHeight() < getWidth() * 0.45f)) {
-                            kbFocused = false;
+                    if (kbFocused && getHeight() < getWidth() * 0.45f) {
+                        panX += dx; panY += dy;
+                        clampPan();
+                        invalidate();
+                    } else if (touchMode) {
+                        if (zoom > 1.05f) {
+                            if (oneAxisLock == 0 && Math.hypot(cx - downX, cy - downY) >= dp(6)) {
+                                oneAxisLock = (Math.abs(cx - downX) > Math.abs(cy - downY) * 1.15f) ? 2 : 1;
+                            }
+                            if (oneAxisLock == 2) {
+                                panX += dx;
+                                panY += dy * 0.35f;
+                                clampPan();
+                                invalidate();
+                            } else if (oneAxisLock == 1) {
+                                if (!oneCursorAnchored) {
+                                    oneCursorAnchored = true;
+                                    float[] norm = viewToNormalized(downX, downY);
+                                    if (norm != null) {
+                                        sendFastMoveJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
+                                    }
+                                }
+                                float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
+                                oneAccScroll += dy;
+                                oneScrollVel = oneScrollVel * 0.55f + (dy / dens) * 5.2f * 0.45f;
+                                int delta = Math.round((oneAccScroll / dens) * 5.2f);
+                                long now = SystemClock.uptimeMillis();
+                                if (Math.abs(delta) >= 20 && now - lastScrollSendTs >= 16L) {
+                                    if (delta > 180) delta = 180;
+                                    if (delta < -180) delta = -180;
+                                    oneAccScroll -= (delta / 5.2f) * dens;
+                                    lastScrollSendTs = now;
+                                    notifyUserActivity();
+                                    sendCoalescedScroll(delta);
+                                }
+                            }
+                        } else {
+                            if (!oneCursorAnchored) {
+                                oneCursorAnchored = true;
+                                float[] norm = viewToNormalized(downX, downY);
+                                if (norm != null) {
+                                    sendFastMoveJson(String.format(Locale.US, "{\"type\":\"move_abs\",\"x\":%.5f,\"y\":%.5f}", norm[0], norm[1]));
+                                }
+                            }
+                            float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
+                            oneAccScroll += dy;
+                            oneScrollVel = oneScrollVel * 0.55f + (dy / dens) * 5.2f * 0.45f;
+                            int delta = Math.round((oneAccScroll / dens) * 5.2f);
+                            long now = SystemClock.uptimeMillis();
+                            if (Math.abs(delta) >= 20 && now - lastScrollSendTs >= 16L) {
+                                if (delta > 180) delta = 180;
+                                if (delta < -180) delta = -180;
+                                oneAccScroll -= (delta / 5.2f) * dens;
+                                lastScrollSendTs = now;
+                                notifyUserActivity();
+                                sendCoalescedScroll(delta);
+                            }
                         }
+                    } else if (zoom > 1.05f || kbFocused) {
+                        kbFocused = false;
                         panX += dx; panY += dy;
                         clampPan();
                         invalidate();
@@ -3134,7 +3388,12 @@ public class RemotePcActivity extends Activity {
                         lastTapTs = now;
                         sendTapWithAutoKeyboard(norm[0], norm[1], isDbl ? "double" : "left");
                     }
-                } else if (moved && !scaling && !twoFingerActive && zoom <= 1.05f && !kbFocused) {
+                } else if (touchMode && moved && !scaling && !twoFingerActive && (zoom <= 1.05f || oneAxisLock == 1)) {
+                    if (Math.abs(oneScrollVel) >= 28f) {
+                        twoLastVel = Math.max(-110f, Math.min(110f, oneScrollVel));
+                        postDelayed(scrollInertiaTask, 24L);
+                    }
+                } else if (!touchMode && moved && !scaling && !twoFingerActive && zoom <= 1.05f && !kbFocused) {
                     float[] norm = viewToNormalized(ux, uy);
                     if (norm != null) {
                         notifyUserActivity();

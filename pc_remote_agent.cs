@@ -1401,6 +1401,8 @@ class PcRemoteAgent
             case "undo": TapCombo(0x11, 0x5A); break;
             case "select_all": TapCombo(0x11, 0x41); break;
             case "desktop": TapCombo(0x5B, 0x44); break;
+            case "browser_back": TapVk(0xA6); break;
+            case "alt_left": TapCombo(0x12, 0x25); break;
         }
     }
 
