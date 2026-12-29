@@ -403,6 +403,18 @@ public class TalqaHubActivity extends Activity {
         super.onBackPressed();
     }
 
+    private boolean isPairedWithPc() {
+        SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+        if (!prefs.getBoolean("paired_ok", false)) return false;
+        return !prefs.getString("pc_host", "").isEmpty() || !prefs.getString("remote_url", "").isEmpty();
+    }
+
+    private void openQrPairingSettings() {
+        Intent i = new Intent(TalqaHubActivity.this, MainActivity.class);
+        i.putExtra("open_settings", true);
+        startActivity(i);
+    }
+
     private void updateConnectionDot() {
         if (liveWifiView != null) {
             liveWifiView.setState(pcOnline, false, TalqaTheme.readWifiSignalLevel(this));
@@ -450,6 +462,13 @@ public class TalqaHubActivity extends Activity {
         wifiPill.addView(liveWifiView, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
         wifiPill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                if (!isPairedWithPc()) {
+                    Toast.makeText(TalqaHubActivity.this,
+                            t("Scan QR code on PC to connect", "\u0627\u0645\u0633\u062d \u0631\u0645\u0632 QR \u0645\u0646 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0644\u0644\u0627\u062a\u0635\u0627\u0644"),
+                            Toast.LENGTH_SHORT).show();
+                    openQrPairingSettings();
+                    return;
+                }
                 updateConnectionDot();
                 refreshPhoneHomeAsync();
                 refreshPcRootsAsync();
@@ -952,12 +971,21 @@ public class TalqaHubActivity extends Activity {
         stCard.addView(stFoot);
         phoneHomeBox.addView(stCard, scLp);
 
+        String pcLiveSub = pcOnline
+                ? t("Live", "\u0645\u062a\u0635\u0644")
+                : (!isPairedWithPc()
+                        ? t("Scan QR to pair", "\u0627\u0645\u0633\u062d QR \u0644\u0644\u0631\u0628\u0637")
+                        : t("Offline", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644"));
         View pcLiveShortcut = makeFlatHomeRow(
                 "display",
                 t("PC Live Screen", "\u0634\u0627\u0634\u0629 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0645\u0628\u0627\u0634\u0631"),
-                pcOnline ? t("Live", "\u0645\u062a\u0635\u0644") : t("Offline", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644"),
+                pcLiveSub,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) {
+                        if (!isPairedWithPc()) {
+                            openQrPairingSettings();
+                            return;
+                        }
                         startActivity(new Intent(TalqaHubActivity.this, RemotePcActivity.class));
                     }
                 });

@@ -1061,6 +1061,17 @@ public class MainActivity extends Activity {
         applyRecentsExclusion(false);
         if (openAppBtn != null) {
             openAppBtn.setVisibility(openedAsSettings ? View.GONE : View.VISIBLE);
+            if (paired) {
+                openAppBtn.setText(t("Open TalqaPhone \u00b7 Phone & PC", "\u0641\u062a\u062d \u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u00b7 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644 \u0648\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"));
+                openAppBtn.setTextColor(Color.WHITE);
+                openAppBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "display", 17, Color.WHITE), null, null, null);
+                openAppBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.accentBg, 14), pal.rippleOnAccent));
+            } else {
+                openAppBtn.setText(t("Continue Without PC", "\u0627\u0644\u062f\u062e\u0648\u0644 \u0628\u062f\u0648\u0646 \u0631\u0628\u0637 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"));
+                openAppBtn.setTextColor(pal.textStrong);
+                openAppBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "phone", 17, pal.textStrong), null, null, null);
+                openAppBtn.setBackground(TalqaTheme.ripple(TalqaTheme.surfacePill(this, pal, 14), pal.ripple));
+            }
         }
         applyKeepScreenOn(prefs.getBoolean("keep_screen_on", false));
         updateOverlayProtectUi();
@@ -1097,8 +1108,9 @@ public class MainActivity extends Activity {
             scanBtn.setVisibility(View.VISIBLE);
             scanBtn.setAlpha(1.0f);
             scanBtn.setText(t("Scan QR Code on PC", "امسح رمز QR من الكمبيوتر"));
-            scanBtn.setTextColor(pal.accentText);
-            scanBtn.setBackground(TalqaTheme.ripple(TalqaTheme.calmActivePill(this, pal, 14), pal.ripple));
+            scanBtn.setTextColor(Color.WHITE);
+            scanBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "qr", 17, Color.WHITE), null, null, null);
+            scanBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.accentBg, 14), pal.rippleOnAccent));
             if (remotePcCard != null) remotePcCard.setVisibility(View.GONE);
             reconnectBtn.setVisibility(View.GONE);
             disconnectBtn.setVisibility(View.GONE);
