@@ -6540,7 +6540,7 @@ server.on('upgrade', async (req, socket) => {
       const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
       const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 24));
       const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4000));
-      const gop = Math.max(30, Math.min(120, parseInt(cfg.gop, 10) || fps));
+      const gop = Math.max(24, Math.min(45, parseInt(cfg.gop, 10) || Math.min(45, fps)));
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
       if (ffProc && ffKey === nextKey) return;
 
@@ -6620,7 +6620,6 @@ server.on('upgrade', async (req, socket) => {
       let cachedSps = null;
       let cachedPps = null;
       let gotFirstFrame = false;
-      let idleFlushTimer = null;
 
       const findStartCode = (buf, fromIdx) => {
         const limit = buf.length - 3;
@@ -6667,7 +6666,7 @@ server.on('upgrade', async (req, socket) => {
         }
       };
 
-      const drainAnnexB = (flushTrailing) => {
+      const drainAnnexB = () => {
         if (closed || myGen !== ffGen) return;
         let first = findStartCode(acc, 0);
         if (!first) {
@@ -6679,16 +6678,7 @@ server.on('upgrade', async (req, socket) => {
           const cur = findStartCode(acc, 0);
           if (!cur) break;
           const next = findStartCode(acc, cur.scLen);
-          if (!next) {
-            if (flushTrailing && acc.length > cur.scLen) {
-              const nt = acc[cur.scLen] & 0x1f;
-              if (nt === 1 || nt === 5) {
-                emitNalUnit(acc, cur.scLen);
-                acc = Buffer.alloc(0);
-              }
-            }
-            break;
-          }
+          if (!next) break;
           const nal = acc.subarray(0, next.idx);
           acc = acc.subarray(next.idx);
           emitNalUnit(nal, cur.scLen);
@@ -6698,17 +6688,12 @@ server.on('upgrade', async (req, socket) => {
       proc.stdout.on('data', (chunk) => {
         if (closed || myGen !== ffGen) return;
         acc = acc.length === 0 ? chunk : Buffer.concat([acc, chunk]);
-        drainAnnexB(false);
-        clearTimeout(idleFlushTimer);
-        if (acc.length > 4) {
-          idleFlushTimer = setTimeout(() => drainAnnexB(true), 6);
-        }
+        drainAnnexB();
       });
 
       proc.stderr.on('data', () => {});
 
       const onProcGone = () => {
-        clearTimeout(idleFlushTimer);
         if (ffProc === proc) {
           ffProc = null;
           ffKey = '';

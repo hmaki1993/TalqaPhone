@@ -154,6 +154,8 @@ public class RemotePcActivity extends Activity {
     private volatile boolean h264Running = false;
     private volatile boolean h264NeedKey = true;
     private long h264PtsUs = 0L;
+    private volatile byte[] lastH264KeyPacket = null;
+    private volatile long firstH264PktMs = 0L;
     private LinearLayout padTabWrap;
     private ScrollView ctrlTabWrap;
     private RemoteScreenCanvas screenCanvas;
@@ -751,9 +753,15 @@ public class RemotePcActivity extends Activity {
     }
 
     private void releaseH264Decoder() {
+        releaseH264Decoder(false);
+    }
+
+    private void releaseH264Decoder(boolean keepCachedKey) {
         synchronized (codecLock) {
             h264Running = false;
             h264NeedKey = true;
+            firstH264PktMs = 0L;
+            if (!keepCachedKey) lastH264KeyPacket = null;
             if (h264Codec != null) {
                 try { h264Codec.stop(); } catch (Exception ignored) {}
                 try { h264Codec.release(); } catch (Exception ignored) {}
@@ -765,7 +773,6 @@ public class RemotePcActivity extends Activity {
             h264Active = false;
             mainHandler.post(new Runnable() {
                 @Override public void run() {
-                    if (videoTextureView != null) videoTextureView.setVisibility(View.GONE);
                     if (screenCanvas != null) screenCanvas.invalidate();
                 }
             });
@@ -809,9 +816,9 @@ public class RemotePcActivity extends Activity {
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
                                             h264Active = true;
-                                            if (videoTextureView != null) videoTextureView.setVisibility(View.VISIBLE);
                                             if (screenCanvas != null) {
                                                 screenCanvas.setVideoSize(h264VideoW > 0 ? h264VideoW : 1440, h264VideoH > 0 ? h264VideoH : 900);
+                                                screenCanvas.invalidate();
                                             }
                                             showOnlineUi();
                                         }
@@ -859,13 +866,25 @@ public class RemotePcActivity extends Activity {
         if (payload == null || payload.length <= 5) return;
         boolean isKey = (payload[0] & 0x01) != 0;
         int nalLen = payload.length - 1;
+        if (firstH264PktMs == 0L) firstH264PktMs = SystemClock.uptimeMillis();
+        if (isKey) lastH264KeyPacket = payload;
+
+        if (!h264Active && firstH264PktMs > 0L && (SystemClock.uptimeMillis() - firstH264PktMs) > 2800L) {
+            releaseH264Decoder();
+            h264Supported = false;
+            sendStreamConfigToWs();
+            return;
+        }
+
         synchronized (codecLock) {
             if (videoSurface == null || !videoSurface.isValid()) return;
             try {
+                byte[] sps = null;
+                byte[] pps = null;
                 if (h264Codec == null) {
                     if (!isKey) return;
-                    byte[] sps = extractNalByType(payload, 1, nalLen, 7);
-                    byte[] pps = extractNalByType(payload, 1, nalLen, 8);
+                    sps = extractNalByType(payload, 1, nalLen, 7);
+                    pps = extractNalByType(payload, 1, nalLen, 8);
                     int w = h264VideoW > 0 ? h264VideoW : 1440;
                     int h = h264VideoH > 0 ? h264VideoH : 900;
                     if (!startH264DecoderLocked(w, h, sps, pps)) return;
@@ -878,10 +897,15 @@ public class RemotePcActivity extends Activity {
                 }
                 ByteBuffer inBuf = h264Codec.getInputBuffer(inIdx);
                 if (inBuf == null) return;
+                byte[] idrOnly = (isKey && (sps != null || pps != null)) ? extractNalByType(payload, 1, nalLen, 5) : null;
+                int writeOff = idrOnly != null ? 0 : 1;
+                int writeLen = idrOnly != null ? idrOnly.length : nalLen;
+                byte[] src = idrOnly != null ? idrOnly : payload;
+                if (writeLen <= 0 || writeLen > inBuf.capacity()) return;
                 inBuf.clear();
-                inBuf.put(payload, 1, nalLen);
+                inBuf.put(src, writeOff, writeLen);
                 h264PtsUs += 16667L;
-                h264Codec.queueInputBuffer(inIdx, 0, nalLen, h264PtsUs, isKey ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
+                h264Codec.queueInputBuffer(inIdx, 0, writeLen, h264PtsUs, isKey ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                 if (isKey) h264NeedKey = false;
             } catch (Exception e) {
                 releaseH264Decoder();
@@ -1239,14 +1263,20 @@ public class RemotePcActivity extends Activity {
         screenTabWrap.setBackgroundColor(Color.parseColor("#08080B"));
 
         videoTextureView = new TextureView(this);
-        videoTextureView.setOpaque(false);
-        videoTextureView.setVisibility(View.GONE);
+        videoTextureView.setOpaque(true);
+        videoTextureView.setVisibility(View.VISIBLE);
         videoTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override
             public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
                 videoSurface = new Surface(st);
                 h264NeedKey = true;
                 if (screenCanvas != null) screenCanvas.updateVideoTransform();
+                final byte[] cachedKey = lastH264KeyPacket;
+                if (cachedKey != null && h264Codec == null && alive) {
+                    infoExec.execute(new Runnable() {
+                        @Override public void run() { feedH264Packet(cachedKey); }
+                    });
+                }
             }
             @Override
             public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
@@ -1254,7 +1284,7 @@ public class RemotePcActivity extends Activity {
             }
             @Override
             public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
-                releaseH264Decoder();
+                releaseH264Decoder(true);
                 if (videoSurface != null) {
                     try { videoSurface.release(); } catch (Exception ignored) {}
                     videoSurface = null;
@@ -1264,6 +1294,9 @@ public class RemotePcActivity extends Activity {
             @Override
             public void onSurfaceTextureUpdated(SurfaceTexture st) {}
         });
+        if (videoTextureView.isAvailable() && videoTextureView.getSurfaceTexture() != null) {
+            videoSurface = new Surface(videoTextureView.getSurfaceTexture());
+        }
         screenTabWrap.addView(videoTextureView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         screenCanvas = new RemoteScreenCanvas(this);
@@ -3644,6 +3677,7 @@ public class RemotePcActivity extends Activity {
                     videoDstRect.set(baseRect.left + panX, baseRect.top + panY, baseRect.right + panX, baseRect.bottom + panY);
                     videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
                     videoTextureView.setTransform(videoMatrix);
+                    videoTextureView.invalidate();
                 }
                 return true;
             }
@@ -3671,6 +3705,7 @@ public class RemotePcActivity extends Activity {
                 videoDstRect.set(cx - sw * 0.5f, cy - sh * 0.5f, cx + sw * 0.5f, cy + sh * 0.5f);
                 videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
                 videoTextureView.setTransform(videoMatrix);
+                videoTextureView.invalidate();
             }
             return true;
         }
