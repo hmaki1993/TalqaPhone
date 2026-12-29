@@ -50,7 +50,7 @@ import java.util.concurrent.Executors;
 
 public class TalqaServerService extends Service {
     private static final String TAG = "TalqaService";
-    private static final String CH_ID = "talqa_wifi_srv_v2";
+    public static final String CH_ID = "talqa_wifi_srv_v3";
     private static final String CH_UPD = "talqa_app_updates";
 
     public static volatile boolean isRunning = false;
@@ -277,21 +277,7 @@ public class TalqaServerService extends Service {
     }
 
     private void updateNotificationForState(int state, String pcHost) {
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            String msg;
-            if (state == TalqaLinkManager.STATE_CONNECTED) {
-                msg = "Connected to " + (pcHost != null && !pcHost.isEmpty() ? pcHost : "PC");
-            } else if (state == TalqaLinkManager.STATE_NO_WIFI) {
-                msg = "Waiting for Wi-Fi / USB...";
-            } else if (state == TalqaLinkManager.STATE_UNPAIRED) {
-                msg = "Ready — Scan QR to connect";
-            } else {
-                msg = "Searching for PC" + (pcHost != null && !pcHost.isEmpty() ? (" (" + pcHost + ")") : "") + "...";
-            }
-            nm.notify(8790, buildNotification(msg));
-        } catch (Exception ignored) {}
+        // Keep background notification silent/deferred; never re-post on state transitions.
     }
 
     @Override
@@ -578,11 +564,12 @@ public class TalqaServerService extends Service {
             if (nm != null) {
                 try { nm.deleteNotificationChannel("talqa_wifi_srv"); } catch (Exception ignored) {}
                 try { nm.deleteNotificationChannel("talqa_wifi_srv_min"); } catch (Exception ignored) {}
-                NotificationChannel ch = new NotificationChannel(CH_ID, "TalqaPhone Connection", NotificationManager.IMPORTANCE_LOW);
+                try { nm.deleteNotificationChannel("talqa_wifi_srv_v2"); } catch (Exception ignored) {}
+                NotificationChannel ch = new NotificationChannel(CH_ID, "TalqaPhone Background Link", NotificationManager.IMPORTANCE_MIN);
                 ch.setShowBadge(false);
                 ch.setSound(null, null);
                 ch.enableVibration(false);
-                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
                 nm.createNotificationChannel(ch);
 
                 NotificationChannel chUpd = new NotificationChannel(CH_UPD, "TalqaPhone Updates", NotificationManager.IMPORTANCE_HIGH);
@@ -726,72 +713,7 @@ public class TalqaServerService extends Service {
      * "displaying over other apps" system notification!), falling back to TYPE_APPLICATION_OVERLAY.
      */
     private void runWithOverlayFocus(final Runnable action) {
-        final Context overlayCtx;
-        final int type;
-        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
-            overlayCtx = this;
-            type = (Build.VERSION.SDK_INT >= 26)
-                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    : WindowManager.LayoutParams.TYPE_PHONE;
-        } else {
-            action.run();
-            return;
-        }
-        final WindowManager wm = (WindowManager) overlayCtx.getSystemService(WINDOW_SERVICE);
-        if (wm == null) {
-            action.run();
-            return;
-        }
-        if (activeFocusClipView != null) {
-            try {
-                WindowManager prevWm = (WindowManager) activeFocusClipView.getContext().getSystemService(WINDOW_SERVICE);
-                if (prevWm != null) prevWm.removeViewImmediate(activeFocusClipView);
-            } catch (Exception ignored) {}
-            activeFocusClipView = null;
-        }
-        final boolean[] done = new boolean[]{false};
-        final View[] holder = new View[1];
-        final Runnable cleanupAndRun = new Runnable() {
-            @Override
-            public void run() {
-                if (done[0]) return;
-                done[0] = true;
-                try { action.run(); } catch (Exception ignored) {}
-                View fv = holder[0];
-                if (fv != null) {
-                    try { wm.removeViewImmediate(fv); } catch (Exception ignored) {}
-                    if (activeFocusClipView == fv) activeFocusClipView = null;
-                }
-            }
-        };
-        View focusView = new View(overlayCtx) {
-            @Override
-            public void onWindowFocusChanged(boolean hasWindowFocus) {
-                super.onWindowFocusChanged(hasWindowFocus);
-                if (hasWindowFocus && !done[0]) {
-                    mainHandler.post(cleanupAndRun);
-                }
-            }
-        };
-        focusView.setAlpha(0f);
-        holder[0] = focusView;
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                1, 1, type,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = 0;
-        lp.y = 0;
-        try {
-            wm.addView(focusView, lp);
-            activeFocusClipView = focusView;
-            mainHandler.postDelayed(cleanupAndRun, 380L);
-        } catch (Exception e) {
-            action.run();
-        }
+        action.run();
     }
 
     private void startClipboardWatcher() {
@@ -875,30 +797,25 @@ public class TalqaServerService extends Service {
     }
 
     private Notification buildNotification(String text) {
-        Intent i = new Intent(this, MainActivity.class);
+        Intent i = new Intent(this, TalqaHubActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE);
-
-        Intent clipIntent = new Intent(this, ClipTrampolineActivity.class);
-        clipIntent.putExtra("mode", "push_clip");
-        clipIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent clipPi = PendingIntent.getActivity(this, 8792, clipIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CH_ID)
                 : new Notification.Builder(this);
         if (Build.VERSION.SDK_INT >= 31) {
-            b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+            b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED);
         }
-        Notification n = b.setContentTitle("TalqaPhone")
+        b.setContentTitle("TalqaPhone")
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_talqa)
                 .setContentIntent(pi)
-                .addAction(0, "Send Clipboard to PC", clipPi)
-                .setPriority(Notification.PRIORITY_LOW)
-                .setOngoing(true)
-                .build();
-        n.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
-        return n;
+                .setPriority(Notification.PRIORITY_MIN)
+                .setOngoing(false);
+        if (Build.VERSION.SDK_INT >= 21) {
+            b.setVisibility(Notification.VISIBILITY_SECRET);
+        }
+        return b.build();
     }
 
     public static void startServiceCompat(Context ctx) {
@@ -943,11 +860,7 @@ public class TalqaServerService extends Service {
                 PendingIntent pi1 = PendingIntent.getBroadcast(appCtx, 8799, wake, piFlags);
                 PendingIntent pi2 = PendingIntent.getBroadcast(appCtx, 8798, wake, piFlags);
                 long now = SystemClock.elapsedRealtime();
-                boolean canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
-                if (canExact && Build.VERSION.SDK_INT >= 23) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + 1000L, pi1);
-                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + 4500L, pi2);
-                } else if (Build.VERSION.SDK_INT >= 23) {
+                if (Build.VERSION.SDK_INT >= 23) {
                     am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + 1000L, pi1);
                     am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + 4500L, pi2);
                 } else {

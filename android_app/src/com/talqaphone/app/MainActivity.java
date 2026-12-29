@@ -343,9 +343,6 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasNotifPerm() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        }
         return true;
     }
 
@@ -584,7 +581,6 @@ public class MainActivity extends Activity {
         permRowOemBg = makePermRow();
         permCard.addView(permRowStorage);
         permCard.addView(permRowBattery);
-        if (Build.VERSION.SDK_INT >= 33) permCard.addView(permRowNotif);
         permCard.addView(permRowCam);
         if (needsOemBgStep()) permCard.addView(permRowOemBg);
 
@@ -692,6 +688,57 @@ public class MainActivity extends Activity {
         acState.setTextSize(12f);
         acRow.addView(acState);
         infoCard.addView(acRow);
+
+        View div3 = new View(this);
+        div3.setBackgroundColor(pal.line);
+        LinearLayout.LayoutParams d3lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        d3lp.setMarginStart(dp(38));
+        infoCard.addView(div3, d3lp);
+
+        // Row 4: Hide Shade Notification shortcut
+        LinearLayout notifRow = new LinearLayout(this);
+        notifRow.setOrientation(LinearLayout.HORIZONTAL);
+        notifRow.setGravity(Gravity.CENTER_VERTICAL);
+        notifRow.setPadding(0, dp(10), 0, dp(10));
+        notifRow.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.TRANSPARENT, 10), pal.ripple));
+        ImageView nIco = new ImageView(this);
+        nIco.setImageDrawable(TalqaTheme.icon(this, "eye_off", 20, pal.textSoft));
+        nIco.setScaleType(ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams nilp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        nilp.setMarginEnd(dp(12));
+        notifRow.addView(nIco, nilp);
+
+        TextView nTitle = new TextView(this);
+        nTitle.setText(t("Hide Shade Notification", "\u0625\u062e\u0641\u0627\u0621 \u0625\u0634\u0639\u0627\u0631 \u0627\u0644\u0633\u062a\u0627\u0631\u0629 \u0646\u0647\u0627\u0626\u064a\u0627\u064b"));
+        nTitle.setTextColor(pal.textStrong);
+        nTitle.setTextSize(13.5f);
+        nTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        notifRow.addView(nTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView nChev = new ImageView(this);
+        nChev.setImageDrawable(TalqaTheme.icon(this, "chevron_right", 15, pal.muted));
+        notifRow.addView(nChev, new LinearLayout.LayoutParams(dp(15), dp(15)));
+
+        notifRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        Intent ci = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+                        ci.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        ci.putExtra(Settings.EXTRA_CHANNEL_ID, TalqaServerService.CH_ID);
+                        startActivity(ci);
+                        return;
+                    }
+                } catch (Exception ignored) {}
+                try {
+                    Intent ai = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    ai.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(ai);
+                } catch (Exception ignored) {}
+            }
+        });
+        infoCard.addView(notifRow);
 
         root.addView(infoCard, icp);
 

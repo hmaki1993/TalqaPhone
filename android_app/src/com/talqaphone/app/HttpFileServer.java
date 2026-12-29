@@ -1600,7 +1600,6 @@ public class HttpFileServer {
                         .setContentIntent(pi)
                         .setAutoCancel(true)
                         .setPriority(Notification.PRIORITY_HIGH)
-                        .setFullScreenIntent(pi, true)
                         .build();
                 nm.notify(8796, n);
                 notified = true;
