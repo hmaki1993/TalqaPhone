@@ -1528,13 +1528,11 @@ public class TalqaHubActivity extends Activity {
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(dp(10));
+        lp.setMarginEnd(dp(12));
         item.setLayoutParams(lp);
 
         FrameLayout iconBox = new FrameLayout(this);
-        iconBox.setBackground(TalqaTheme.ripple(
-                w.active ? TalqaTheme.calmActivePill(this, pal, 16) : TalqaTheme.card(this, pal.card, 16),
-                pal.ripple));
+        iconBox.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.TRANSPARENT, 14), pal.ripple));
 
         final ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1544,7 +1542,7 @@ public class TalqaHubActivity extends Activity {
         if (cached != null && !cached.isRecycled()) {
             iv.setImageBitmap(cached);
         } else {
-            iv.setImageDrawable(TalqaTheme.icon(this, mapPcProcToIcon(w.proc, w.title), 24, w.active ? pal.accentText : pal.textStrong));
+            iv.setImageDrawable(TalqaTheme.icon(this, mapPcProcToIcon(w.proc, w.title), 28, w.active ? pal.accentText : pal.textStrong));
             thumbExec.execute(new Runnable() {
                 @Override public void run() {
                     final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(TalqaHubActivity.this, w.pid, w.proc);
@@ -1561,8 +1559,8 @@ public class TalqaHubActivity extends Activity {
                 }
             });
         }
-        iconBox.addView(iv, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
-        item.addView(iconBox, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        iconBox.addView(iv, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
+        item.addView(iconBox, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         View dot = new View(this);
         dot.setBackground(TalqaTheme.card(this,
