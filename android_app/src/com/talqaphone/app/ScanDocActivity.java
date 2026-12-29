@@ -210,7 +210,7 @@ public class ScanDocActivity extends Activity implements SurfaceHolder.Callback 
         livePillTxt.setText(TalqaTheme.t(this, "TalqaPhone · Live", "TalqaPhone · \u0645\u0628\u0627\u0634\u0631"));
         livePillTxt.setTextColor(Color.WHITE);
         livePillTxt.setTextSize(12.5f);
-        livePillTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        livePillTxt.setTypeface(TalqaTheme.fontBold(ScanDocActivity.this));
         livePill.addView(livePillTxt);
 
         FrameLayout.LayoutParams mplp = new FrameLayout.LayoutParams(
@@ -266,7 +266,7 @@ public class ScanDocActivity extends Activity implements SurfaceHolder.Callback 
         hintPill.setText(TalqaTheme.t(this, "Position document inside frame", "\u0636\u0639 \u0627\u0644\u0645\u0633\u062a\u0646\u062f \u062f\u0627\u062e\u0644 \u0627\u0644\u0625\u0637\u0627\u0631"));
         hintPill.setTextColor(Color.parseColor("#F4F4F5"));
         hintPill.setTextSize(12.5f);
-        hintPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        hintPill.setTypeface(TalqaTheme.fontMedium(ScanDocActivity.this));
         hintPill.setPadding(dp(15), dp(7), dp(15), dp(7));
         GradientDrawable hpBg = new GradientDrawable();
         hpBg.setColor(Color.parseColor("#8814161D"));
@@ -310,7 +310,7 @@ public class ScanDocActivity extends Activity implements SurfaceHolder.Callback 
         thumbBadge.setText("0");
         thumbBadge.setTextColor(Color.parseColor("#09090B"));
         thumbBadge.setTextSize(11f);
-        thumbBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        thumbBadge.setTypeface(TalqaTheme.fontBold(ScanDocActivity.this));
         thumbBadge.setGravity(Gravity.CENTER);
         GradientDrawable tbBg = new GradientDrawable();
         tbBg.setShape(GradientDrawable.OVAL);
@@ -356,7 +356,7 @@ public class ScanDocActivity extends Activity implements SurfaceHolder.Callback 
         doneBtn.setText(TalqaTheme.t(this, "Done", "\u062a\u0645"));
         doneBtn.setTextColor(Color.parseColor("#09090B"));
         doneBtn.setTextSize(14f);
-        doneBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        doneBtn.setTypeface(TalqaTheme.fontBold(ScanDocActivity.this));
         doneBtn.setPadding(dp(20), dp(11), dp(20), dp(11));
         GradientDrawable dbBg = new GradientDrawable();
         dbBg.setColor(Color.WHITE);

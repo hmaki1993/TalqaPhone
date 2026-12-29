@@ -673,7 +673,7 @@ public class AntigravityChatActivity extends Activity {
         titleTxt.setText("Antigravity");
         titleTxt.setTextColor(Color.parseColor("#FFFFFF"));
         titleTxt.setTextSize(13.5f);
-        titleTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTxt.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         if (Build.VERSION.SDK_INT >= 21) titleTxt.setLetterSpacing(-0.01f);
         titleTxt.setGravity(Gravity.CENTER);
         titleTxt.setSingleLine(true);
@@ -732,7 +732,7 @@ public class AntigravityChatActivity extends Activity {
         liveStatusTxt.setText(t("Working on your request...", "\u062c\u0627\u0631\u064a \u0627\u0644\u0639\u0645\u0644 \u0639\u0644\u0649 \u0637\u0644\u0628\u0643..."));
         liveStatusTxt.setTextColor(Color.parseColor("#ECECEF"));
         liveStatusTxt.setTextSize(12.5f);
-        liveStatusTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        liveStatusTxt.setTypeface(TalqaTheme.fontMedium(AntigravityChatActivity.this));
         liveStatusTxt.setSingleLine(true);
         liveStatusTxt.setEllipsize(TextUtils.TruncateAt.END);
         liveBanner.addView(liveStatusTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -751,7 +751,7 @@ public class AntigravityChatActivity extends Activity {
         stopTxt.setText(t("Stop", "\u0625\u064a\u0642\u0627\u0641"));
         stopTxt.setTextColor(Color.parseColor("#FF1F26"));
         stopTxt.setTextSize(11f);
-        stopTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        stopTxt.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         stopBtn.addView(stopTxt);
         stopBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sendStopAction(); }
@@ -1183,7 +1183,7 @@ public class AntigravityChatActivity extends Activity {
         hTitle.setText(t("Model & Usage", "\u0627\u0644\u0645\u0648\u062f\u064a\u0644 \u0648\u0627\u0644\u0627\u0633\u062a\u0647\u0644\u0627\u0643"));
         hTitle.setTextColor(Color.parseColor("#F4F4F5"));
         hTitle.setTextSize(16f);
-        hTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hTitle.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         head.addView(hTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TalqaHubData.AgyModelPopupResult[] curPopup = new TalqaHubData.AgyModelPopupResult[1];
@@ -1237,7 +1237,7 @@ public class AntigravityChatActivity extends Activity {
         mNameTv.setText(!activeModelLabel.isEmpty() ? activeModelLabel : t("Active Model", "\u0627\u0644\u0645\u0648\u062f\u064a\u0644 \u0627\u0644\u062d\u0627\u0644\u064a"));
         mNameTv.setTextColor(Color.parseColor("#F4F4F5"));
         mNameTv.setTextSize(13.5f);
-        mNameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        mNameTv.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         ctxLeft.addView(mNameTv);
 
         TextView ctxStatTv = new TextView(this);
@@ -1253,7 +1253,7 @@ public class AntigravityChatActivity extends Activity {
         compactBtn.setText("/compact");
         compactBtn.setTextColor(Color.parseColor("#F4F4F5"));
         compactBtn.setTextSize(11f);
-        compactBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        compactBtn.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         compactBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
         compactBtn.setBackground(withRipple(makeCard("#1D2231", 99), "#33FFFFFF"));
         compactBtn.setOnClickListener(new View.OnClickListener() {
@@ -1476,14 +1476,14 @@ public class AntigravityChatActivity extends Activity {
         hTitle.setText(t("Conversations", "\u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0627\u062a"));
         hTitle.setTextColor(Color.parseColor("#FFFFFF"));
         hTitle.setTextSize(18f);
-        hTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hTitle.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         head.addView(hTitle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView countPill = new TextView(this);
         countPill.setText(String.valueOf(convs.size()));
         countPill.setTextColor(Color.parseColor("#AEAEB2"));
         countPill.setTextSize(11f);
-        countPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        countPill.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
         countPill.setPadding(dp(8), dp(2), dp(8), dp(2));
         countPill.setBackground(makeCard("#2C2C2E", 99));
         LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1498,7 +1498,7 @@ public class AntigravityChatActivity extends Activity {
             offBadge.setText(t("Offline", "\u0623\u0648\u0641\u0644\u0627\u064a\u0646"));
             offBadge.setTextColor(Color.parseColor("#FF9F0A"));
             offBadge.setTextSize(10.5f);
-            offBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            offBadge.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
             offBadge.setPadding(dp(9), dp(3), dp(9), dp(3));
             offBadge.setBackground(makeCard("#2C2314", 99));
             LinearLayout.LayoutParams oblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1600,7 +1600,7 @@ public class AntigravityChatActivity extends Activity {
                 tView.setText(c.title);
                 tView.setTextColor(Color.parseColor("#FFFFFF"));
                 tView.setTextSize(15f);
-                tView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                tView.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
                 tView.setSingleLine(true);
                 tView.setEllipsize(TextUtils.TruncateAt.END);
                 topRow.addView(tView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1632,7 +1632,7 @@ public class AntigravityChatActivity extends Activity {
                 tagPill.setText(tagStr);
                 tagPill.setTextColor(isCur ? pal.accentInk : pal.textSoft);
                 tagPill.setTextSize(10.5f);
-                tagPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                tagPill.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
                 tagPill.setPadding(dp(7), dp(2), dp(7), dp(2));
                 tagPill.setBackground(TalqaTheme.card(AntigravityChatActivity.this, isCur ? pal.accentBg : pal.surface2, 99));
                 LinearLayout.LayoutParams tplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1868,7 +1868,7 @@ public class AntigravityChatActivity extends Activity {
             langTv.setText(lang);
             langTv.setTextColor(Color.parseColor("#8E8E93"));
             langTv.setTextSize(10.5f);
-            langTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            langTv.setTypeface(TalqaTheme.fontBold(AntigravityChatActivity.this));
             ch.addView(langTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             LinearLayout cpyCodeBtn = new LinearLayout(this);

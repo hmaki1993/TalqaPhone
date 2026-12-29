@@ -418,7 +418,7 @@ public class MainActivity extends Activity {
             brand.setTextColor(pal.textStrong);
             brand.setTextSize(20f);
             brand.setLetterSpacing(-0.025f);
-            brand.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            brand.setTypeface(TalqaTheme.fontBold(MainActivity.this));
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             header.addView(brand, bp);
         } else {
@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
         statusTxt.setText("Wi-Fi");
         statusTxt.setTextColor(pal.text);
         statusTxt.setTextSize(12.5f);
-        statusTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        statusTxt.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         pill.addView(statusTxt);
 
         header.addView(pill);
@@ -472,14 +472,14 @@ public class MainActivity extends Activity {
         updTitle.setText(t("Software Update", "تحديث التطبيق"));
         updTitle.setTextColor(pal.textStrong);
         updTitle.setTextSize(16f);
-        updTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        updTitle.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         updHead.addView(updTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         updVersionBadge = new TextView(this);
         updVersionBadge.setText("v1.0");
         updVersionBadge.setTextColor(pal.textStrong);
         updVersionBadge.setTextSize(11.5f);
-        updVersionBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        updVersionBadge.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         updVersionBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
         updVersionBadge.setBackground(TalqaTheme.surfacePill(this, pal, 99));
         updHead.addView(updVersionBadge);
@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
         updInstallBtn.setText(t("Download & Install", "تنزيل وتثبيت"));
         updInstallBtn.setTextColor(pal.accentText);
         updInstallBtn.setTextSize(13.5f);
-        updInstallBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        updInstallBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         updInstallBtn.setGravity(Gravity.CENTER);
         updInstallBtn.setPadding(dp(14), dp(11), dp(14), dp(11));
         updInstallBtn.setBackground(TalqaTheme.ripple(TalqaTheme.calmActivePill(this, pal, 12), pal.ripple));
@@ -531,7 +531,7 @@ public class MainActivity extends Activity {
         updLaterBtn.setText(t("Later", "لاحقاً"));
         updLaterBtn.setTextColor(pal.muted);
         updLaterBtn.setTextSize(13f);
-        updLaterBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        updLaterBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         updLaterBtn.setGravity(Gravity.CENTER);
         updLaterBtn.setPadding(dp(16), dp(11), dp(16), dp(11));
         updLaterBtn.setBackground(TalqaTheme.ripple(TalqaTheme.surfacePill(this, pal, 12), pal.ripple));
@@ -562,7 +562,7 @@ public class MainActivity extends Activity {
         permTitle.setText(t("Required Permissions", "الأذونات المطلوبة"));
         permTitle.setTextColor(pal.textStrong);
         permTitle.setTextSize(15f);
-        permTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        permTitle.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         permCard.addView(permTitle);
 
         TextView permDesc = new TextView(this);
@@ -588,7 +588,7 @@ public class MainActivity extends Activity {
         permBtn.setText(t("Grant Storage Access", "منح صلاحية الملفات"));
         permBtn.setTextColor(pal.accentText);
         permBtn.setTextSize(13.5f);
-        permBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        permBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         permBtn.setGravity(Gravity.CENTER);
         permBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
         permBtn.setBackground(TalqaTheme.ripple(TalqaTheme.calmActivePill(this, pal, 14), pal.ripple));
@@ -624,7 +624,7 @@ public class MainActivity extends Activity {
         infoPc = new TextView(this);
         infoPc.setTextColor(pal.textStrong);
         infoPc.setTextSize(14.5f);
-        infoPc.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        infoPc.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         infoPc.setSingleLine(true);
         infoPc.setEllipsize(android.text.TextUtils.TruncateAt.END);
         pcInfoRow.addView(infoPc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -651,7 +651,7 @@ public class MainActivity extends Activity {
         infoPhone = new TextView(this);
         infoPhone.setTextColor(pal.textSoft);
         infoPhone.setTextSize(13.5f);
-        infoPhone.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        infoPhone.setTypeface(TalqaTheme.fontMedium(MainActivity.this));
         infoPhone.setSingleLine(true);
         infoPhone.setEllipsize(android.text.TextUtils.TruncateAt.END);
         phInfoRow.addView(infoPhone, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -679,7 +679,7 @@ public class MainActivity extends Activity {
         acTitle.setText(t("Auto-Connect on Wi-Fi", "\u0627\u062a\u0635\u0627\u0644 \u062a\u0644\u0642\u0627\u0626\u064a \u0639\u0628\u0631 \u0627\u0644\u0648\u0627\u064a \u0641\u0627\u064a"));
         acTitle.setTextColor(pal.textStrong);
         acTitle.setTextSize(13.5f);
-        acTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        acTitle.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         acRow.addView(acTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView acState = new TextView(this);
@@ -712,7 +712,7 @@ public class MainActivity extends Activity {
         nTitle.setText(t("Hide Shade Notification", "\u0625\u062e\u0641\u0627\u0621 \u0625\u0634\u0639\u0627\u0631 \u0627\u0644\u0633\u062a\u0627\u0631\u0629 \u0646\u0647\u0627\u0626\u064a\u0627\u064b"));
         nTitle.setTextColor(pal.textStrong);
         nTitle.setTextSize(13.5f);
-        nTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        nTitle.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         notifRow.addView(nTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         ImageView nChev = new ImageView(this);
@@ -747,7 +747,7 @@ public class MainActivity extends Activity {
         openAppBtn.setText(t("Open TalqaPhone \u00b7 Phone & PC", "\u0641\u062a\u062d \u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u00b7 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644 \u0648\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"));
         openAppBtn.setTextColor(Color.WHITE);
         openAppBtn.setTextSize(14.5f);
-        openAppBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        openAppBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         openAppBtn.setGravity(Gravity.CENTER);
         openAppBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "display", 17, Color.WHITE), null, null, null);
         openAppBtn.setCompoundDrawablePadding(dp(8));
@@ -767,7 +767,7 @@ public class MainActivity extends Activity {
         scanBtn.setText(t("Scan QR Code on PC", "امسح رمز QR من الكمبيوتر"));
         scanBtn.setTextColor(pal.accentText);
         scanBtn.setTextSize(14.5f);
-        scanBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        scanBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         scanBtn.setGravity(Gravity.CENTER);
         scanBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "qr", 17, pal.accentText), null, null, null);
         scanBtn.setCompoundDrawablePadding(dp(8));
@@ -785,7 +785,7 @@ public class MainActivity extends Activity {
         reconnectBtn.setText(t("Reconnect Now", "إعادة الاتصال الآن"));
         reconnectBtn.setTextColor(pal.accentText);
         reconnectBtn.setTextSize(14f);
-        reconnectBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        reconnectBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         reconnectBtn.setGravity(Gravity.CENTER);
         reconnectBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "refresh", 16, pal.accentText), null, null, null);
         reconnectBtn.setCompoundDrawablePadding(dp(8));
@@ -806,7 +806,7 @@ public class MainActivity extends Activity {
         disconnectBtn.setText(t("Disconnect from PC", "قطع الاتصال بالكمبيوتر"));
         disconnectBtn.setTextColor(pal.danger);
         disconnectBtn.setTextSize(14f);
-        disconnectBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        disconnectBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         disconnectBtn.setGravity(Gravity.CENTER);
         disconnectBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "close", 16, pal.danger), null, null, null);
         disconnectBtn.setCompoundDrawablePadding(dp(8));

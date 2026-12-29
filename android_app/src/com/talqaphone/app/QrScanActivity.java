@@ -142,7 +142,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         title.setText(TalqaTheme.t(this, "Scan QR Code", "\u0645\u0633\u062d \u0631\u0645\u0632 QR"));
         title.setTextColor(Color.parseColor("#FFFFFF"));
         title.setTextSize(20f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTypeface(TalqaTheme.fontBold(QrScanActivity.this));
         title.setGravity(Gravity.CENTER);
         topWrap.addView(title);
 
@@ -213,7 +213,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         tv.setText(txt);
         tv.setTextColor(Color.parseColor("#F4F4F5"));
         tv.setTextSize(14f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(QrScanActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(26), dp(12), dp(26), dp(12));
         GradientDrawable bg = new GradientDrawable();

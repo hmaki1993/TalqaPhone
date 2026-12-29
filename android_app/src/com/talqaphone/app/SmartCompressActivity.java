@@ -140,7 +140,7 @@ public class SmartCompressActivity extends Activity {
         title.setText(t("Smart Compressor", "\u0627\u0644\u0636\u063a\u0637 \u0627\u0644\u0630\u0643\u064a \u0627\u0644\u062a\u0644\u0642\u0627\u0626\u064a"));
         title.setTextColor(pal.textStrong);
         title.setTextSize(17.5f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(top);
 
@@ -161,14 +161,14 @@ public class SmartCompressActivity extends Activity {
         lbl.setTextColor(pal.muted);
         lbl.setTextSize(10.5f);
         lbl.setLetterSpacing(0.06f);
-        lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        lbl.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         hero.addView(lbl);
 
         savedHeroTxt = new TextView(this);
         savedHeroTxt.setText("0 MB");
         savedHeroTxt.setTextColor(pal.accentText);
         savedHeroTxt.setTextSize(32f);
-        savedHeroTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        savedHeroTxt.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         shlp.topMargin = dp(4);
         hero.addView(savedHeroTxt, shlp);
@@ -244,7 +244,7 @@ public class SmartCompressActivity extends Activity {
         modeBalBtn = new TextView(this);
         modeBalBtn.setText(t("Balanced (Same Look)", "\u0645\u062a\u0648\u0627\u0632\u0646 (\u0646\u0641\u0633 \u0627\u0644\u062c\u0648\u062f\u0629)"));
         modeBalBtn.setTextSize(12.5f);
-        modeBalBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        modeBalBtn.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         modeBalBtn.setGravity(Gravity.CENTER);
         modeBalBtn.setPadding(dp(8), dp(9), dp(8), dp(9));
         modeBalBtn.setOnClickListener(new View.OnClickListener() {
@@ -259,7 +259,7 @@ public class SmartCompressActivity extends Activity {
         modeMaxBtn = new TextView(this);
         modeMaxBtn.setText(t("Max Space Saver", "\u0623\u0642\u0635\u0649 \u062a\u0648\u0641\u064a\u0631 \u0645\u0633\u0627\u062d\u0629"));
         modeMaxBtn.setTextSize(12.5f);
-        modeMaxBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        modeMaxBtn.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         modeMaxBtn.setGravity(Gravity.CENTER);
         modeMaxBtn.setPadding(dp(8), dp(9), dp(8), dp(9));
         modeMaxBtn.setOnClickListener(new View.OnClickListener() {
@@ -295,7 +295,7 @@ public class SmartCompressActivity extends Activity {
         scanSummaryTxt.setText(t("Scanning gallery...", "\u062c\u0627\u0631\u064a \u0641\u062d\u0635 \u0627\u0644\u0645\u0639\u0631\u0636..."));
         scanSummaryTxt.setTextColor(pal.textStrong);
         scanSummaryTxt.setTextSize(14f);
-        scanSummaryTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        scanSummaryTxt.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         batchCard.addView(scanSummaryTxt);
 
         batchProgressTxt = new TextView(this);
@@ -322,7 +322,7 @@ public class SmartCompressActivity extends Activity {
         compressAllBtn.setText(t("Compress All Now", "\u0636\u063a\u0637 \u0627\u0644\u0642\u062f\u064a\u0645 \u0643\u0644\u0647 \u0627\u0644\u0622\u0646"));
         compressAllBtn.setTextColor(pal.accentInk);
         compressAllBtn.setTextSize(14.5f);
-        compressAllBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        compressAllBtn.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         compressAllBtn.setGravity(Gravity.CENTER);
         compressAllBtn.setPadding(dp(16), dp(13), dp(16), dp(13));
         compressAllBtn.setBackground(withRipple(makeCard(pal.accentBg, 99), pal.rippleOnAccent));
@@ -349,7 +349,7 @@ public class SmartCompressActivity extends Activity {
         compressPhotosBtn.setText(t("Photos Only", "\u0627\u0644\u0635\u0648\u0631 \u0641\u0642\u0637"));
         compressPhotosBtn.setTextColor(pal.text);
         compressPhotosBtn.setTextSize(12.5f);
-        compressPhotosBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        compressPhotosBtn.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         compressPhotosBtn.setGravity(Gravity.CENTER);
         compressPhotosBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
         compressPhotosBtn.setBackground(withRipple(makeCard(pal.surface2, 99), pal.ripple));
@@ -364,7 +364,7 @@ public class SmartCompressActivity extends Activity {
         compressVideosBtn.setText(t("Videos Only", "\u0627\u0644\u0641\u064a\u062f\u064a\u0648\u0647\u0627\u062a \u0641\u0642\u0637"));
         compressVideosBtn.setTextColor(pal.text);
         compressVideosBtn.setTextSize(12.5f);
-        compressVideosBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        compressVideosBtn.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         compressVideosBtn.setGravity(Gravity.CENTER);
         compressVideosBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
         compressVideosBtn.setBackground(withRipple(makeCard(pal.surface2, 99), pal.ripple));
@@ -386,7 +386,7 @@ public class SmartCompressActivity extends Activity {
         tv.setTextColor(pal.muted);
         tv.setTextSize(11f);
         tv.setLetterSpacing(0.06f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(SmartCompressActivity.this));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginStart(dp(6));
         lp.bottomMargin = dp(8);
@@ -416,7 +416,7 @@ public class SmartCompressActivity extends Activity {
         t1.setText(title);
         t1.setTextColor(pal.textStrong);
         t1.setTextSize(14f);
-        t1.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t1.setTypeface(TalqaTheme.fontMedium(SmartCompressActivity.this));
         col.addView(t1);
         TextView t2 = new TextView(this);
         t2.setText(sub);

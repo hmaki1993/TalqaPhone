@@ -439,6 +439,14 @@
     }
     #connTxt { display: inline-flex; align-items: center; justify-content: center; }
     #connTxt svg { width: 16px; height: 16px; overflow: visible; }
+    .conn-adb-lbl {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      margin-inline-start: 5px;
+      line-height: 1;
+      opacity: 0.92;
+    }
     @keyframes wifiWaveRise {
       0%, 100% { opacity: 0.28; }
       45% { opacity: 1; }
@@ -7811,10 +7819,11 @@
         const ch = r.channel || '';
         const isUsb = !!r.usbTurbo || r.mode === 'mtp' || ch === 'usb-companion' || ch === 'usb-tether' || ch === 'usb-adb';
         const isCloud = ch === 'remote-cloud' && !r.usbTurbo;
-        const iconType = isUsb ? 'usb' : (isCloud ? 'cloud' : 'wifi');
+        const isWifiAdb = !isUsb && !isCloud && (ch === 'wifi-adb' || r.mode === 'adb');
+        const iconType = isUsb ? 'usb' : (isCloud ? 'cloud' : (isWifiAdb ? 'wifi-adb' : 'wifi'));
         if (txt && txt.dataset.iconType !== iconType) {
           txt.dataset.iconType = iconType;
-          txt.innerHTML = isUsb ? ICO_USB : (isCloud ? ICO_CLOUD : ICO_WIFI);
+          txt.innerHTML = isUsb ? ICO_USB : (isCloud ? ICO_CLOUD : (isWifiAdb ? (ICO_WIFI + '<span class="conn-adb-lbl">ADB</span>') : ICO_WIFI));
         }
         const lat = Number(r.latencyMs) || 0;
         if (pill) {
@@ -7823,7 +7832,7 @@
             const sigCls = (lat > 140) ? 'sig-1' : ((lat > 45) ? 'sig-2' : 'sig-3');
             pill.classList.add(sigCls);
           }
-          const modeLabel = isUsb ? 'USB' : (isCloud ? L('إنترنت', 'Cloud') : 'Wi-Fi');
+          const modeLabel = isUsb ? 'USB' : (isCloud ? L('إنترنت', 'Cloud') : (isWifiAdb ? 'Wi-Fi ADB' : 'Wi-Fi'));
           const latTxt = lat > 0 ? ' (' + lat + ' ms)' : '';
           pill.title = modeLabel + latTxt + ' — ' + L('تحديث الاتصال (F5)', 'Refresh connection (F5)');
         }

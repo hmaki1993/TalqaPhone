@@ -22,6 +22,7 @@ import android.text.TextPaint;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.MetricAffectingSpan;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.ImageView;
@@ -205,6 +206,7 @@ public final class TalqaTheme {
             }
             decor.setSystemUiVisibility(flags);
         }
+        hookActivityFonts(act);
     }
 
     public static void applyLayoutDirection(Activity act) {
@@ -291,6 +293,100 @@ public final class TalqaTheme {
 
     private static Typeface sBrandBold;
     private static Typeface sBrandReg;
+    private static Typeface sUiRegular;
+    private static Typeface sUiMedium;
+    private static Typeface sUiBold;
+    private static final java.util.WeakHashMap<ViewGroup, Boolean> sHookedGroups = new java.util.WeakHashMap<ViewGroup, Boolean>();
+
+    private static Typeface loadCompositeFont(Context ctx, String latinAsset, String arAsset, int weight) {
+        if (ctx != null && Build.VERSION.SDK_INT >= 29) {
+            try {
+                android.graphics.fonts.Font latin = new android.graphics.fonts.Font.Builder(ctx.getAssets(), latinAsset).build();
+                android.graphics.fonts.Font arabic = new android.graphics.fonts.Font.Builder(ctx.getAssets(), arAsset).build();
+                android.graphics.fonts.FontFamily latinFam = new android.graphics.fonts.FontFamily.Builder(latin).build();
+                android.graphics.fonts.FontFamily arFam = new android.graphics.fonts.FontFamily.Builder(arabic).build();
+                return new Typeface.CustomFallbackBuilder(latinFam)
+                        .addCustomFallback(arFam)
+                        .setStyle(new android.graphics.fonts.FontStyle(weight, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+                        .build();
+            } catch (Exception ignored) {}
+        }
+        if (ctx != null) {
+            try {
+                return Typeface.createFromAsset(ctx.getAssets(), isAr(ctx) ? arAsset : latinAsset);
+            } catch (Exception ignored) {}
+        }
+        return weight >= 600 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+    }
+
+    public static Typeface fontRegular(Context ctx) {
+        if (sUiRegular == null && ctx != null) {
+            sUiRegular = loadCompositeFont(ctx.getApplicationContext(), "fonts/inter_regular.ttf", "fonts/plex_ar_regular.ttf", 400);
+        }
+        return sUiRegular != null ? sUiRegular : Typeface.DEFAULT;
+    }
+
+    public static Typeface fontMedium(Context ctx) {
+        if (sUiMedium == null && ctx != null) {
+            sUiMedium = loadCompositeFont(ctx.getApplicationContext(), "fonts/inter_medium.ttf", "fonts/plex_ar_medium.ttf", 500);
+        }
+        return sUiMedium != null ? sUiMedium : Typeface.DEFAULT;
+    }
+
+    public static Typeface fontBold(Context ctx) {
+        if (sUiBold == null && ctx != null) {
+            sUiBold = loadCompositeFont(ctx.getApplicationContext(), "fonts/inter_semibold.ttf", "fonts/plex_ar_semibold.ttf", 600);
+        }
+        return sUiBold != null ? sUiBold : Typeface.DEFAULT_BOLD;
+    }
+
+    private static boolean isAppFont(Typeface tf) {
+        return tf == Typeface.MONOSPACE
+                || (sUiRegular != null && tf == sUiRegular)
+                || (sUiMedium != null && tf == sUiMedium)
+                || (sUiBold != null && tf == sUiBold)
+                || (sBrandBold != null && tf == sBrandBold)
+                || (sBrandReg != null && tf == sBrandReg);
+    }
+
+    public static void applyAppFontTree(final Context ctx, View root) {
+        if (ctx == null || root == null) return;
+        if (root instanceof TextView) {
+            TextView tv = (TextView) root;
+            Typeface cur = tv.getTypeface();
+            if (!isAppFont(cur)) {
+                boolean bold = cur != null && cur.isBold();
+                tv.setTypeface(bold ? fontBold(ctx) : fontRegular(ctx));
+            }
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            int n = vg.getChildCount();
+            for (int i = 0; i < n; i++) {
+                applyAppFontTree(ctx, vg.getChildAt(i));
+            }
+            if (!sHookedGroups.containsKey(vg)) {
+                sHookedGroups.put(vg, Boolean.TRUE);
+                vg.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                    @Override public void onChildViewAdded(View parent, View child) {
+                        applyAppFontTree(ctx, child);
+                    }
+                    @Override public void onChildViewRemoved(View parent, View child) {}
+                });
+            }
+        }
+    }
+
+    private static void hookActivityFonts(final Activity act) {
+        if (act == null || act.getWindow() == null) return;
+        final View decor = act.getWindow().getDecorView();
+        if (decor == null) return;
+        decor.post(new Runnable() {
+            @Override public void run() {
+                applyAppFontTree(act, decor);
+            }
+        });
+    }
 
     private static final class BrandTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;

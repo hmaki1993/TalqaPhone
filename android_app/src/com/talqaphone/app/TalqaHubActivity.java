@@ -494,7 +494,7 @@ public class TalqaHubActivity extends Activity {
         topMenuTxt = new TextView(this);
         topMenuTxt.setTextColor(pal.textStrong);
         topMenuTxt.setTextSize(13f);
-        topMenuTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        topMenuTxt.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         LinearLayout.LayoutParams tmtLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tmtLp.setMarginStart(dp(7));
         tmtLp.setMarginEnd(dp(5));
@@ -680,7 +680,7 @@ public class TalqaHubActivity extends Activity {
                     bt.setText(badgeTxt);
                     bt.setTextColor(pal.accentText);
                     bt.setTextSize(12f);
-                    bt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    bt.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     row.addView(bt);
                 } else if (active) {
                     ImageView chk = new ImageView(TalqaHubActivity.this);
@@ -877,14 +877,14 @@ public class TalqaHubActivity extends Activity {
         devName.setText(Build.MODEL != null ? Build.MODEL : t("My Phone", "\u0645\u0648\u0628\u0627\u064a\u0644\u064a"));
         devName.setTextColor(pal.textStrong);
         devName.setTextSize(15.5f);
-        devName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        devName.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         stTop.addView(devName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView freeBadge = new TextView(this);
         freeBadge.setText(totalBytes > 0 ? (TalqaHubData.fmtAndroidStorage(freeBytes, false) + " " + t("free", "\u0645\u062a\u0627\u062d")) : "...");
         freeBadge.setTextColor(pal.textSoft);
         freeBadge.setTextSize(12.5f);
-        freeBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        freeBadge.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
         stTop.addView(freeBadge);
         stCard.addView(stTop);
 
@@ -965,7 +965,7 @@ public class TalqaHubActivity extends Activity {
             pctTv.setText(usedPct + "% " + t("used", "\u0645\u0633\u062a\u062e\u062f\u0645"));
             pctTv.setTextColor(pal.textSoft);
             pctTv.setTextSize(11.5f);
-            pctTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            pctTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
             stFoot.addView(pctTv);
         }
         stCard.addView(stFoot);
@@ -1061,7 +1061,7 @@ public class TalqaHubActivity extends Activity {
         tv.setTextColor(pal.textStrong);
         tv.setTextSize(18f);
         tv.setLetterSpacing(-0.025f);
-        tv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         row.addView(tv);
         return row;
     }
@@ -1084,7 +1084,7 @@ public class TalqaHubActivity extends Activity {
         t1.setText(title);
         t1.setTextColor(pal.textStrong);
         t1.setTextSize(14.5f);
-        t1.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        t1.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         t1.setSingleLine(true);
         t1.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1149,7 +1149,7 @@ public class TalqaHubActivity extends Activity {
         tv.setTextColor(pal.muted);
         tv.setTextSize(11f);
         tv.setLetterSpacing(0.06f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(2);
         lp.bottomMargin = dp(8);
@@ -1229,7 +1229,7 @@ public class TalqaHubActivity extends Activity {
         nm.setText(pcName);
         nm.setTextColor(pal.textStrong);
         nm.setTextSize(15.5f);
-        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        nm.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         nm.setSingleLine(true);
         pcCol.addView(nm);
 
@@ -1265,7 +1265,7 @@ public class TalqaHubActivity extends Activity {
         openAgyBtn.setText("Antigravity");
         openAgyBtn.setTextColor(pal.accentText);
         openAgyBtn.setTextSize(13.5f);
-        openAgyBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        openAgyBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         openAgyBtn.setGravity(Gravity.CENTER);
         openAgyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "cpu", 16, pal.accentText), null, null, null);
         openAgyBtn.setCompoundDrawablePadding(dp(7));
@@ -1282,7 +1282,7 @@ public class TalqaHubActivity extends Activity {
         openScreenBtn.setText(t("Live Screen", "\u0634\u0627\u0634\u0629 \u0645\u0628\u0627\u0634\u0631"));
         openScreenBtn.setTextColor(pal.textStrong);
         openScreenBtn.setTextSize(13.5f);
-        openScreenBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        openScreenBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         openScreenBtn.setGravity(Gravity.CENTER);
         openScreenBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "display", 16, pal.textStrong), null, null, null);
         openScreenBtn.setCompoundDrawablePadding(dp(7));
@@ -1340,7 +1340,7 @@ public class TalqaHubActivity extends Activity {
                 qrBtn.setText(t("Scan QR Code", "\u0645\u0633\u062d \u0631\u0645\u0632 QR"));
                 qrBtn.setTextColor(pal.accentInk);
                 qrBtn.setTextSize(13.5f);
-                qrBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                qrBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 qrBtn.setGravity(Gravity.CENTER);
                 qrBtn.setPadding(dp(20), dp(11), dp(20), dp(11));
                 qrBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.accentBg, 99), pal.rippleOnAccent));
@@ -1400,14 +1400,14 @@ public class TalqaHubActivity extends Activity {
                 dn.setText(d.name);
                 dn.setTextColor(pal.textStrong);
                 dn.setTextSize(14.5f);
-                dn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                dn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 drTop.addView(dn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                 TextView df = new TextView(this);
                 df.setText(d.total > 0 ? (TalqaHubData.fmtBytes(d.free) + " " + t("free", "\u0645\u062a\u0627\u062d")) : d.path);
                 df.setTextColor(pal.textSoft);
                 df.setTextSize(12f);
-                df.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                df.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
                 drTop.addView(df);
                 dc.addView(drTop);
 
@@ -1490,7 +1490,7 @@ public class TalqaHubActivity extends Activity {
         t1.setText(title);
         t1.setTextColor(pal.textStrong);
         t1.setTextSize(14.5f);
-        t1.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        t1.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         t1.setSingleLine(true);
         t1.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1604,7 +1604,7 @@ public class TalqaHubActivity extends Activity {
             lbl.setText(shortPcWindowLabel(w));
             lbl.setTextColor(pal.accentText);
             lbl.setTextSize(11f);
-            lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            lbl.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
             lbl.setGravity(Gravity.CENTER);
             lbl.setSingleLine(true);
             lbl.setEllipsize(TextUtils.TruncateAt.END);
@@ -1743,7 +1743,7 @@ public class TalqaHubActivity extends Activity {
         tv.setText(app.name);
         tv.setTextColor(pal.textSoft);
         tv.setTextSize(11.5f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
@@ -1796,7 +1796,7 @@ public class TalqaHubActivity extends Activity {
         tv.setText(t("All (" + cachedPcApps.size() + ")", "\u0627\u0644\u0643\u0644 (" + cachedPcApps.size() + ")"));
         tv.setTextColor(pal.textSoft);
         tv.setTextSize(11.5f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
@@ -1840,14 +1840,14 @@ public class TalqaHubActivity extends Activity {
         hTitle.setText(t("PC Apps", "\u0628\u0631\u0627\u0645\u062c \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"));
         hTitle.setTextColor(pal.textStrong);
         hTitle.setTextSize(16.5f);
-        hTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hTitle.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         head.addView(hTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView cntPill = new TextView(this);
         cntPill.setText(String.valueOf(cachedPcApps.size()));
         cntPill.setTextColor(pal.textSoft);
         cntPill.setTextSize(11f);
-        cntPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        cntPill.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         cntPill.setPadding(dp(9), dp(3), dp(9), dp(3));
         cntPill.setBackground(TalqaTheme.surfacePill(this, pal, 99));
         LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2000,7 +2000,7 @@ public class TalqaHubActivity extends Activity {
         tv.setText(label);
         tv.setTextColor(Color.parseColor(fgHex));
         tv.setTextSize(12f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setCompoundDrawablesRelativeWithIntrinsicBounds(sfIcon(icon, 14, fgHex), null, null, null);
         tv.setCompoundDrawablePadding(dp(5));
@@ -2089,7 +2089,7 @@ public class TalqaHubActivity extends Activity {
         expTitle = new TextView(this);
         expTitle.setTextColor(pal.textStrong);
         expTitle.setTextSize(15f);
-        expTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        expTitle.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         expTitle.setSingleLine(true);
         expTitle.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(expTitle);
@@ -2220,7 +2220,7 @@ public class TalqaHubActivity extends Activity {
         expPasteBtn = new TextView(this);
         expPasteBtn.setTextColor(pal.textStrong);
         expPasteBtn.setTextSize(12.5f);
-        expPasteBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        expPasteBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         expPasteBtn.setGravity(Gravity.CENTER);
         expPasteBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
         expPasteBtn.setBackground(TalqaTheme.ripple(TalqaTheme.calmActivePill(this, pal, 99), pal.ripple));
@@ -2258,14 +2258,14 @@ public class TalqaHubActivity extends Activity {
         expCleanerSummary = new TextView(this);
         expCleanerSummary.setTextColor(pal.textStrong);
         expCleanerSummary.setTextSize(12.5f);
-        expCleanerSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        expCleanerSummary.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         expCleanerBanner.addView(expCleanerSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         expCleanerActionBtn = new TextView(this);
         expCleanerActionBtn.setText(t("Clean All", "\u062d\u0630\u0641 \u0627\u0644\u0645\u0643\u0631\u0631"));
         expCleanerActionBtn.setTextColor(pal.accentInk);
         expCleanerActionBtn.setTextSize(11.5f);
-        expCleanerActionBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        expCleanerActionBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         expCleanerActionBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
         expCleanerActionBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.accentBg, 99), pal.rippleOnAccent));
         expCleanerActionBtn.setOnClickListener(new View.OnClickListener() {
@@ -2326,7 +2326,7 @@ public class TalqaHubActivity extends Activity {
         expSelCount.setText("0");
         expSelCount.setTextColor(pal.textStrong);
         expSelCount.setTextSize(15.5f);
-        expSelCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        expSelCount.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         expSelCount.setGravity(Gravity.CENTER);
         expSelCount.setMinWidth(dp(28));
         expSelCount.setPadding(dp(6), 0, dp(8), 0);
@@ -3126,7 +3126,7 @@ public class TalqaHubActivity extends Activity {
             pill.setText(tb[1]);
             pill.setTextColor(act ? pal.textStrong : pal.textSoft);
             pill.setTextSize(12f);
-            pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            pill.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
             pill.setPadding(dp(13), dp(6), dp(13), dp(6));
             pill.setBackground(TalqaTheme.ripple(
                     act ? TalqaTheme.calmActivePill(this, pal, 99) : TalqaTheme.surfacePill(this, pal, 99),
@@ -3318,14 +3318,14 @@ public class TalqaHubActivity extends Activity {
         tv.setText(title);
         tv.setTextColor(pal.textStrong);
         tv.setTextSize(15f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         row.addView(tv);
 
         TextView pill = new TextView(this);
         pill.setText(String.valueOf(count));
         pill.setTextColor(pal.muted);
         pill.setTextSize(11f);
-        pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        pill.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         pill.setPadding(dp(8), dp(2), dp(8), dp(2));
         pill.setBackground(TalqaTheme.surfacePill(this, pal, 99));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3359,7 +3359,7 @@ public class TalqaHubActivity extends Activity {
                 nameTv.setText(alb.name);
                 nameTv.setTextColor(pal.textStrong);
                 nameTv.setTextSize(13.5f);
-                nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                nameTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 nameTv.setSingleLine(true);
                 nameTv.setEllipsize(TextUtils.TruncateAt.END);
                 col.addView(nameTv);
@@ -3439,7 +3439,7 @@ public class TalqaHubActivity extends Activity {
                 nameTv.setText(alb.name);
                 nameTv.setTextColor(pal.textStrong);
                 nameTv.setTextSize(12f);
-                nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                nameTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 nameTv.setSingleLine(true);
                 nameTv.setEllipsize(TextUtils.TruncateAt.END);
                 nameTv.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3719,7 +3719,7 @@ public class TalqaHubActivity extends Activity {
         lblTv.setText(label);
         lblTv.setTextColor(act ? pal.textStrong : pal.textSoft);
         lblTv.setTextSize(12f);
-        lblTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        lblTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         pill.addView(lblTv);
 
         if (sizeLabel != null && !sizeLabel.isEmpty()) {
@@ -3761,7 +3761,7 @@ public class TalqaHubActivity extends Activity {
                 : TalqaHubData.fmtAndroidStorage(r.scannedTotalBytes, false));
         usedTv.setTextColor(pal.textStrong);
         usedTv.setTextSize(13f);
-        usedTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        usedTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         top.addView(usedTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView freeTv = new TextView(this);
@@ -3770,7 +3770,7 @@ public class TalqaHubActivity extends Activity {
                 : (r.allFiles.size() + " " + t("files", "\u0645\u0644\u0641")));
         freeTv.setTextColor(pal.text);
         freeTv.setTextSize(11f);
-        freeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        freeTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         freeTv.setPadding(dp(9), dp(3), dp(9), dp(3));
         freeTv.setBackground(TalqaTheme.card(this, pal.surface2, 99));
         top.addView(freeTv);
@@ -4314,7 +4314,7 @@ public class TalqaHubActivity extends Activity {
         hName.setText(it.name);
         hName.setTextColor(pal.textStrong);
         hName.setTextSize(14f);
-        hName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hName.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         hName.setSingleLine(true);
         hName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         hCol.addView(hName);
@@ -4537,7 +4537,7 @@ public class TalqaHubActivity extends Activity {
         tv.setText(label);
         tv.setTextColor(fgColor);
         tv.setTextSize(14f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         row.setOnClickListener(l);
@@ -5053,6 +5053,7 @@ public class TalqaHubActivity extends Activity {
 
         final FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#FF08080B"));
+        TalqaTheme.applyAppFontTree(TalqaHubActivity.this, root);
 
         final FrameLayout stage = new FrameLayout(this);
         root.addView(stage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -5077,7 +5078,7 @@ public class TalqaHubActivity extends Activity {
         final TextView infoName = new TextView(this);
         infoName.setTextColor(Color.parseColor("#FAFAFA"));
         infoName.setTextSize(14.5f);
-        infoName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        infoName.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         infoName.setSingleLine(true);
         infoName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         infoName.setShadowLayer(6f, 0f, 1.5f, Color.parseColor("#CC000000"));
@@ -5098,7 +5099,7 @@ public class TalqaHubActivity extends Activity {
         final TextView infoMeta = new TextView(this);
         infoMeta.setTextColor(Color.parseColor("#B8B8C6"));
         infoMeta.setTextSize(11.5f);
-        infoMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        infoMeta.setTypeface(TalqaTheme.fontMedium(TalqaHubActivity.this));
         infoMeta.setSingleLine(true);
         infoMeta.setShadowLayer(4f, 0f, 1f, Color.parseColor("#CC000000"));
         metaRow.addView(infoMeta);
@@ -5577,7 +5578,7 @@ public class TalqaHubActivity extends Activity {
                 cntBadge.setText(String.valueOf(n));
                 cntBadge.setTextColor(Color.WHITE);
                 cntBadge.setTextSize(13f);
-                cntBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                cntBadge.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 cntBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
                 cntBadge.setBackground(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#E50914"), 99));
                 LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -5922,7 +5923,7 @@ public class TalqaHubActivity extends Activity {
                     vBack10.setText("-10s");
                     vBack10.setTextColor(Color.parseColor("#E4E4E7"));
                     vBack10.setTextSize(11f);
-                    vBack10.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    vBack10.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     vBack10.setPadding(dp(9), dp(5), dp(9), dp(5));
                     vBack10.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#1AFFFFFF"), 99), Color.parseColor("#33FFFFFF")));
                     vRow.addView(vBack10);
@@ -5931,7 +5932,7 @@ public class TalqaHubActivity extends Activity {
                     vFwd10.setText("+10s");
                     vFwd10.setTextColor(Color.parseColor("#E4E4E7"));
                     vFwd10.setTextSize(11f);
-                    vFwd10.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    vFwd10.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     vFwd10.setPadding(dp(9), dp(5), dp(9), dp(5));
                     vFwd10.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#1AFFFFFF"), 99), Color.parseColor("#33FFFFFF")));
                     LinearLayout.LayoutParams f10Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -6060,7 +6061,7 @@ public class TalqaHubActivity extends Activity {
                     aNm.setText(cur.name);
                     aNm.setTextColor(Color.parseColor("#FAFAFA"));
                     aNm.setTextSize(15f);
-                    aNm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    aNm.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     aNm.setGravity(Gravity.CENTER);
                     aNm.setMaxLines(2);
                     aNm.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -6153,7 +6154,7 @@ public class TalqaHubActivity extends Activity {
                     aBack10.setText("-10s");
                     aBack10.setTextColor(Color.parseColor("#E4E4E7"));
                     aBack10.setTextSize(11f);
-                    aBack10.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    aBack10.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     aBack10.setPadding(dp(9), dp(5), dp(9), dp(5));
                     aBack10.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#1AFFFFFF"), 99), Color.parseColor("#33FFFFFF")));
                     aRow.addView(aBack10);
@@ -6162,7 +6163,7 @@ public class TalqaHubActivity extends Activity {
                     aFwd10.setText("+10s");
                     aFwd10.setTextColor(Color.parseColor("#E4E4E7"));
                     aFwd10.setTextSize(11f);
-                    aFwd10.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    aFwd10.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     aFwd10.setPadding(dp(9), dp(5), dp(9), dp(5));
                     aFwd10.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#1AFFFFFF"), 99), Color.parseColor("#33FFFFFF")));
                     LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -6317,7 +6318,7 @@ public class TalqaHubActivity extends Activity {
                                             openFull.setText(t("Open all " + totalPages + " pages externally", "\u0641\u062a\u062d \u0643\u0644 \u0627\u0644\u0635\u0641\u062d\u0627\u062a (" + totalPages + ")"));
                                             openFull.setTextColor(Color.parseColor("#09090B"));
                                             openFull.setTextSize(13f);
-                                            openFull.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                                            openFull.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                                             openFull.setPadding(dp(18), dp(11), dp(18), dp(11));
                                             openFull.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#F4F4F5"), 99), Color.parseColor("#26000000")));
                                             openFull.setOnClickListener(new View.OnClickListener() {
@@ -6398,7 +6399,7 @@ public class TalqaHubActivity extends Activity {
                     fNm.setText(cur.name);
                     fNm.setTextColor(Color.parseColor("#FAFAFA"));
                     fNm.setTextSize(15f);
-                    fNm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    fNm.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     fNm.setGravity(Gravity.CENTER);
                     fNm.setMaxLines(2);
                     fNm.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -6421,7 +6422,7 @@ public class TalqaHubActivity extends Activity {
                     priBtn.setText(cur.isPc ? t("Download to Phone", "\u062a\u062d\u0645\u064a\u0644 \u0639\u0644\u0649 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644") : t("Open With...", "\u0641\u062a\u062d \u0628\u0648\u0627\u0633\u0637\u0629..."));
                     priBtn.setTextColor(Color.parseColor("#09090B"));
                     priBtn.setTextSize(13.5f);
-                    priBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    priBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     priBtn.setGravity(Gravity.CENTER);
                     priBtn.setPadding(dp(22), dp(11), dp(22), dp(11));
                     priBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(TalqaHubActivity.this, Color.parseColor("#F4F4F5"), 99), Color.parseColor("#26000000")));
@@ -6881,7 +6882,7 @@ public class TalqaHubActivity extends Activity {
             h.nameTv = new TextView(TalqaHubActivity.this);
             h.nameTv.setTextColor(pal.textStrong);
             h.nameTv.setTextSize(nameSp);
-            h.nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            h.nameTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
             h.nameTv.setSingleLine(true);
             h.nameTv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -7016,13 +7017,13 @@ public class TalqaHubActivity extends Activity {
                     hh.title = new TextView(TalqaHubActivity.this);
                     hh.title.setTextColor(pal.textStrong);
                     hh.title.setTextSize(13f);
-                    hh.title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    hh.title.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     hdr.addView(hh.title);
 
                     hh.cnt = new TextView(TalqaHubActivity.this);
                     hh.cnt.setTextColor(pal.muted);
                     hh.cnt.setTextSize(11f);
-                    hh.cnt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    hh.cnt.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                     hh.cnt.setPadding(dp(7), dp(1), dp(7), dp(1));
                     hh.cnt.setBackground(TalqaTheme.surfacePill(TalqaHubActivity.this, pal, 99));
                     LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -7107,7 +7108,7 @@ public class TalqaHubActivity extends Activity {
                 h.nameTv = new TextView(TalqaHubActivity.this);
                 h.nameTv.setTextColor(pal.textStrong);
                 h.nameTv.setTextSize(13.5f);
-                h.nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                h.nameTv.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
                 h.nameTv.setSingleLine(true);
                 h.nameTv.setEllipsize(TextUtils.TruncateAt.END);
                 col.addView(h.nameTv);

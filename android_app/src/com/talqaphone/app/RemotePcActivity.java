@@ -1459,7 +1459,7 @@ public class RemotePcActivity extends Activity {
         islandTabLabel.setText(t("Screen", "\u0627\u0644\u0634\u0627\u0634\u0629"));
         islandTabLabel.setTextColor(pal.textStrong);
         islandTabLabel.setTextSize(11.5f);
-        islandTabLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        islandTabLabel.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         islandTabLabel.setSingleLine(true);
         topIslandPill.addView(islandTabLabel);
 
@@ -1522,7 +1522,7 @@ public class RemotePcActivity extends Activity {
         headerTitle.setText(pcName.isEmpty() ? t("Remote PC", "\u0627\u0644\u062a\u062d\u0643\u0645 \u0641\u064a \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631") : pcName);
         headerTitle.setTextColor(pal.textStrong);
         headerTitle.setTextSize(14f);
-        headerTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        headerTitle.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         headerTitle.setSingleLine(true);
         headerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleLine.addView(headerTitle);
@@ -1553,7 +1553,7 @@ public class RemotePcActivity extends Activity {
         wTxt.setText(t("Wake", "\u0625\u064a\u0642\u0627\u0638"));
         wTxt.setTextColor(pal.textStrong);
         wTxt.setTextSize(11f);
-        wTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        wTxt.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         wakeTopBtn.addView(wTxt);
         wakeTopBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { wakePcNow(); setTopMenuOpen(false); }
@@ -1684,7 +1684,7 @@ public class RemotePcActivity extends Activity {
         kbPreviewTxt.setHint(t("Type here — live on PC...", "\u0627\u0643\u062a\u0628 \u0647\u0646\u0627 \u2014 \u0628\u064a\u0638\u0647\u0631 \u0645\u0628\u0627\u0634\u0631\u0629 \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631..."));
         kbPreviewTxt.setHintTextColor(Color.parseColor("#8A8F9E"));
         kbPreviewTxt.setSingleLine(true);
-        kbPreviewTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        kbPreviewTxt.setTypeface(TalqaTheme.fontMedium(RemotePcActivity.this));
         if (Build.VERSION.SDK_INT >= 17) kbPreviewTxt.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         kbPreviewTxt.setGravity(Gravity.CENTER_VERTICAL);
         kbPreviewTxt.setPadding(dp(2), dp(5), dp(6), dp(5));
@@ -1748,7 +1748,7 @@ public class RemotePcActivity extends Activity {
             kb.setText(k[0]);
             kb.setTextColor(kbTextStrong);
             kb.setTextSize(10.5f);
-            kb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            kb.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             kb.setGravity(Gravity.CENTER);
             kb.setSingleLine(true);
             kb.setPadding(dp(2), dp(6), dp(2), dp(6));
@@ -2192,7 +2192,7 @@ public class RemotePcActivity extends Activity {
         tv.setText(label);
         tv.setTag(iconName);
         tv.setTextSize(12f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setCompoundDrawablePadding(dp(5));
         tv.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -2210,7 +2210,7 @@ public class RemotePcActivity extends Activity {
         tv.setText(label);
         tv.setTextColor(pal.textStrong);
         tv.setTextSize(11f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(10), dp(6), dp(10), dp(6));
         tv.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, pal.surface2, 99), pal.ripple));
@@ -2241,7 +2241,7 @@ public class RemotePcActivity extends Activity {
             b.setText(a[0]);
             b.setTextColor(pal.textStrong);
             b.setTextSize(11.5f);
-            b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            b.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             b.setGravity(Gravity.CENTER);
             b.setPadding(dp(6), dp(9), dp(6), dp(9));
             b.setBackground(TalqaTheme.ripple(TalqaTheme.surfacePill(this, pal, 12), pal.ripple));
@@ -2425,7 +2425,7 @@ public class RemotePcActivity extends Activity {
         leftClick.setText(t("Left Click", "\u0643\u0644\u064a\u0643 \u0634\u0645\u0627\u0644"));
         leftClick.setTextColor(Color.parseColor("#F4F4F5"));
         leftClick.setTextSize(13.5f);
-        leftClick.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        leftClick.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         leftClick.setGravity(Gravity.CENTER);
         leftClick.setPadding(dp(12), dp(16), dp(12), dp(16));
         leftClick.setBackground(withRipple(makeCard("#00000000", 18), "#28FFFFFF"));
@@ -2458,7 +2458,7 @@ public class RemotePcActivity extends Activity {
         rightClick.setText(t("Right Click", "\u0643\u0644\u064a\u0643 \u064a\u0645\u064a\u0646"));
         rightClick.setTextColor(Color.parseColor("#F4F4F5"));
         rightClick.setTextSize(13.5f);
-        rightClick.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        rightClick.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         rightClick.setGravity(Gravity.CENTER);
         rightClick.setPadding(dp(12), dp(16), dp(12), dp(16));
         rightClick.setBackground(withRipple(makeCard("#00000000", 18), "#28FFFFFF"));
@@ -2485,7 +2485,7 @@ public class RemotePcActivity extends Activity {
             tv.setText(label);
             tv.setTextColor(Color.parseColor(fgHex));
             tv.setTextSize(11f);
-            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             tv.setSingleLine(true);
             tv.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2510,7 +2510,7 @@ public class RemotePcActivity extends Activity {
             tv.setText(label);
             tv.setTextColor(fg);
             tv.setTextSize(11f);
-            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             tv.setSingleLine(true);
             tv.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2697,7 +2697,7 @@ public class RemotePcActivity extends Activity {
         tv.setTextColor(pal.muted);
         tv.setTextSize(10.5f);
         tv.setLetterSpacing(0.08f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(11);
         c.addView(tv, lp);
@@ -2722,7 +2722,7 @@ public class RemotePcActivity extends Activity {
         tv.setText(label);
         tv.setTextColor(fg);
         tv.setTextSize(12.5f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(14), dp(13), dp(14), dp(13));
         tv.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, bg, 15), pal.ripple));
