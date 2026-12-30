@@ -38,7 +38,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.Surface;
-import android.view.TextureView;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -164,7 +165,10 @@ public class RemotePcActivity extends Activity {
     private FrameLayout radialOrbBtn;
     private android.widget.ImageView radialOrbIco;
     private RadialPieOverlayView radialPieOverlay;
-    private TextureView videoTextureView;
+    private OpenAppsStackOverlayView openAppsOverlay;
+    private SurfaceView videoSurfaceView;
+    private volatile float lastSurfSx = -1f, lastSurfSy = -1f, lastSurfTx = Float.NaN, lastSurfTy = Float.NaN;
+    private volatile java.util.List<TalqaHubData.PcWindow> cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>();
     private volatile Surface videoSurface = null;
     private volatile boolean h264Supported = true;
     private volatile boolean h264Active = false;
@@ -378,6 +382,8 @@ public class RemotePcActivity extends Activity {
         streaming = false;
         releaseAllStickyMods();
         if (screenCanvas != null) screenCanvas.cancelActiveDrag();
+        if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.close(false);
+        if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
         releaseH264Decoder();
         closePcInputWebSocket();
         mainHandler.removeCallbacks(dimAnydeskFabTask);
@@ -591,19 +597,19 @@ public class RemotePcActivity extends Activity {
                     int hFps, hCq, hKbps, hGop;
                     if (!isRem) {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 19; hKbps = 6500; hGop = 45;
+                            hFps = 60; hCq = 19; hKbps = 4500; hGop = 240;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 28; hKbps = 1800; hGop = 30;
+                            hFps = 45; hCq = 28; hKbps = 1200; hGop = 180;
                         } else {
-                            hFps = 60; hCq = 23; hKbps = 4200; hGop = 45;
+                            hFps = 60; hCq = 23; hKbps = 2600; hGop = 240;
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 45; hCq = 23; hKbps = 2800; hGop = 30;
+                            hFps = 45; hCq = 23; hKbps = 2200; hGop = 180;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 30; hCq = 30; hKbps = 900; hGop = 24;
+                            hFps = 30; hCq = 30; hKbps = 800; hGop = 120;
                         } else {
-                            hFps = 45; hCq = 26; hKbps = 1600; hGop = 30;
+                            hFps = 45; hCq = 26; hKbps = 1400; hGop = 180;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -624,6 +630,7 @@ public class RemotePcActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Exception ignored) {}
                 byte[] hdr5 = new byte[5];
                 while (alive) {
                     String base = !activeBaseUrl.isEmpty() ? activeBaseUrl : resolveBestPcUrl();
@@ -830,11 +837,28 @@ public class RemotePcActivity extends Activity {
             if (sps != null) fmt.setByteBuffer("csd-0", ByteBuffer.wrap(sps));
             if (pps != null) fmt.setByteBuffer("csd-1", ByteBuffer.wrap(pps));
             fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Math.max(w * h, 512 * 1024));
+            try { fmt.setInteger(MediaFormat.KEY_PRIORITY, 0); } catch (Exception ignored) {}
+            try { fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, 120); } catch (Exception ignored) {}
             if (Build.VERSION.SDK_INT >= 30) {
                 try { fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1); } catch (Exception ignored) {}
             }
+            try { fmt.setInteger("vdec-lowlatency", 1); } catch (Exception ignored) {}
+            try { fmt.setInteger("vendor.mtk.vdec.lowlatency", 1); } catch (Exception ignored) {}
+            try { fmt.setInteger("vendor.qti-ext-dec-low-latency.enable", 1); } catch (Exception ignored) {}
+            try { fmt.setInteger("vendor.low-latency.enable", 1); } catch (Exception ignored) {}
             final MediaCodec codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-            codec.configure(fmt, videoSurface, null, 0);
+            try {
+                codec.configure(fmt, videoSurface, null, 0);
+            } catch (Exception cfgEx) {
+                MediaFormat baseFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
+                if (sps != null) baseFmt.setByteBuffer("csd-0", ByteBuffer.wrap(sps));
+                if (pps != null) baseFmt.setByteBuffer("csd-1", ByteBuffer.wrap(pps));
+                baseFmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Math.max(w * h, 512 * 1024));
+                if (Build.VERSION.SDK_INT >= 30) {
+                    try { baseFmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1); } catch (Exception ignored) {}
+                }
+                codec.configure(baseFmt, videoSurface, null, 0);
+            }
             codec.start();
             h264Codec = codec;
             h264Running = true;
@@ -842,13 +866,14 @@ public class RemotePcActivity extends Activity {
 
             h264OutThread = new Thread(new Runnable() {
                 @Override public void run() {
+                    try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Exception ignored) {}
                     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                     boolean notifiedOnline = false;
                     h264FpsWindowMs = SystemClock.uptimeMillis();
                     h264FrameCount = 0;
                     while (h264Running && alive) {
                         try {
-                            int outIdx = codec.dequeueOutputBuffer(info, 8000L);
+                            int outIdx = codec.dequeueOutputBuffer(info, 4000L);
                             if (outIdx >= 0) {
                                 int latestIdx = outIdx;
                                 int skipped = 0;
@@ -1037,6 +1062,7 @@ public class RemotePcActivity extends Activity {
                 screenOverlayMsg.setVisibility(View.GONE);
             }
             updateIslandPillLabel();
+            refreshDrawerWindowsAsync();
         }
     }
 
@@ -1086,6 +1112,7 @@ public class RemotePcActivity extends Activity {
         topMenuOverlay.animate().cancel();
         topMenuCard.animate().cancel();
         if (open) {
+            if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.close(false);
             if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
             if (keyboardOpen) hideLiveKeyboard();
             updateQualityButtonStyle();
@@ -1114,6 +1141,10 @@ public class RemotePcActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (openAppsOverlay != null && openAppsOverlay.isOpen()) {
+            openAppsOverlay.close(true);
+            return;
+        }
         if (radialPieOverlay != null && radialPieOverlay.isOpen()) {
             radialPieOverlay.close(true);
             return;
@@ -1177,29 +1208,28 @@ public class RemotePcActivity extends Activity {
 
     private void updateScreenStageLayout() {
         if (screenStageWrap == null || screenPortraitCol == null) return;
-        if (isLandscape || keyboardOpen) {
+        if (isLandscape) {
             if (portraitPadSection != null) portraitPadSection.setVisibility(View.GONE);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            lp.rightMargin = keyboardOpen ? 0 : (dp(68) + Math.max(0, lastInsetRight));
             screenStageWrap.setLayoutParams(lp);
         } else {
-            if (portraitPadSection != null) portraitPadSection.setVisibility(View.VISIBLE);
-            int colW = screenPortraitCol.getWidth();
-            int colH = screenPortraitCol.getHeight();
-            if (colW <= 0 || colH <= 0) {
-                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                if (colW <= 0) colW = dm.widthPixels;
-                if (colH <= 0) colH = dm.heightPixels;
+            if (portraitPadSection != null) {
+                portraitPadSection.setVisibility(keyboardOpen ? View.GONE : View.VISIBLE);
             }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int colW = (screenPortraitCol.getWidth() > 0) ? screenPortraitCol.getWidth() : dm.widthPixels;
+            int fullH = Math.max(dm.heightPixels, screenPortraitCol.getHeight());
             float aspect = (h264VideoW > 0 && h264VideoH > 0)
                     ? ((float) h264VideoH / (float) h264VideoW)
                     : (900f / 1440f);
             int targetH = Math.round(colW * aspect);
-            int minH = Math.round(colH * 0.28f);
-            int maxH = Math.round(colH * 0.46f);
-            targetH = Math.max(minH, Math.min(maxH, targetH));
+            int maxH = Math.round(fullH * 0.56f);
+            targetH = Math.max(dp(160), Math.min(maxH, targetH));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, targetH, 0f);
+            lp.rightMargin = 0;
             screenStageWrap.setLayoutParams(lp);
         }
         if (screenCanvas != null) {
@@ -1222,22 +1252,26 @@ public class RemotePcActivity extends Activity {
             radialOrbBtn.setVisibility(showOrb ? View.VISIBLE : View.GONE);
             if (radialOrbBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) radialOrbBtn.getLayoutParams();
-                int bm = dp(12);
-                if (olp.bottomMargin != bm) {
-                    olp.bottomMargin = bm;
+                int wantGrav = isLandscape ? (Gravity.END | Gravity.CENTER_VERTICAL) : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                int wantRm = isLandscape ? (dp(7) + Math.max(0, lastInsetRight)) : 0;
+                int wantBm = isLandscape ? 0 : dp(12);
+                if (olp.gravity != wantGrav || olp.rightMargin != wantRm || olp.bottomMargin != wantBm) {
+                    olp.gravity = wantGrav;
+                    olp.rightMargin = wantRm;
+                    olp.bottomMargin = wantBm;
                     radialOrbBtn.setLayoutParams(olp);
                 }
             }
             if (showOrb) {
-                if (isLandscape) scheduleFabDim(2600L);
-                else {
-                    mainHandler.removeCallbacks(dimAnydeskFabTask);
-                    radialOrbBtn.setAlpha(1.0f);
-                }
+                mainHandler.removeCallbacks(dimAnydeskFabTask);
+                radialOrbBtn.setAlpha(isLandscape ? 0.96f : 1.0f);
             }
         }
         if (bottomStatusPill != null) {
             bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape && !keyboardOpen) ? View.VISIBLE : View.GONE);
+        }
+        if (openAppsOverlay != null && openAppsOverlay.isOpen() && (activeTab != TAB_SCREEN || keyboardOpen || isLandscape)) {
+            openAppsOverlay.close(false);
         }
         if (radialPieOverlay != null && radialPieOverlay.isOpen() && (activeTab != TAB_SCREEN || keyboardOpen)) {
             radialPieOverlay.close(false);
@@ -1294,11 +1328,12 @@ public class RemotePcActivity extends Activity {
             keyboardOpen = true;
             if (keyboardBar != null) keyboardBar.setVisibility(View.VISIBLE);
             setKbKeysExpanded(false);
+            if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.close(false);
             if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
             if (radialOrbBtn != null) radialOrbBtn.setVisibility(View.GONE);
             if (bottomStatusPill != null) bottomStatusPill.setVisibility(View.GONE);
             updateScreenStageLayout();
-            if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+            if (screenCanvas != null && isLandscape) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
             sendStreamConfigToWs();
         } else if (wasOpen) {
             keyboardOpen = false;
@@ -1401,18 +1436,25 @@ public class RemotePcActivity extends Activity {
 
         screenPortraitCol = new LinearLayout(this);
         screenPortraitCol.setOrientation(LinearLayout.VERTICAL);
+        screenPortraitCol.setGravity(Gravity.TOP);
 
         screenStageWrap = new FrameLayout(this);
-        screenStageWrap.setBackgroundColor(Color.parseColor("#08080B"));
+        screenStageWrap.setBackgroundColor(Color.TRANSPARENT);
+        screenStageWrap.setClipChildren(true);
+        screenStageWrap.setClipToPadding(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            screenStageWrap.setOutlineProvider(android.view.ViewOutlineProvider.BOUNDS);
+            screenStageWrap.setClipToOutline(true);
+        }
 
-        videoTextureView = new TextureView(this);
-        videoTextureView.setOpaque(true);
-        videoTextureView.setVisibility(View.VISIBLE);
-        videoTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+        videoSurfaceView = new SurfaceView(this);
+        videoSurfaceView.setZOrderMediaOverlay(false);
+        videoSurfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
-            public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-                videoSurface = new Surface(st);
+            public void surfaceCreated(SurfaceHolder holder) {
+                videoSurface = holder.getSurface();
                 h264NeedKey = true;
+                lastSurfSx = -1f;
                 if (screenCanvas != null) screenCanvas.updateVideoTransform();
                 final byte[] cachedKey = lastH264KeyPacket;
                 if (cachedKey != null && h264Codec == null && alive) {
@@ -1422,25 +1464,18 @@ public class RemotePcActivity extends Activity {
                 }
             }
             @Override
-            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                videoSurface = holder.getSurface();
+                lastSurfSx = -1f;
                 if (screenCanvas != null) screenCanvas.updateVideoTransform();
             }
             @Override
-            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+            public void surfaceDestroyed(SurfaceHolder holder) {
                 releaseH264Decoder(true);
-                if (videoSurface != null) {
-                    try { videoSurface.release(); } catch (Exception ignored) {}
-                    videoSurface = null;
-                }
-                return true;
+                videoSurface = null;
             }
-            @Override
-            public void onSurfaceTextureUpdated(SurfaceTexture st) {}
         });
-        if (videoTextureView.isAvailable() && videoTextureView.getSurfaceTexture() != null) {
-            videoSurface = new Surface(videoTextureView.getSurfaceTexture());
-        }
-        screenStageWrap.addView(videoTextureView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        screenStageWrap.addView(videoSurfaceView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         screenCanvas = new RemoteScreenCanvas(this);
         screenCanvas.setKeepScreenOn(true);
@@ -1513,8 +1548,12 @@ public class RemotePcActivity extends Activity {
         bcLp.setMarginStart(dp(4));
         bottomStatusPill.addView(bChev, bcLp);
 
-        bottomStatusPill.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { setTopMenuOpen(!topMenuOpen); }
+        bottomStatusPill.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (openAppsOverlay == null) return false;
+                return openAppsOverlay.handlePillTouch(v, ev);
+            }
         });
         FrameLayout.LayoutParams bspLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1799,6 +1838,12 @@ public class RemotePcActivity extends Activity {
         radialPieOverlay.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) radialPieOverlay.setElevation(dp(19));
         body.addView(radialPieOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        openAppsOverlay = new OpenAppsStackOverlayView(this);
+        openAppsOverlay.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 21) openAppsOverlay.setElevation(dp(19));
+        body.addView(openAppsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         body.addView(topMenuOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2476,6 +2521,7 @@ public class RemotePcActivity extends Activity {
     private void showLiveKeyboard() {
         keyboardOpen = true;
         kbPeekScreen = false;
+        if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.close(false);
         if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
         if (radialOrbBtn != null) radialOrbBtn.setVisibility(View.GONE);
         if (bottomStatusPill != null) bottomStatusPill.setVisibility(View.GONE);
@@ -2484,7 +2530,7 @@ public class RemotePcActivity extends Activity {
         setKbKeysExpanded(false);
         resetLiveKeyBuffer();
         sendStreamConfigToWs();
-        if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+        if (screenCanvas != null && isLandscape) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
         liveKeyInput.setFocusableInTouchMode(true);
         liveKeyInput.requestFocus();
         mainHandler.postDelayed(new Runnable() {
@@ -2599,13 +2645,30 @@ public class RemotePcActivity extends Activity {
     }
 
     private void refreshDrawerWindowsAsync() {
-        if (drawerWindowsRow == null || drawerWindowsScroll == null) return;
         infoExec.execute(new Runnable() {
             @Override public void run() {
                 final java.util.List<TalqaHubData.PcWindow> wins = TalqaHubData.fetchPcWindows(RemotePcActivity.this);
                 if (!alive) return;
+                if (wins != null) {
+                    cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>(wins);
+                    int preCount = Math.min(wins.size(), 8);
+                    for (int k = 0; k < preCount; k++) {
+                        final TalqaHubData.PcWindow pw = wins.get(k);
+                        final String ck = (pw.proc != null ? pw.proc : "") + "#" + pw.pid;
+                        if (!winIconCache.containsKey(ck)) {
+                            final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, pw.pid, pw.proc);
+                            if (bmp != null && alive) {
+                                winIconCache.put(ck, bmp);
+                                if (openAppsOverlay != null && openAppsOverlay.isOpen()) {
+                                    openAppsOverlay.postInvalidate();
+                                }
+                            }
+                        }
+                    }
+                }
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
+                        if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.invalidate();
                         if (drawerWindowsRow == null || drawerWindowsScroll == null) return;
                         drawerWindowsRow.removeAllViews();
                         if (wins == null || wins.isEmpty()) {
@@ -3294,6 +3357,7 @@ public class RemotePcActivity extends Activity {
         updateIslandPillLabel();
 
         screenTabWrap.setVisibility(tab == TAB_SCREEN ? View.VISIBLE : View.GONE);
+        if (videoSurfaceView != null) videoSurfaceView.setVisibility(tab == TAB_SCREEN ? View.VISIBLE : View.GONE);
         padTabWrap.setVisibility(tab == TAB_PAD ? View.VISIBLE : View.GONE);
         ctrlTabWrap.setVisibility(tab == TAB_CONTROLS ? View.VISIBLE : View.GONE);
 
@@ -4031,23 +4095,72 @@ public class RemotePcActivity extends Activity {
         private final Paint bubbleRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pillBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pillTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wheelBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wheelRidgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bandRect = new RectF();
         private final RectF innerArcRect = new RectF();
         private final RectF outerArcRect = new RectF();
+        private final RectF bandRect2 = new RectF();
+        private final RectF innerArcRect2 = new RectF();
+        private final RectF outerArcRect2 = new RectF();
         private final RectF labelRect = new RectF();
+        private final RectF wheelRect = new RectF();
+        private final RectF wheelCloseRect = new RectF();
+        private final RectF wheelThumbRect = new RectF();
 
-        private final float[] anglesDeg = new float[]{ 192f, 223.2f, 254.4f, 285.6f, 316.8f, 348f };
+        private final float[] innerRelDeg = new float[]{ 14f, 44.4f, 74.8f, 105.2f, 135.6f, 166f };
         private final float[] itemScales = new float[]{ 1f, 1f, 1f, 1f, 1f, 1f };
+        private final float[] outerRelDeg = new float[]{ 9f, 32.14f, 55.29f, 78.43f, 101.57f, 124.71f, 147.86f, 171f };
+        private final float[] outerScales = new float[]{ 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
 
         private boolean open = false;
         private boolean lockedOpen = false;
+        private boolean sideMode = false;
         private float openProgress = 0f;
         private ValueAnimator openAnim;
+        private boolean outerOpen = false;
+        private float outerOpenProgress = 0f;
+        private ValueAnimator outerAnim;
         private float centerX = 0f, centerY = 0f;
-        private float ringRadius = 0f;
+        private float ringRadius = 0f, outerRingRadius = 0f;
+        private int hoveredRing = 0; // 0=none, 1=inner, 2=outer
         private int hoveredIdx = -1;
         private long orbDownMs = 0L;
         private float orbDownRawX = 0f, orbDownRawY = 0f;
+
+        // Tactile Mouse-Wheel Scroll Bar State
+        private boolean wheelMode = false;
+        private boolean wheelLocked = false;
+        private boolean wheelScrolled = false;
+        private float wheelAnimProgress = 0f;
+        private ValueAnimator wheelAnim;
+        private float wheelCx = 0f, wheelCy = 0f;
+        private float wheelLastY = 0f, wheelAccY = 0f, wheelHapticAcc = 0f, wheelPhase = 0f, wheelVel = 0f;
+        private long wheelLastSendTs = 0L;
+
+        private final Runnable enterWheelTask = new Runnable() {
+            @Override public void run() {
+                if (open && !wheelMode && hoveredRing == 1 && hoveredIdx == 1) {
+                    enterWheelMode(false);
+                }
+            }
+        };
+
+        private final Runnable wheelInertiaTask = new Runnable() {
+            @Override public void run() {
+                if (!open || !wheelMode || Math.abs(wheelVel) < 18f || !alive) {
+                    wheelVel = 0f;
+                    return;
+                }
+                int d = Math.max(-110, Math.min(110, Math.round(wheelVel)));
+                wheelVel *= 0.56f;
+                wheelPhase += d * 0.25f;
+                notifyUserActivity();
+                sendCoalescedScroll(d);
+                invalidate();
+                postDelayed(this, 20L);
+            }
+        };
 
         RadialPieOverlayView(Context ctx) {
             super(ctx);
@@ -4065,14 +4178,17 @@ public class RemotePcActivity extends Activity {
             pillTextPaint.setTextSize(dp(12));
             pillTextPaint.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             pillTextPaint.setTextAlign(Paint.Align.CENTER);
+            wheelBarPaint.setStyle(Paint.Style.FILL);
+            wheelRidgePaint.setStyle(Paint.Style.STROKE);
+            wheelRidgePaint.setStrokeCap(Paint.Cap.ROUND);
         }
 
         boolean isOpen() { return open; }
 
         private String itemIcon(int i) {
             if (i == 0) return "keyboard";
-            if (i == 1) return "edit";
-            if (i == 2) return "mouse_r";
+            if (i == 1) return "sort";
+            if (i == 2) return "edit";
             if (i == 3) return (screenCanvas != null && screenCanvas.getCurrentZoom() > 1.05f) ? "zoom_reset" : "zoom_in";
             if (i == 4) return "rotate";
             return "sliders";
@@ -4080,8 +4196,8 @@ public class RemotePcActivity extends Activity {
 
         private String itemLabel(int i) {
             if (i == 0) return t("Keyboard", "\u0643\u064a\u0628\u0648\u0631\u062f");
-            if (i == 1) return dragLockActive ? t("Drag ON", "\u0627\u0644\u0633\u062d\u0628 \u0645\u0641\u0639\u0651\u0644") : t("Drag / Select", "\u0633\u062d\u0628 / \u062a\u062d\u062f\u064a\u062f");
-            if (i == 2) return t("Right Click", "\u0643\u0644\u064a\u0643 \u064a\u0645\u064a\u0646");
+            if (i == 1) return t("Scroll Wheel", "\u0628\u0644\u064a\u0629 \u0627\u0644\u0645\u0627\u0648\u0633");
+            if (i == 2) return dragLockActive ? t("Drag ON", "\u0627\u0644\u0633\u062d\u0628 \u0645\u0641\u0639\u0651\u0644") : t("Drag / Select", "\u0633\u062d\u0628 / \u062a\u062d\u062f\u064a\u062f");
             if (i == 3) return (screenCanvas != null && screenCanvas.getCurrentZoom() > 1.05f) ? t("Fit 1:1", "\u062d\u062c\u0645 \u0643\u0627\u0645\u0644") : t("Zoom", "\u062a\u0643\u0628\u064a\u0631");
             if (i == 4) return t("Rotate", "\u062a\u062f\u0648\u064a\u0631");
             return t("Actions", "\u0625\u062c\u0631\u0627\u0621\u0627\u062a");
@@ -4089,44 +4205,193 @@ public class RemotePcActivity extends Activity {
 
         private boolean isItemToggled(int i) {
             if (i == 0) return keyboardOpen;
-            if (i == 1) return dragLockActive;
+            if (i == 1) return wheelMode;
+            if (i == 2) return dragLockActive;
             if (i == 3) return screenCanvas != null && screenCanvas.getCurrentZoom() > 1.05f;
+            if (i == 5) return outerOpen;
             return false;
+        }
+
+        private String outerItemIcon(int i) {
+            if (i == 0) return "apps";
+            if (i == 1) return "display";
+            if (i == 2) return "cpu";
+            if (i == 3) return "bolt";
+            if (i == 4) return "refresh";
+            if (i == 5) return privacyOn ? "eye_off" : "eye";
+            if (i == 6) return "close";
+            return "lock";
+        }
+
+        private String outerItemLabel(int i) {
+            if (i == 0) return "Alt+Tab";
+            if (i == 1) return t("Desktop", "\u0627\u0644\u0645\u0643\u062a\u0628");
+            if (i == 2) return t("Task Mgr", "\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0645\u0647\u0627\u0645");
+            if (i == 3) {
+                if (qualityMode == QUAL_HD) return "HD 60";
+                if (qualityMode == QUAL_ECO) return t("Eco", "\u062a\u0648\u0641\u064a\u0631");
+                return t("Fast 60", "\u0633\u0631\u064a\u0639 60");
+            }
+            if (i == 4) return t("Refresh", "\u062a\u062d\u062f\u064a\u062b");
+            if (i == 5) return privacyOn ? t("Privacy ON", "\u0627\u0644\u062e\u0635\u0648\u0635\u064a\u0629 \u0645\u0641\u0639\u0651\u0644\u0629") : t("Privacy", "\u062e\u0635\u0648\u0635\u064a\u0629");
+            if (i == 6) return "Alt+F4";
+            return t("Lock PC", "\u0642\u0641\u0644 \u0627\u0644\u062c\u0647\u0627\u0632");
+        }
+
+        private boolean isOuterItemToggled(int i) {
+            return i == 5 && privacyOn;
         }
 
         private void executeItem(int idx) {
             if (idx == 0) {
                 toggleLiveKeyboard();
             } else if (idx == 1) {
+                enterWheelMode(true);
+            } else if (idx == 2) {
                 dragLockActive = !dragLockActive;
                 if (dragLockActive) {
                     Toast.makeText(RemotePcActivity.this,
                             t("Drag ready: slide finger on trackpad to drag/select", "\u0627\u0644\u0633\u062d\u0628 \u062c\u0627\u0647\u0632: \u0627\u0633\u062d\u0628 \u0639\u0644\u0649 \u0627\u0644\u062a\u0627\u062a\u0634 \u0644\u0644\u062a\u062d\u062f\u064a\u062f"),
                             Toast.LENGTH_SHORT).show();
                 }
-            } else if (idx == 2) {
-                notifyUserActivity();
-                sendInputJson("{\"type\":\"click\",\"btn\":\"right\"}");
             } else if (idx == 3) {
                 if (screenCanvas != null) screenCanvas.toggleFillScreen();
             } else if (idx == 4) {
                 toggleOrientation();
             } else if (idx == 5) {
-                setTopMenuOpen(true);
+                setOuterOpen(!outerOpen);
             }
         }
 
+        private void executeOuterItem(int idx) {
+            if (idx == 0) {
+                sendKey("alt_tab");
+            } else if (idx == 1) {
+                sendKey("desktop");
+            } else if (idx == 2) {
+                sendKey("task_mgr");
+            } else if (idx == 3) {
+                int nextMode = (qualityMode == QUAL_FAST) ? QUAL_HD : (qualityMode == QUAL_HD ? QUAL_ECO : QUAL_FAST);
+                setQualityAndApply(nextMode);
+                String name = nextMode == QUAL_HD ? "HD 60" : (nextMode == QUAL_ECO ? t("Eco", "\u062a\u0648\u0641\u064a\u0631") : t("Fast 60", "\u0633\u0631\u064a\u0639 60"));
+                Toast.makeText(RemotePcActivity.this, name, Toast.LENGTH_SHORT).show();
+            } else if (idx == 4) {
+                infoExec.execute(new Runnable() {
+                    @Override public void run() { writePcWsJson("{\"type\":\"keyframe\"}"); }
+                });
+            } else if (idx == 5) {
+                togglePrivacyBlackout();
+            } else if (idx == 6) {
+                sendKey("alt_f4");
+            } else if (idx == 7) {
+                confirmPower("lock", t("Lock Windows screen?", "\u0642\u0641\u0644 \u0634\u0627\u0634\u0629 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u061f"));
+            }
+        }
+
+        private void setOuterOpen(boolean show) {
+            if (outerOpen == show) return;
+            outerOpen = show;
+            if (outerAnim != null) outerAnim.cancel();
+            outerAnim = ValueAnimator.ofFloat(outerOpenProgress, show ? 1f : 0f);
+            outerAnim.setDuration(show ? 200L : 140L);
+            outerAnim.setInterpolator(show ? new android.view.animation.OvershootInterpolator(1.18f) : new android.view.animation.DecelerateInterpolator());
+            outerAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    outerOpenProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            outerAnim.start();
+        }
+
+        private void enterWheelMode(boolean lockOnOpen) {
+            removeCallbacks(enterWheelTask);
+            removeCallbacks(wheelInertiaTask);
+            wheelMode = true;
+            wheelLocked = lockOnOpen;
+            wheelScrolled = false;
+            wheelAccY = 0f;
+            wheelHapticAcc = 0f;
+            wheelVel = 0f;
+            setClickable(lockOnOpen);
+            int vw = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int vh = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
+            if (sideMode) {
+                wheelCx = Math.max(dp(44), centerX - dp(44));
+                wheelCy = Math.max(dp(118), Math.min(vh - dp(118), centerY));
+            } else {
+                wheelCx = Math.max(dp(44), Math.min(vw - dp(44), centerX - dp(46)));
+                wheelCy = Math.max(dp(120), centerY - dp(138));
+            }
+            if (wheelAnim != null) wheelAnim.cancel();
+            wheelAnim = ValueAnimator.ofFloat(wheelAnimProgress, 1f);
+            wheelAnim.setDuration(190L);
+            wheelAnim.setInterpolator(new android.view.animation.OvershootInterpolator(1.16f));
+            wheelAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    wheelAnimProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            wheelAnim.start();
+            try { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } catch (Exception ignored) {}
+        }
+
+        private void handleWheelDrag(float curY) {
+            float dy = curY - wheelLastY;
+            wheelLastY = curY;
+            if (Math.abs(dy) > dp(2)) wheelScrolled = true;
+            wheelPhase += dy * 0.65f;
+            wheelAccY += dy;
+            wheelHapticAcc += Math.abs(dy);
+            if (wheelHapticAcc >= dp(18)) {
+                wheelHapticAcc = 0f;
+                try { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {}
+            }
+            float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
+            wheelVel = wheelVel * 0.5f + (dy / dens) * 5.2f * 0.5f;
+            long now = SystemClock.uptimeMillis();
+            if (now - wheelLastSendTs >= 16L) {
+                int dv = Math.round((wheelAccY / dens) * 5.2f);
+                if (Math.abs(dv) >= 12) {
+                    dv = Math.max(-180, Math.min(180, dv));
+                    wheelAccY -= (dv / 5.2f) * dens;
+                    wheelLastSendTs = now;
+                    notifyUserActivity();
+                    sendCoalescedScroll(dv);
+                }
+            }
+            invalidate();
+        }
+
         void openAtOrb(View orbView) {
+            removeCallbacks(enterWheelTask);
+            removeCallbacks(wheelInertiaTask);
             int[] orbLoc = new int[2];
             int[] ovLoc = new int[2];
             orbView.getLocationOnScreen(orbLoc);
             this.getLocationOnScreen(ovLoc);
             centerX = (orbLoc[0] - ovLoc[0]) + orbView.getWidth() * 0.5f;
             centerY = (orbLoc[1] - ovLoc[1]) + orbView.getHeight() * 0.5f;
+            sideMode = isLandscape;
             int vw = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
-            ringRadius = Math.max(dp(92), Math.min(dp(116), vw * 0.34f));
+            int vh = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
+            if (sideMode) {
+                ringRadius = Math.max(dp(72), Math.min(dp(84), vh * 0.24f));
+                outerRingRadius = Math.min(ringRadius + dp(54), vh * 0.5f - dp(26));
+            } else {
+                ringRadius = Math.max(dp(76), Math.min(dp(86), vw * 0.24f));
+                outerRingRadius = Math.min(ringRadius + dp(56), vw * 0.5f - dp(26));
+            }
+            hoveredRing = 0;
             hoveredIdx = -1;
             lockedOpen = false;
+            outerOpen = false;
+            outerOpenProgress = 0f;
+            wheelMode = false;
+            wheelLocked = false;
+            wheelScrolled = false;
+            wheelAnimProgress = 0f;
             setClickable(false);
             open = true;
             setVisibility(View.VISIBLE);
@@ -4147,14 +4412,596 @@ public class RemotePcActivity extends Activity {
         }
 
         void close(boolean animate) {
+            removeCallbacks(enterWheelTask);
+            removeCallbacks(wheelInertiaTask);
             if (!open && getVisibility() != View.VISIBLE) return;
             open = false;
             lockedOpen = false;
+            outerOpen = false;
+            wheelMode = false;
+            wheelLocked = false;
+            hoveredRing = 0;
             hoveredIdx = -1;
             setClickable(false);
             if (radialOrbIco != null) {
                 radialOrbIco.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this, "display", 22, Color.WHITE));
             }
+            if (openAnim != null) openAnim.cancel();
+            if (outerAnim != null) outerAnim.cancel();
+            if (wheelAnim != null) wheelAnim.cancel();
+            if (!animate) {
+                openProgress = 0f;
+                outerOpenProgress = 0f;
+                wheelAnimProgress = 0f;
+                setVisibility(View.GONE);
+                return;
+            }
+            openAnim = ValueAnimator.ofFloat(openProgress, 0f);
+            openAnim.setDuration(140L);
+            openAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            openAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    openProgress = (float) a.getAnimatedValue();
+                    outerOpenProgress = Math.min(outerOpenProgress, openProgress);
+                    wheelAnimProgress = Math.min(wheelAnimProgress, openProgress);
+                    invalidate();
+                }
+            });
+            openAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (!open) {
+                        outerOpenProgress = 0f;
+                        wheelAnimProgress = 0f;
+                        setVisibility(View.GONE);
+                    }
+                }
+            });
+            openAnim.start();
+        }
+
+        private int[] hitTestBothRings(float lx, float ly, boolean requireMinDist) {
+            float dx = lx - centerX;
+            float dy = ly - centerY;
+            float dist = (float) Math.hypot(dx, dy);
+            if (requireMinDist && dist < dp(30)) return new int[]{ 0, -1 };
+            float baseAngle = sideMode ? 90f : 180f;
+            double deg = Math.toDegrees(Math.atan2(dy, dx));
+            if (deg < 0) deg += 360.0;
+            double rel = deg - baseAngle;
+            if (rel < -180.0) rel += 360.0;
+            if (rel > 180.0) rel -= 360.0;
+            if (rel < -16.0 || rel > 196.0) return new int[]{ 0, -1 };
+
+            if (outerOpen && outerOpenProgress > 0.25f && dist >= (ringRadius + outerRingRadius) * 0.5f) {
+                int best = -1;
+                double bestDiff = 16.0;
+                for (int i = 0; i < outerRelDeg.length; i++) {
+                    double diff = Math.abs(rel - outerRelDeg[i]);
+                    if (diff < bestDiff) {
+                        bestDiff = diff;
+                        best = i;
+                    }
+                }
+                return new int[]{ best >= 0 ? 2 : 0, best };
+            }
+
+            int best = -1;
+            double bestDiff = 22.0;
+            for (int i = 0; i < innerRelDeg.length; i++) {
+                double diff = Math.abs(rel - innerRelDeg[i]);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    best = i;
+                }
+            }
+            return new int[]{ best >= 0 ? 1 : 0, best };
+        }
+
+        boolean handleOrbTouch(View orbView, MotionEvent ev) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (orbView.getParent() != null) orbView.getParent().requestDisallowInterceptTouchEvent(true);
+                wakeFabOpacity();
+                orbDownMs = SystemClock.uptimeMillis();
+                orbDownRawX = ev.getRawX();
+                orbDownRawY = ev.getRawY();
+                if (open && (lockedOpen || wheelMode)) {
+                    close(true);
+                    return true;
+                }
+                openAtOrb(orbView);
+                try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE) {
+                int[] ovLoc = new int[2];
+                this.getLocationOnScreen(ovLoc);
+                float lx = ev.getRawX() - ovLoc[0];
+                float ly = ev.getRawY() - ovLoc[1];
+                if (wheelMode) {
+                    handleWheelDrag(ly);
+                    return true;
+                }
+                int[] hit = hitTestBothRings(lx, ly, true);
+                int nextRing = hit[0], nextIdx = hit[1];
+                if (nextRing != hoveredRing || nextIdx != hoveredIdx) {
+                    removeCallbacks(enterWheelTask);
+                    hoveredRing = nextRing;
+                    hoveredIdx = nextIdx;
+                    if (nextRing == 1 && nextIdx == 5 && !outerOpen) {
+                        setOuterOpen(true);
+                    } else if (nextRing == 1 && nextIdx == 1) {
+                        wheelLastY = ly;
+                        postDelayed(enterWheelTask, 120L);
+                    }
+                    if (nextIdx >= 0) {
+                        try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); }
+                        catch (Exception ignored) {
+                            try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored2) {}
+                        }
+                    }
+                    invalidate();
+                } else if (nextRing == 1 && nextIdx == 1 && Math.abs(ly - wheelLastY) > dp(10)) {
+                    wheelLastY = ly;
+                    enterWheelMode(false);
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                removeCallbacks(enterWheelTask);
+                long dur = SystemClock.uptimeMillis() - orbDownMs;
+                float moveDist = (float) Math.hypot(ev.getRawX() - orbDownRawX, ev.getRawY() - orbDownRawY);
+                if (wheelMode) {
+                    if (act == MotionEvent.ACTION_UP && !wheelScrolled) {
+                        wheelLocked = true;
+                        lockedOpen = true;
+                        setClickable(true);
+                        invalidate();
+                    } else {
+                        close(true);
+                    }
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_UP && hoveredRing == 2 && hoveredIdx >= 0) {
+                    int chosen = hoveredIdx;
+                    try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    close(true);
+                    executeOuterItem(chosen);
+                } else if (act == MotionEvent.ACTION_UP && hoveredRing == 1 && hoveredIdx == 5) {
+                    lockedOpen = true;
+                    setClickable(true);
+                    setOuterOpen(true);
+                    hoveredRing = 0;
+                    hoveredIdx = -1;
+                    invalidate();
+                } else if (act == MotionEvent.ACTION_UP && hoveredRing == 1 && hoveredIdx == 1) {
+                    enterWheelMode(true);
+                    lockedOpen = true;
+                    setClickable(true);
+                } else if (act == MotionEvent.ACTION_UP && hoveredRing == 1 && hoveredIdx >= 0) {
+                    int chosen = hoveredIdx;
+                    try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    close(true);
+                    executeItem(chosen);
+                } else if (act == MotionEvent.ACTION_UP && dur < 260L && moveDist < dp(14)) {
+                    lockedOpen = true;
+                    setClickable(true);
+                    invalidate();
+                } else {
+                    close(true);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!open || (!lockedOpen && !wheelMode)) return false;
+            int act = ev.getActionMasked();
+            float lx = ev.getX();
+            float ly = ev.getY();
+            if (wheelMode) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    removeCallbacks(wheelInertiaTask);
+                    wheelVel = 0f;
+                    if (wheelCloseRect.contains(lx, ly) || !wheelRect.contains(lx, ly)) {
+                        close(true);
+                        return true;
+                    }
+                    wheelLastY = ly;
+                    wheelAccY = 0f;
+                    wheelHapticAcc = 0f;
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_MOVE) {
+                    handleWheelDrag(ly);
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (Math.abs(wheelVel) >= 18f) {
+                        wheelVel = Math.max(-110f, Math.min(110f, wheelVel));
+                        postDelayed(wheelInertiaTask, 20L);
+                    }
+                    return true;
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                int[] hit = hitTestBothRings(lx, ly, true);
+                if (hit[0] != hoveredRing || hit[1] != hoveredIdx) {
+                    hoveredRing = hit[0];
+                    hoveredIdx = hit[1];
+                    if (hoveredIdx >= 0) {
+                        try { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {}
+                    }
+                    invalidate();
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP) {
+                int[] hit = hitTestBothRings(lx, ly, true);
+                int r = hit[0], idx = hit[1];
+                if (r == 1 && idx == 5) {
+                    setOuterOpen(!outerOpen);
+                    hoveredRing = 0;
+                    hoveredIdx = -1;
+                    invalidate();
+                    return true;
+                }
+                if (r == 1 && idx == 1) {
+                    enterWheelMode(true);
+                    return true;
+                }
+                close(true);
+                if (r == 2 && idx >= 0) {
+                    try { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    executeOuterItem(idx);
+                } else if (r == 1 && idx >= 0) {
+                    try { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    executeItem(idx);
+                }
+                return true;
+            }
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float p = Math.max(0f, openProgress);
+            if (p <= 0.01f) return;
+            float clampedP = Math.min(1f, p);
+
+            // Soft backdrop vignette
+            scrimPaint.setColor(Color.argb(Math.round(92f * clampedP), 4, 5, 8));
+            canvas.drawRect(0f, 0f, getWidth(), getHeight(), scrimPaint);
+
+            if (wheelMode || wheelAnimProgress > 0.01f) {
+                float wp = Math.min(1f, Math.max(0f, wheelAnimProgress));
+                float wW = dp(56) * (0.75f + 0.25f * wp);
+                float wH = dp(200) * (0.55f + 0.45f * wp);
+                float l = wheelCx - wW * 0.5f;
+                float tTop = wheelCy - wH * 0.5f;
+                wheelRect.set(l, tTop, l + wW, tTop + wH);
+                wheelCloseRect.set(l - dp(6), tTop - dp(6), l + wW + dp(6), tTop + dp(34));
+
+                wheelBarPaint.setColor(Color.argb(Math.round(238f * wp), 18, 20, 28));
+                canvas.drawRoundRect(wheelRect, wW * 0.5f, wW * 0.5f, wheelBarPaint);
+                arcStrokePaint.setColor(Color.argb(Math.round(68f * wp), 255, 255, 255));
+                canvas.drawRoundRect(wheelRect, wW * 0.5f, wW * 0.5f, arcStrokePaint);
+
+                // Rolling horizontal mouse-wheel ridges
+                float step = dp(12);
+                float off = ((wheelPhase % step) + step) % step;
+                float trackTop = tTop + dp(36);
+                float trackBot = tTop + wH - dp(24);
+                wheelRidgePaint.setStrokeWidth(dp(2));
+                for (float y = trackTop + off; y <= trackBot; y += step) {
+                    float distMid = Math.abs(y - (trackTop + trackBot) * 0.5f) / Math.max(1f, (trackBot - trackTop) * 0.5f);
+                    int alpha = Math.round((1f - 0.65f * distMid) * 140f * wp);
+                    wheelRidgePaint.setColor(Color.argb(alpha, 210, 214, 224));
+                    canvas.drawLine(l + dp(14), y, l + wW - dp(14), y, wheelRidgePaint);
+                }
+
+                // Glowing red center wheel notch
+                float midY = (trackTop + trackBot) * 0.5f;
+                wheelThumbRect.set(l + dp(10), midY - dp(3), l + wW - dp(10), midY + dp(3));
+                pillBgPaint.setColor(Color.argb(Math.round(230f * wp), 229, 9, 20));
+                canvas.drawRoundRect(wheelThumbRect, dp(3), dp(3), pillBgPaint);
+
+                // Top close icon & bottom down chevron
+                Drawable closeIco = TalqaTheme.icon(RemotePcActivity.this, "close", 14, Color.WHITE);
+                int cxI = Math.round(wheelCx), cyClose = Math.round(tTop + dp(17));
+                closeIco.setAlpha(Math.round(210f * wp));
+                closeIco.setBounds(cxI - dp(7), cyClose - dp(7), cxI + dp(7), cyClose + dp(7));
+                closeIco.draw(canvas);
+
+                Drawable downIco = TalqaTheme.icon(RemotePcActivity.this, "down", 13, Color.parseColor("#9CA3AF"));
+                int cyDown = Math.round(tTop + wH - dp(13));
+                downIco.setAlpha(Math.round(210f * wp));
+                downIco.setBounds(cxI - dp(6), cyDown - dp(6), cxI + dp(6), cyDown + dp(6));
+                downIco.draw(canvas);
+                return;
+            }
+
+            float baseAngle = sideMode ? 90f : 180f;
+            float r = ringRadius * (0.45f + 0.55f * p);
+            float bandW = dp(46) * clampedP;
+            bandRect.set(centerX - r, centerY - r, centerX + r, centerY + r);
+
+            // Inner frosted semi-circle glass track
+            arcBgPaint.setStrokeWidth(bandW);
+            arcBgPaint.setColor(Color.argb(Math.round(230f * clampedP), 18, 20, 28));
+            canvas.drawArc(bandRect, baseAngle, 180f, false, arcBgPaint);
+
+            float rOut = r + bandW * 0.5f;
+            float rIn = Math.max(1f, r - bandW * 0.5f);
+            outerArcRect.set(centerX - rOut, centerY - rOut, centerX + rOut, centerY + rOut);
+            innerArcRect.set(centerX - rIn, centerY - rIn, centerX + rIn, centerY + rIn);
+            arcStrokePaint.setColor(Color.argb(Math.round(52f * clampedP), 255, 255, 255));
+            canvas.drawArc(outerArcRect, baseAngle, 180f, false, arcStrokePaint);
+            canvas.drawArc(innerArcRect, baseAngle, 180f, false, arcStrokePaint);
+
+            // Outer concentric semi-circle Actions track
+            float op = Math.max(0f, outerOpenProgress);
+            float clampedOp = Math.min(1f, op);
+            float r2 = outerRingRadius * (0.68f + 0.32f * op);
+            float bandW2 = dp(46) * clampedOp;
+            float r2Out = r2 + bandW2 * 0.5f;
+            if (clampedOp > 0.01f) {
+                bandRect2.set(centerX - r2, centerY - r2, centerX + r2, centerY + r2);
+                arcBgPaint.setStrokeWidth(bandW2);
+                arcBgPaint.setColor(Color.argb(Math.round(234f * clampedOp), 20, 22, 32));
+                canvas.drawArc(bandRect2, baseAngle, 180f, false, arcBgPaint);
+
+                float r2In = Math.max(1f, r2 - bandW2 * 0.5f);
+                outerArcRect2.set(centerX - r2Out, centerY - r2Out, centerX + r2Out, centerY + r2Out);
+                innerArcRect2.set(centerX - r2In, centerY - r2In, centerX + r2In, centerY + r2In);
+                arcStrokePaint.setColor(Color.argb(Math.round(60f * clampedOp), 255, 255, 255));
+                canvas.drawArc(outerArcRect2, baseAngle, 180f, false, arcStrokePaint);
+                canvas.drawArc(innerArcRect2, baseAngle, 180f, false, arcStrokePaint);
+            }
+
+            // Active sector highlight + guide beam
+            if (hoveredRing == 1 && hoveredIdx >= 0 && hoveredIdx < innerRelDeg.length) {
+                float a = baseAngle + innerRelDeg[hoveredIdx];
+                sectorPaint.setStrokeWidth(bandW);
+                sectorPaint.setColor(Color.argb(Math.round(78f * clampedP), 229, 9, 20));
+                canvas.drawArc(bandRect, a - 15.2f, 30.4f, false, sectorPaint);
+
+                double rad = Math.toRadians(a);
+                float bx = centerX + (float) Math.cos(rad) * (r - dp(10));
+                float by = centerY + (float) Math.sin(rad) * (r - dp(10));
+                beamPaint.setStrokeWidth(dp(2));
+                beamPaint.setColor(Color.argb(Math.round(145f * clampedP), 229, 9, 20));
+                canvas.drawLine(centerX, centerY, bx, by, beamPaint);
+            } else if (hoveredRing == 2 && hoveredIdx >= 0 && hoveredIdx < outerRelDeg.length && clampedOp > 0.05f) {
+                float a = baseAngle + outerRelDeg[hoveredIdx];
+                sectorPaint.setStrokeWidth(bandW2);
+                sectorPaint.setColor(Color.argb(Math.round(84f * clampedOp), 229, 9, 20));
+                canvas.drawArc(bandRect2, a - 11.5f, 23f, false, sectorPaint);
+
+                double rad = Math.toRadians(a);
+                float bx = centerX + (float) Math.cos(rad) * (r2 - dp(10));
+                float by = centerY + (float) Math.sin(rad) * (r2 - dp(10));
+                beamPaint.setStrokeWidth(dp(2));
+                beamPaint.setColor(Color.argb(Math.round(145f * clampedOp), 229, 9, 20));
+                canvas.drawLine(centerX, centerY, bx, by, beamPaint);
+            }
+
+            // 6 Inner spring-animated glass bubbles
+            boolean needMoreFrames = false;
+            int baseBubR = dp(18);
+            for (int i = 0; i < innerRelDeg.length; i++) {
+                boolean hov = (hoveredRing == 1 && i == hoveredIdx);
+                boolean tog = isItemToggled(i);
+                float targetScale = hov ? 1.22f : 1.0f;
+                itemScales[i] += (targetScale - itemScales[i]) * 0.34f;
+                if (Math.abs(targetScale - itemScales[i]) > 0.01f) needMoreFrames = true;
+
+                double rad = Math.toRadians(baseAngle + innerRelDeg[i]);
+                float bx = centerX + (float) Math.cos(rad) * r;
+                float by = centerY + (float) Math.sin(rad) * r;
+                float br = baseBubR * itemScales[i] * clampedP;
+
+                if (hov || tog) {
+                    bubblePaint.setColor(Color.argb(Math.round((hov ? 245f : 215f) * clampedP), 229, 9, 20));
+                    bubbleRingPaint.setStrokeWidth(dp(2));
+                    bubbleRingPaint.setColor(Color.argb(Math.round(190f * clampedP), 255, 255, 255));
+                } else {
+                    bubblePaint.setColor(Color.argb(Math.round(238f * clampedP), 27, 29, 39));
+                    bubbleRingPaint.setStrokeWidth(dp(1));
+                    bubbleRingPaint.setColor(Color.argb(Math.round(58f * clampedP), 255, 255, 255));
+                }
+                canvas.drawCircle(bx, by, br, bubblePaint);
+                canvas.drawCircle(bx, by, br, bubbleRingPaint);
+
+                int icoSz = Math.round(dp(17) * itemScales[i]);
+                Drawable ico = TalqaTheme.icon(RemotePcActivity.this, itemIcon(i), Math.round(17 * itemScales[i]), Color.WHITE);
+                int half = icoSz / 2;
+                ico.setAlpha(Math.round(255f * clampedP));
+                ico.setBounds(Math.round(bx) - half, Math.round(by) - half, Math.round(bx) + half, Math.round(by) + half);
+                ico.draw(canvas);
+            }
+
+            // 8 Outer concentric Actions glass bubbles
+            if (clampedOp > 0.01f) {
+                int outBubR = dp(17);
+                for (int i = 0; i < outerRelDeg.length; i++) {
+                    boolean hov = (hoveredRing == 2 && i == hoveredIdx);
+                    boolean tog = isOuterItemToggled(i);
+                    float targetScale = hov ? 1.24f : 1.0f;
+                    outerScales[i] += (targetScale - outerScales[i]) * 0.34f;
+                    if (Math.abs(targetScale - outerScales[i]) > 0.01f) needMoreFrames = true;
+
+                    double rad = Math.toRadians(baseAngle + outerRelDeg[i]);
+                    float bx = centerX + (float) Math.cos(rad) * r2;
+                    float by = centerY + (float) Math.sin(rad) * r2;
+                    float br = outBubR * outerScales[i] * clampedOp;
+
+                    if (hov || tog) {
+                        bubblePaint.setColor(Color.argb(Math.round((hov ? 245f : 215f) * clampedOp), 229, 9, 20));
+                        bubbleRingPaint.setStrokeWidth(dp(2));
+                        bubbleRingPaint.setColor(Color.argb(Math.round(195f * clampedOp), 255, 255, 255));
+                    } else {
+                        bubblePaint.setColor(Color.argb(Math.round(238f * clampedOp), 29, 32, 43));
+                        bubbleRingPaint.setStrokeWidth(dp(1));
+                        bubbleRingPaint.setColor(Color.argb(Math.round(62f * clampedOp), 255, 255, 255));
+                    }
+                    canvas.drawCircle(bx, by, br, bubblePaint);
+                    canvas.drawCircle(bx, by, br, bubbleRingPaint);
+
+                    int icoSz = Math.round(dp(16) * outerScales[i]);
+                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, outerItemIcon(i), Math.round(16 * outerScales[i]), Color.WHITE);
+                    int half = icoSz / 2;
+                    ico.setAlpha(Math.round(255f * clampedOp));
+                    ico.setBounds(Math.round(bx) - half, Math.round(by) - half, Math.round(bx) + half, Math.round(by) + half);
+                    ico.draw(canvas);
+                }
+            }
+
+            // Floating iOS Glass Label Pill
+            String lbl;
+            boolean anyHovered = (hoveredRing == 1 && hoveredIdx >= 0) || (hoveredRing == 2 && hoveredIdx >= 0);
+            if (hoveredRing == 2 && hoveredIdx >= 0) lbl = outerItemLabel(hoveredIdx);
+            else if (hoveredRing == 1 && hoveredIdx >= 0) lbl = itemLabel(hoveredIdx);
+            else lbl = t("Slide to pick", "\u0627\u0633\u062d\u0628 \u0644\u0644\u0627\u062e\u062a\u064a\u0627\u0631");
+
+            float tw = pillTextPaint.measureText(lbl);
+            float pw = tw + dp(24);
+            float ph = dp(30);
+            float activeOutEdge = clampedOp > 0.01f ? Math.max(rOut, r2Out) : rOut;
+            float px, py;
+            if (sideMode) {
+                px = Math.max(dp(12), Math.min(getWidth() - pw - dp(12), centerX - activeOutEdge * 0.65f - pw * 0.5f));
+                py = dp(14);
+            } else {
+                py = Math.max(dp(14), centerY - activeOutEdge - dp(12) - ph);
+                px = Math.max(dp(12), Math.min(getWidth() - pw - dp(12), centerX - pw * 0.5f));
+            }
+            labelRect.set(px, py, px + pw, py + ph);
+            pillBgPaint.setColor(anyHovered
+                    ? Color.argb(Math.round(240f * clampedP), 229, 9, 20)
+                    : Color.argb(Math.round(228f * clampedP), 20, 22, 30));
+            canvas.drawRoundRect(labelRect, ph * 0.5f, ph * 0.5f, pillBgPaint);
+            pillTextPaint.setAlpha(Math.round(255f * clampedP));
+            Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
+            float textY = py + ph * 0.5f - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(lbl, px + pw * 0.5f, textY, pillTextPaint);
+
+            if (needMoreFrames) postInvalidateOnAnimation();
+        }
+    }
+
+    // ==================== iOS SPRING OPEN-APPLICATIONS DOCK (BOTTOM-LEFT GREEN PILL) ====================
+    private class OpenAppsStackOverlayView extends View {
+        private final Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tileBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tileStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pillBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint activeDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF tileRect = new RectF();
+        private final RectF pillRect = new RectF();
+        private final Rect iconDstRect = new Rect();
+
+        private final java.util.List<TalqaHubData.PcWindow> stackWins = new java.util.ArrayList<TalqaHubData.PcWindow>();
+        private float[] itemScales = new float[10];
+        private boolean open = false;
+        private boolean lockedOpen = false;
+        private float openProgress = 0f;
+        private ValueAnimator openAnim;
+        private float anchorX = 0f, anchorBottomY = 0f;
+        private int hoveredIdx = -1; // 0..stackWins.size()-1 = app, stackWins.size() = Menu
+        private long pillDownMs = 0L;
+        private float pillDownRawX = 0f, pillDownRawY = 0f;
+
+        OpenAppsStackOverlayView(Context ctx) {
+            super(ctx);
+            scrimPaint.setStyle(Paint.Style.FILL);
+            tileBgPaint.setStyle(Paint.Style.FILL);
+            tileStrokePaint.setStyle(Paint.Style.STROKE);
+            pillBgPaint.setStyle(Paint.Style.FILL);
+            labelPaint.setColor(Color.WHITE);
+            labelPaint.setTextSize(dp(12));
+            labelPaint.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
+            activeDotPaint.setStyle(Paint.Style.FILL);
+            activeDotPaint.setColor(Color.parseColor("#22C55E"));
+            for (int i = 0; i < itemScales.length; i++) itemScales[i] = 1f;
+        }
+
+        boolean isOpen() { return open; }
+
+        void openAtPill(View pillView) {
+            int[] pLoc = new int[2];
+            int[] ovLoc = new int[2];
+            pillView.getLocationOnScreen(pLoc);
+            this.getLocationOnScreen(ovLoc);
+            anchorX = (pLoc[0] - ovLoc[0]) + dp(6);
+            anchorBottomY = (pLoc[1] - ovLoc[1]) - dp(10);
+
+            stackWins.clear();
+            java.util.List<TalqaHubData.PcWindow> snap = cachedOpenWindows;
+            if (snap != null) {
+                int count = Math.min(snap.size(), 8);
+                for (int i = 0; i < count; i++) stackWins.add(snap.get(i));
+            }
+            for (int i = 0; i < itemScales.length; i++) itemScales[i] = 1f;
+            hoveredIdx = -1;
+            lockedOpen = false;
+            setClickable(false);
+            open = true;
+            setVisibility(View.VISIBLE);
+
+            if (openAnim != null) openAnim.cancel();
+            openAnim = ValueAnimator.ofFloat(openProgress, 1f);
+            openAnim.setDuration(230L);
+            openAnim.setInterpolator(new android.view.animation.OvershootInterpolator(1.2f));
+            openAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    openProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            openAnim.start();
+
+            infoExec.execute(new Runnable() {
+                @Override public void run() {
+                    final java.util.List<TalqaHubData.PcWindow> fresh = TalqaHubData.fetchPcWindows(RemotePcActivity.this);
+                    if (!alive || fresh == null) return;
+                    cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>(fresh);
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            if (!open) return;
+                            stackWins.clear();
+                            int count = Math.min(fresh.size(), 8);
+                            for (int i = 0; i < count; i++) stackWins.add(fresh.get(i));
+                            invalidate();
+                        }
+                    });
+                    int count = Math.min(fresh.size(), 8);
+                    for (int i = 0; i < count; i++) {
+                        final TalqaHubData.PcWindow pw = fresh.get(i);
+                        final String ck = (pw.proc != null ? pw.proc : "") + "#" + pw.pid;
+                        if (!winIconCache.containsKey(ck)) {
+                            final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, pw.pid, pw.proc);
+                            if (bmp != null && alive) {
+                                winIconCache.put(ck, bmp);
+                                postInvalidate();
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        void close(boolean animate) {
+            if (!open && getVisibility() != View.VISIBLE) return;
+            open = false;
+            lockedOpen = false;
+            hoveredIdx = -1;
+            setClickable(false);
             if (openAnim != null) openAnim.cancel();
             if (!animate) {
                 openProgress = 0f;
@@ -4178,42 +5025,54 @@ public class RemotePcActivity extends Activity {
             openAnim.start();
         }
 
-        private int hitTestRadial(float lx, float ly, boolean requireMinDist) {
-            float dx = lx - centerX;
-            float dy = ly - centerY;
-            float dist = (float) Math.hypot(dx, dy);
-            if (requireMinDist && dist < dp(32)) return -1;
-            if (dy > dp(28)) return -1;
-            double deg = Math.toDegrees(Math.atan2(dy, dx));
-            if (deg < 0) deg += 360.0;
-            if (deg < 165.0 && deg > 15.0) return -1;
-            if (deg <= 15.0) deg += 360.0;
-            int best = -1;
-            double bestDiff = 24.0;
-            for (int i = 0; i < anglesDeg.length; i++) {
-                double diff = Math.abs(deg - anglesDeg[i]);
-                if (diff < bestDiff) {
-                    bestDiff = diff;
-                    best = i;
-                }
-            }
-            return best;
+        private int totalSlots() {
+            return stackWins.size() + 1; // apps + top Menu pill
         }
 
-        boolean handleOrbTouch(View orbView, MotionEvent ev) {
+        private int hitTestStack(float lx, float ly) {
+            if (lx > anchorX + dp(235)) return -1;
+            float slotStep = dp(52);
+            int total = totalSlots();
+            for (int i = 0; i < total; i++) {
+                float cy = anchorBottomY - dp(24) - i * slotStep;
+                if (Math.abs(ly - cy) <= slotStep * 0.48f) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private void executeSlot(int idx) {
+            if (idx == stackWins.size()) {
+                setTopMenuOpen(true);
+                return;
+            }
+            if (idx >= 0 && idx < stackWins.size()) {
+                final TalqaHubData.PcWindow w = stackWins.get(idx);
+                infoExec.execute(new Runnable() {
+                    @Override public void run() {
+                        TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "focus");
+                        notifyUserActivity();
+                        lastFrameHash = "";
+                        wakeScreenLoopNow();
+                    }
+                });
+            }
+        }
+
+        boolean handlePillTouch(View pillView, MotionEvent ev) {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
-                if (orbView.getParent() != null) orbView.getParent().requestDisallowInterceptTouchEvent(true);
-                wakeFabOpacity();
-                orbDownMs = SystemClock.uptimeMillis();
-                orbDownRawX = ev.getRawX();
-                orbDownRawY = ev.getRawY();
+                if (pillView.getParent() != null) pillView.getParent().requestDisallowInterceptTouchEvent(true);
+                pillDownMs = SystemClock.uptimeMillis();
+                pillDownRawX = ev.getRawX();
+                pillDownRawY = ev.getRawY();
                 if (open && lockedOpen) {
                     close(true);
                     return true;
                 }
-                openAtOrb(orbView);
-                try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                openAtPill(pillView);
+                try { pillView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
@@ -4221,13 +5080,13 @@ public class RemotePcActivity extends Activity {
                 this.getLocationOnScreen(ovLoc);
                 float lx = ev.getRawX() - ovLoc[0];
                 float ly = ev.getRawY() - ovLoc[1];
-                int nextIdx = hitTestRadial(lx, ly, true);
-                if (nextIdx != hoveredIdx) {
-                    hoveredIdx = nextIdx;
-                    if (nextIdx >= 0) {
-                        try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); }
+                int next = hitTestStack(lx, ly);
+                if (next != hoveredIdx) {
+                    hoveredIdx = next;
+                    if (next >= 0) {
+                        try { pillView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); }
                         catch (Exception ignored) {
-                            try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored2) {}
+                            try { pillView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored2) {}
                         }
                     }
                     invalidate();
@@ -4235,13 +5094,13 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                long dur = SystemClock.uptimeMillis() - orbDownMs;
-                float moveDist = (float) Math.hypot(ev.getRawX() - orbDownRawX, ev.getRawY() - orbDownRawY);
+                long dur = SystemClock.uptimeMillis() - pillDownMs;
+                float moveDist = (float) Math.hypot(ev.getRawX() - pillDownRawX, ev.getRawY() - pillDownRawY);
                 if (act == MotionEvent.ACTION_UP && hoveredIdx >= 0) {
                     int chosen = hoveredIdx;
-                    try { orbView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    try { pillView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
                     close(true);
-                    executeItem(chosen);
+                    executeSlot(chosen);
                 } else if (act == MotionEvent.ACTION_UP && dur < 260L && moveDist < dp(14)) {
                     lockedOpen = true;
                     setClickable(true);
@@ -4249,7 +5108,6 @@ public class RemotePcActivity extends Activity {
                 } else {
                     close(true);
                 }
-                if (isLandscape) scheduleFabDim(2600L);
                 return true;
             }
             return false;
@@ -4262,19 +5120,22 @@ public class RemotePcActivity extends Activity {
             float lx = ev.getX();
             float ly = ev.getY();
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
-                int next = hitTestRadial(lx, ly, true);
+                int next = hitTestStack(lx, ly);
                 if (next != hoveredIdx) {
                     hoveredIdx = next;
+                    if (next >= 0) {
+                        try { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {}
+                    }
                     invalidate();
                 }
                 return true;
             }
             if (act == MotionEvent.ACTION_UP) {
-                int chosen = hitTestRadial(lx, ly, true);
+                int chosen = hitTestStack(lx, ly);
                 close(true);
                 if (chosen >= 0) {
                     try { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
-                    executeItem(chosen);
+                    executeSlot(chosen);
                 }
                 return true;
             }
@@ -4288,95 +5149,95 @@ public class RemotePcActivity extends Activity {
             if (p <= 0.01f) return;
             float clampedP = Math.min(1f, p);
 
-            // Soft backdrop vignette
             scrimPaint.setColor(Color.argb(Math.round(92f * clampedP), 4, 5, 8));
             canvas.drawRect(0f, 0f, getWidth(), getHeight(), scrimPaint);
 
-            float r = ringRadius * (0.45f + 0.55f * p);
-            float bandW = dp(56) * clampedP;
-            bandRect.set(centerX - r, centerY - r, centerX + r, centerY + r);
-
-            // Frosted semi-circle glass track
-            arcBgPaint.setStrokeWidth(bandW);
-            arcBgPaint.setColor(Color.argb(Math.round(230f * clampedP), 18, 20, 28));
-            canvas.drawArc(bandRect, 180f, 180f, false, arcBgPaint);
-
-            float rOut = r + bandW * 0.5f;
-            float rIn = Math.max(1f, r - bandW * 0.5f);
-            outerArcRect.set(centerX - rOut, centerY - rOut, centerX + rOut, centerY + rOut);
-            innerArcRect.set(centerX - rIn, centerY - rIn, centerX + rIn, centerY + rIn);
-            arcStrokePaint.setColor(Color.argb(Math.round(52f * clampedP), 255, 255, 255));
-            canvas.drawArc(outerArcRect, 180f, 180f, false, arcStrokePaint);
-            canvas.drawArc(innerArcRect, 180f, 180f, false, arcStrokePaint);
-
-            // Active sector highlight + guide beam
-            if (hoveredIdx >= 0 && hoveredIdx < anglesDeg.length) {
-                float a = anglesDeg[hoveredIdx];
-                sectorPaint.setStrokeWidth(bandW);
-                sectorPaint.setColor(Color.argb(Math.round(78f * clampedP), 229, 9, 20));
-                canvas.drawArc(bandRect, a - 15.6f, 31.2f, false, sectorPaint);
-
-                double rad = Math.toRadians(a);
-                float bx = centerX + (float) Math.cos(rad) * (r - dp(12));
-                float by = centerY + (float) Math.sin(rad) * (r - dp(12));
-                beamPaint.setStrokeWidth(dp(2));
-                beamPaint.setColor(Color.argb(Math.round(145f * clampedP), 229, 9, 20));
-                canvas.drawLine(centerX, centerY, bx, by, beamPaint);
-            }
-
-            // 6 Spring-animated glass bubbles
             boolean needMoreFrames = false;
-            int baseBubR = dp(20);
-            for (int i = 0; i < anglesDeg.length; i++) {
+            float slotStep = dp(52);
+            int total = totalSlots();
+            float tileSz = dp(44);
+            for (int i = 0; i < total; i++) {
+                float delay = i * 0.045f;
+                float itemP = Math.max(0f, Math.min(1.18f, (p - delay) / Math.max(0.25f, 1f - delay)));
+                float cItemP = Math.min(1f, itemP);
+                if (cItemP <= 0.02f) continue;
+
                 boolean hov = (i == hoveredIdx);
-                boolean tog = isItemToggled(i);
                 float targetScale = hov ? 1.24f : 1.0f;
                 itemScales[i] += (targetScale - itemScales[i]) * 0.34f;
                 if (Math.abs(targetScale - itemScales[i]) > 0.01f) needMoreFrames = true;
 
-                double rad = Math.toRadians(anglesDeg[i]);
-                float bx = centerX + (float) Math.cos(rad) * r;
-                float by = centerY + (float) Math.sin(rad) * r;
-                float br = baseBubR * itemScales[i] * clampedP;
+                float shiftX = hov ? dp(10) : 0f;
+                float targetY = anchorBottomY - dp(24) - i * slotStep;
+                float curY = anchorBottomY - (anchorBottomY - targetY) * itemP;
+                float curSz = tileSz * itemScales[i] * cItemP;
+                float cx = anchorX + tileSz * 0.5f + shiftX;
+                tileRect.set(cx - curSz * 0.5f, curY - curSz * 0.5f, cx + curSz * 0.5f, curY + curSz * 0.5f);
 
-                if (hov || tog) {
-                    bubblePaint.setColor(Color.argb(Math.round((hov ? 245f : 215f) * clampedP), 229, 9, 20));
-                    bubbleRingPaint.setStrokeWidth(dp(2));
-                    bubbleRingPaint.setColor(Color.argb(Math.round(190f * clampedP), 255, 255, 255));
+                boolean isMenu = (i == stackWins.size());
+                boolean isActiveApp = (!isMenu && stackWins.get(i).active);
+                if (hov) {
+                    tileBgPaint.setColor(Color.argb(Math.round(244f * cItemP), 229, 9, 20));
+                    tileStrokePaint.setStrokeWidth(dp(2));
+                    tileStrokePaint.setColor(Color.argb(Math.round(205f * cItemP), 255, 255, 255));
                 } else {
-                    bubblePaint.setColor(Color.argb(Math.round(238f * clampedP), 27, 29, 39));
-                    bubbleRingPaint.setStrokeWidth(dp(1));
-                    bubbleRingPaint.setColor(Color.argb(Math.round(58f * clampedP), 255, 255, 255));
+                    tileBgPaint.setColor(Color.argb(Math.round(236f * cItemP), 22, 24, 34));
+                    tileStrokePaint.setStrokeWidth(dp(1));
+                    tileStrokePaint.setColor(isActiveApp
+                            ? Color.argb(Math.round(180f * cItemP), 34, 197, 94)
+                            : Color.argb(Math.round(58f * cItemP), 255, 255, 255));
                 }
-                canvas.drawCircle(bx, by, br, bubblePaint);
-                canvas.drawCircle(bx, by, br, bubbleRingPaint);
+                float corner = dp(14) * itemScales[i];
+                canvas.drawRoundRect(tileRect, corner, corner, tileBgPaint);
+                canvas.drawRoundRect(tileRect, corner, corner, tileStrokePaint);
 
-                int icoSz = Math.round(dp(18) * itemScales[i]);
-                Drawable ico = TalqaTheme.icon(RemotePcActivity.this, itemIcon(i), Math.round(18 * itemScales[i]), Color.WHITE);
-                int half = icoSz / 2;
-                ico.setAlpha(Math.round(255f * clampedP));
-                ico.setBounds(Math.round(bx) - half, Math.round(by) - half, Math.round(bx) + half, Math.round(by) + half);
-                ico.draw(canvas);
+                String lbl;
+                if (isMenu) {
+                    lbl = t("Menu & Settings", "\u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0648\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a");
+                    int icoSz = Math.round(dp(18) * itemScales[i]);
+                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, "sliders", Math.round(18 * itemScales[i]), Color.WHITE);
+                    int half = icoSz / 2;
+                    ico.setAlpha(Math.round(255f * cItemP));
+                    ico.setBounds(Math.round(cx) - half, Math.round(curY) - half, Math.round(cx) + half, Math.round(curY) + half);
+                    ico.draw(canvas);
+                } else {
+                    TalqaHubData.PcWindow w = stackWins.get(i);
+                    lbl = cleanWinAppName(w);
+                    String ck = (w.proc != null ? w.proc : "") + "#" + w.pid;
+                    Bitmap bmp = winIconCache.get(ck);
+                    int icoSz = Math.round(dp(24) * itemScales[i]);
+                    int half = icoSz / 2;
+                    if (bmp != null && !bmp.isRecycled()) {
+                        iconDstRect.set(Math.round(cx) - half, Math.round(curY) - half, Math.round(cx) + half, Math.round(curY) + half);
+                        canvas.drawBitmap(bmp, null, iconDstRect, null);
+                    } else {
+                        Drawable ico = TalqaTheme.icon(RemotePcActivity.this, "display", Math.round(18 * itemScales[i]), Color.WHITE);
+                        int h2 = Math.round(dp(18) * itemScales[i]) / 2;
+                        ico.setAlpha(Math.round(255f * cItemP));
+                        ico.setBounds(Math.round(cx) - h2, Math.round(curY) - h2, Math.round(cx) + h2, Math.round(curY) + h2);
+                        ico.draw(canvas);
+                    }
+                    if (w.active && !hov) {
+                        canvas.drawCircle(tileRect.right - dp(5), tileRect.top + dp(5), dp(4), activeDotPaint);
+                    }
+                }
+
+                // App name glass pill to the right of the squircle
+                float tw = labelPaint.measureText(lbl);
+                float pw = tw + dp(20);
+                float ph = dp(28);
+                float pl = tileRect.right + dp(10);
+                float pt = curY - ph * 0.5f;
+                pillRect.set(pl, pt, pl + pw, pt + ph);
+                pillBgPaint.setColor(hov
+                        ? Color.argb(Math.round(240f * cItemP), 229, 9, 20)
+                        : Color.argb(Math.round(220f * cItemP), 18, 20, 29));
+                canvas.drawRoundRect(pillRect, ph * 0.5f, ph * 0.5f, pillBgPaint);
+                labelPaint.setAlpha(Math.round(255f * cItemP));
+                Paint.FontMetrics fm = labelPaint.getFontMetrics();
+                float ty = curY - (fm.ascent + fm.descent) * 0.5f;
+                canvas.drawText(lbl, pl + dp(10), ty, labelPaint);
             }
-
-            // Floating iOS Glass Label Pill above the arch
-            String lbl = (hoveredIdx >= 0)
-                    ? itemLabel(hoveredIdx)
-                    : t("Slide to pick", "\u0627\u0633\u062d\u0628 \u0644\u0644\u0627\u062e\u062a\u064a\u0627\u0631");
-            float tw = pillTextPaint.measureText(lbl);
-            float pw = tw + dp(24);
-            float ph = dp(30);
-            float py = Math.max(dp(14), centerY - rOut - dp(16) - ph);
-            float px = Math.max(dp(12), Math.min(getWidth() - pw - dp(12), centerX - pw * 0.5f));
-            labelRect.set(px, py, px + pw, py + ph);
-            pillBgPaint.setColor(hoveredIdx >= 0
-                    ? Color.argb(Math.round(240f * clampedP), 229, 9, 20)
-                    : Color.argb(Math.round(228f * clampedP), 20, 22, 30));
-            canvas.drawRoundRect(labelRect, ph * 0.5f, ph * 0.5f, pillBgPaint);
-            pillTextPaint.setAlpha(Math.round(255f * clampedP));
-            Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
-            float textY = py + ph * 0.5f - (fm.ascent + fm.descent) * 0.5f;
-            canvas.drawText(lbl, px + pw * 0.5f, textY, pillTextPaint);
 
             if (needMoreFrames) postInvalidateOnAnimation();
         }
@@ -4672,6 +5533,25 @@ public class RemotePcActivity extends Activity {
             return new float[]{ nx, ny };
         }
 
+        private void syncSurfaceViewBounds(float vw, float vh, float dstL, float dstT, float dstW, float dstH) {
+            if (!h264Active || videoSurfaceView == null || vw <= 0f || vh <= 0f) return;
+            float sx = dstW / vw;
+            float sy = dstH / vh;
+            if (Math.abs(sx - lastSurfSx) > 0.002f || Math.abs(sy - lastSurfSy) > 0.002f
+                    || Float.isNaN(lastSurfTx) || Math.abs(dstL - lastSurfTx) > 0.4f || Math.abs(dstT - lastSurfTy) > 0.4f) {
+                lastSurfSx = sx;
+                lastSurfSy = sy;
+                lastSurfTx = dstL;
+                lastSurfTy = dstT;
+                videoSurfaceView.setPivotX(0f);
+                videoSurfaceView.setPivotY(0f);
+                videoSurfaceView.setScaleX(sx);
+                videoSurfaceView.setScaleY(sy);
+                videoSurfaceView.setTranslationX(dstL);
+                videoSurfaceView.setTranslationY(dstT);
+            }
+        }
+
         private boolean computeLayoutAndSyncVideo() {
             float vw = getWidth(), vh = getHeight();
             float bw, bh;
@@ -4701,13 +5581,7 @@ public class RemotePcActivity extends Activity {
                     panX = 0f;
                     panY = Math.max(-maxPy, Math.min(maxPy, panY));
                 }
-                if (h264Active && videoTextureView != null) {
-                    videoSrcRect.set(0f, 0f, vw, vh);
-                    videoDstRect.set(baseRect.left + panX, baseRect.top + panY, baseRect.right + panX, baseRect.bottom + panY);
-                    videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
-                    videoTextureView.setTransform(videoMatrix);
-                    videoTextureView.invalidate();
-                }
+                syncSurfaceViewBounds(vw, vh, baseRect.left + panX, baseRect.top + panY, baseRect.width(), baseRect.height());
                 return true;
             }
 
@@ -4725,17 +5599,11 @@ public class RemotePcActivity extends Activity {
                 clampPan();
             }
 
-            if (h264Active && videoTextureView != null) {
-                float cx = baseRect.centerX() + panX;
-                float cy = baseRect.centerY() + panY;
-                float sw = baseRect.width() * zoom;
-                float sh = baseRect.height() * zoom;
-                videoSrcRect.set(0f, 0f, vw, vh);
-                videoDstRect.set(cx - sw * 0.5f, cy - sh * 0.5f, cx + sw * 0.5f, cy + sh * 0.5f);
-                videoMatrix.setRectToRect(videoSrcRect, videoDstRect, Matrix.ScaleToFit.FILL);
-                videoTextureView.setTransform(videoMatrix);
-                videoTextureView.invalidate();
-            }
+            float cx = baseRect.centerX() + panX;
+            float cy = baseRect.centerY() + panY;
+            float sw = baseRect.width() * zoom;
+            float sh = baseRect.height() * zoom;
+            syncSurfaceViewBounds(vw, vh, cx - sw * 0.5f, cy - sh * 0.5f, sw, sh);
             return true;
         }
 

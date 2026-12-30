@@ -6591,7 +6591,7 @@ server.on('upgrade', async (req, socket) => {
       const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
       const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 23));
       const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4200));
-      const gop = Math.max(20, Math.min(60, parseInt(cfg.gop, 10) || Math.min(45, fps)));
+      const gop = Math.max(30, Math.min(300, parseInt(cfg.gop, 10) || 240));
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
       if (ffProc && ffKey === nextKey) return;
 
@@ -6625,14 +6625,16 @@ server.on('upgrade', async (req, socket) => {
 
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
+        const vbvKbps = Math.max(120, Math.round(maxKbps / 15));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1`,
-          '-fps_mode', 'cfr',
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
-          '-zerolatency', '1', '-rc', 'vbr', '-cq', String(cq), '-b:v', '0',
-          '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(300, Math.round(maxKbps / 5))}k`,
+          '-zerolatency', '1', '-delay', '0', '-rc-lookahead', '0',
+          '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
+          '-rc', 'cbr', '-b:v', `${maxKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${vbvKbps}k`,
           '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1', '-aud', '1',
+          '-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0',
           '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
           '-f', 'h264', 'pipe:1'
         ];
@@ -6708,7 +6710,7 @@ server.on('upgrade', async (req, socket) => {
         }
         if (nalType === 1) {
           const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-          const maxQ = (maxKbps && maxKbps <= 2000) ? 192 * 1024 : 384 * 1024;
+          const maxQ = (maxKbps && maxKbps <= 1600) ? 64 * 1024 : 112 * 1024;
           if (qBytes > maxQ) {
             h264WaitingIdr = true;
             return;
@@ -6746,7 +6748,7 @@ server.on('upgrade', async (req, socket) => {
                   acc = Buffer.alloc(0);
                   emitNalUnit(tail, c2.scLen);
                 }
-              }, 2);
+              }, 1);
             }
             break;
           }
