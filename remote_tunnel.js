@@ -535,12 +535,20 @@ function createRemoteTunnelManager(opts) {
         'tunnel',
         '--url', `http://127.0.0.1:${port}`,
         '--no-autoupdate',
-        '--protocol', 'http2'
+        '--protocol', 'http2',
+        '--edge-ip-version', '4'
       ], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       });
       cfProc = p;
+      let gotUrlForProc = false;
+      const startupWatchdog = setTimeout(() => {
+        if (alive && cfProc === p && !gotUrlForProc) {
+          try { p.kill(); } catch (_) {}
+        }
+      }, 25000);
+      if (startupWatchdog.unref) startupWatchdog.unref();
 
       let logBuf = '';
       const handleLog = (chunk) => {
@@ -548,6 +556,8 @@ function createRemoteTunnelManager(opts) {
         if (logBuf.length > 8192) logBuf = logBuf.slice(-4096);
         const m = logBuf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
         if (m && m[0] && m[0] !== remoteUrl) {
+          gotUrlForProc = true;
+          clearTimeout(startupWatchdog);
           const foundUrl = m[0];
           remoteUrl = foundUrl;
           remoteEdgeIp = '';
@@ -593,6 +603,7 @@ function createRemoteTunnelManager(opts) {
       p.stdout.on('data', handleLog);
       p.stderr.on('data', handleLog);
       p.on('exit', () => {
+        clearTimeout(startupWatchdog);
         if (cfProc === p) cfProc = null;
         if (!alive) return;
         const wait = backoffMs;
