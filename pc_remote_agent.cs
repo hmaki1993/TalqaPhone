@@ -1367,8 +1367,8 @@ class PcRemoteAgent
             GUITHREADINFO gti = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
             if (GetGUIThreadInfo(0, ref gti))
             {
-                if (gti.hwndCaret != IntPtr.Zero) return true;
-                if ((gti.flags & 0x00000001) != 0) return true; // GUI_CARETBLINKING
+                if (gti.hwndCaret != IntPtr.Zero && ((gti.rcCaret.Right - gti.rcCaret.Left) > 0 || (gti.rcCaret.Bottom - gti.rcCaret.Top) > 0)) return true;
+                if (gti.hwndCaret != IntPtr.Zero && (gti.flags & 0x00000001) != 0) return true;
             }
         }
         catch { }
@@ -1392,38 +1392,48 @@ class PcRemoteAgent
                         var ct = el.Current.ControlType;
                         if (ct == System.Windows.Automation.ControlType.Edit)
                         {
-                            object vpObj;
-                            if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
+                            if (!el.Current.IsEnabled)
                             {
-                                var vp = (System.Windows.Automation.ValuePattern)vpObj;
-                                uiaResult = vp.Current.IsReadOnly ? -1 : 1;
+                                uiaResult = -1;
                             }
                             else
                             {
-                                uiaResult = 1;
+                                object vpObj;
+                                if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
+                                {
+                                    var vp = (System.Windows.Automation.ValuePattern)vpObj;
+                                    uiaResult = vp.Current.IsReadOnly ? -1 : 1;
+                                }
+                                else
+                                {
+                                    uiaResult = 1;
+                                }
                             }
                         }
                         else if (ct == System.Windows.Automation.ControlType.Document)
                         {
-                            object tpObj;
-                            if (el.TryGetCurrentPattern(System.Windows.Automation.TextPattern.Pattern, out tpObj))
+                            bool writable = false;
+                            object vpObj;
+                            if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
                             {
-                                var tp = (System.Windows.Automation.TextPattern)tpObj;
-                                var sel = tp.GetSelection();
-                                if (sel != null && sel.Length > 0)
+                                var vp = (System.Windows.Automation.ValuePattern)vpObj;
+                                if (!vp.Current.IsReadOnly) writable = true;
+                            }
+                            if (!writable)
+                            {
+                                object tpObj;
+                                if (el.TryGetCurrentPattern(System.Windows.Automation.TextPattern.Pattern, out tpObj))
                                 {
-                                    object ro = sel[0].GetAttributeValue(System.Windows.Automation.TextPattern.IsReadOnlyAttribute);
-                                    uiaResult = (ro is bool && (bool)ro) ? -1 : 1;
-                                }
-                                else
-                                {
-                                    uiaResult = el.Current.IsKeyboardFocusable ? 1 : -1;
+                                    var tp = (System.Windows.Automation.TextPattern)tpObj;
+                                    var sel = tp.GetSelection();
+                                    if (sel != null && sel.Length > 0)
+                                    {
+                                        object ro = sel[0].GetAttributeValue(System.Windows.Automation.TextPattern.IsReadOnlyAttribute);
+                                        if (ro is bool && !(bool)ro) writable = true;
+                                    }
                                 }
                             }
-                            else
-                            {
-                                uiaResult = el.Current.IsKeyboardFocusable ? 1 : -1;
-                            }
+                            uiaResult = writable ? 1 : -1;
                         }
                         else if (ct == System.Windows.Automation.ControlType.Button ||
                                  ct == System.Windows.Automation.ControlType.Hyperlink ||
@@ -1436,7 +1446,15 @@ class PcRemoteAgent
                                  ct == System.Windows.Automation.ControlType.Text ||
                                  ct == System.Windows.Automation.ControlType.Window ||
                                  ct == System.Windows.Automation.ControlType.Pane ||
-                                 ct == System.Windows.Automation.ControlType.ToolBar)
+                                 ct == System.Windows.Automation.ControlType.ToolBar ||
+                                 ct == System.Windows.Automation.ControlType.Group ||
+                                 ct == System.Windows.Automation.ControlType.DataItem ||
+                                 ct == System.Windows.Automation.ControlType.TreeItem ||
+                                 ct == System.Windows.Automation.ControlType.Header ||
+                                 ct == System.Windows.Automation.ControlType.TitleBar ||
+                                 ct == System.Windows.Automation.ControlType.StatusBar ||
+                                 ct == System.Windows.Automation.ControlType.MenuBar ||
+                                 ct == System.Windows.Automation.ControlType.Table)
                         {
                             uiaResult = -1;
                         }
