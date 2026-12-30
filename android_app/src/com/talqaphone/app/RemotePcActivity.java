@@ -174,6 +174,15 @@ public class RemotePcActivity extends Activity {
     private FrameLayout screenStageWrap;
     private LinearLayout portraitPadSection;
     private FrameLayout liveTrackpadArea;
+    private HorizontalScrollView quickShortcutBar;
+    private View audioChipBtn = null;
+    private android.widget.ImageView audioChipIcon = null;
+    private TextView audioChipLabel = null;
+    private FrameLayout landAudioBtn = null;
+    private android.widget.ImageView landAudioIcon = null;
+    private volatile boolean pcAudioOn = false;
+    private volatile WsTunnelSocket pcAudioWs = null;
+    private volatile android.media.AudioTrack pcAudioTrack = null;
     private LinearLayout bottomStatusPill;
     private View bottomStatusDot;
     private TextView bottomStatusTxt;
@@ -468,6 +477,7 @@ public class RemotePcActivity extends Activity {
         if (openAppsOverlay != null && openAppsOverlay.isOpen()) openAppsOverlay.close(false);
         if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
         releaseLowLatencyWifiLock();
+        stopPcAudio();
         releaseH264Decoder();
         closePcInputWebSocket();
         mainHandler.removeCallbacks(dimAnydeskFabTask);
@@ -478,6 +488,7 @@ public class RemotePcActivity extends Activity {
         alive = false;
         streaming = false;
         releaseLowLatencyWifiLock();
+        stopPcAudio();
         releaseH264Decoder();
         closePcInputWebSocket();
         mainHandler.removeCallbacksAndMessages(null);
@@ -1466,6 +1477,9 @@ public class RemotePcActivity extends Activity {
             screenPortraitCol.setOrientation(LinearLayout.VERTICAL);
             if (portraitPadSection != null) {
                 portraitPadSection.setVisibility(View.VISIBLE);
+                if (quickShortcutBar != null) {
+                    quickShortcutBar.setVisibility((!isLandscape && !keyboardOpen && activeTab == TAB_SCREEN) ? View.VISIBLE : View.GONE);
+                }
                 LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
                 plp.setMargins(0, 0, 0, 0);
@@ -1541,6 +1555,21 @@ public class RemotePcActivity extends Activity {
                     bottomStatusPill.setLayoutParams(plp);
                 }
             }
+        }
+        if (landAudioBtn != null) {
+            boolean showLandAudio = (activeTab == TAB_SCREEN && isLandscape && !keyboardOpen);
+            landAudioBtn.setVisibility(showLandAudio ? View.VISIBLE : View.GONE);
+            if (landAudioBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams alp = (FrameLayout.LayoutParams) landAudioBtn.getLayoutParams();
+                int wantRm = dp(10) + Math.max(0, lastInsetRight);
+                if (alp.rightMargin != wantRm) {
+                    alp.rightMargin = wantRm;
+                    landAudioBtn.setLayoutParams(alp);
+                }
+            }
+        }
+        if (quickShortcutBar != null) {
+            quickShortcutBar.setVisibility((!isLandscape && !keyboardOpen && activeTab == TAB_SCREEN) ? View.VISIBLE : View.GONE);
         }
         if (scrollWheelBar != null) {
             if (activeTab != TAB_SCREEN && scrollWheelBar.isOpen()) {
@@ -1627,7 +1656,7 @@ public class RemotePcActivity extends Activity {
                 if (bottomStatusPill != null && activeTab == TAB_SCREEN) bottomStatusPill.setVisibility(View.VISIBLE);
             }
             applyOrientationChrome();
-            if (screenCanvas != null && isLandscape) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+            if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
             sendStreamConfigToWs();
         } else if (wasOpen) {
             keyboardOpen = false;
@@ -1816,6 +1845,10 @@ public class RemotePcActivity extends Activity {
         portraitPadSection.setOrientation(LinearLayout.VERTICAL);
         portraitPadSection.setBackgroundColor(Color.TRANSPARENT);
 
+        quickShortcutBar = buildQuickShortcutBar();
+        portraitPadSection.addView(quickShortcutBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
+
         liveTrackpadArea = new FrameLayout(this);
         liveTrackpadArea.setBackground(null);
         attachRocketTrackpadListener(liveTrackpadArea);
@@ -1872,6 +1905,21 @@ public class RemotePcActivity extends Activity {
         bspLp.bottomMargin = dp(18);
         bspLp.leftMargin = dp(12);
         screenTabWrap.addView(bottomStatusPill, bspLp);
+
+        // Landscape-only Floating Live PC Audio Toggle
+        landAudioBtn = new FrameLayout(this);
+        landAudioBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.parseColor("#881C1C1E"), 99), Color.parseColor("#33FFFFFF")));
+        landAudioBtn.setVisibility(View.GONE);
+        landAudioIcon = new android.widget.ImageView(this);
+        landAudioIcon.setImageDrawable(TalqaTheme.icon(this, "vol_mute", 15, Color.parseColor("#AEAEB2")));
+        landAudioBtn.addView(landAudioIcon, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        landAudioBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { togglePcAudio(); }
+        });
+        FrameLayout.LayoutParams labLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.RIGHT);
+        labLp.topMargin = dp(42);
+        labLp.rightMargin = dp(10);
+        screenTabWrap.addView(landAudioBtn, labLp);
 
         // ─── Signature iOS Radial Orb (Press & Slide Semi-Circle Menu in BOTH Portrait & Landscape) ───
         radialOrbBtn = new FrameLayout(this);
@@ -2489,6 +2537,8 @@ public class RemotePcActivity extends Activity {
             int maxPtrs = 1;
             boolean moved, twoFinger, doubleTapArmed, dragActive;
             boolean hadMultiTouch, twoFingerMoved, multiClickSent, longPressRightFired;
+            boolean edgeSwipeMode = false, gestureFired = false;
+            float threeStartX = 0f, threeStartY = 0f;
             int activePointerId = MotionEvent.INVALID_POINTER_ID;
 
             final Runnable inertiaTask = new Runnable() {
@@ -2547,9 +2597,11 @@ public class RemotePcActivity extends Activity {
                     twoFingerMoved = false;
                     multiClickSent = false;
                     longPressRightFired = false;
+                    gestureFired = false;
                     maxPtrs = 1;
                     accDx = accDy = accScroll = accHScroll = 0f;
                     doubleTapArmed = (downTs - lastTapTs) < 280L;
+                    edgeSwipeMode = (downX < dp(24) && !dragLockActive && !doubleTapArmed);
                     if (dragLockActive) {
                         dragActive = true;
                         doubleTapArmed = false;
@@ -2574,6 +2626,11 @@ public class RemotePcActivity extends Activity {
                     twoStartSpan = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
                     twoStartMidX = lastX = (e.getX(0) + e.getX(1)) * 0.5f;
                     twoStartMidY = lastY = (e.getY(0) + e.getY(1)) * 0.5f;
+                    if (ptrs >= 3) {
+                        threeStartX = (e.getX(0) + e.getX(1) + e.getX(2)) / 3f;
+                        threeStartY = (e.getY(0) + e.getY(1) + e.getY(2)) / 3f;
+                        gestureFired = false;
+                    }
                     return true;
                 }
                 if (act == MotionEvent.ACTION_POINTER_UP) {
@@ -2615,6 +2672,28 @@ public class RemotePcActivity extends Activity {
                     return true;
                 }
                 if (act == MotionEvent.ACTION_MOVE) {
+                    if (ptrs >= 3) {
+                        if (!gestureFired) {
+                            float cx3 = (e.getX(0) + e.getX(1) + e.getX(2)) / 3f;
+                            float cy3 = (e.getY(0) + e.getY(1) + e.getY(2)) / 3f;
+                            float dx3 = cx3 - threeStartX;
+                            float dy3 = cy3 - threeStartY;
+                            if (Math.abs(dx3) > dp(44) && Math.abs(dx3) > Math.abs(dy3) * 1.3f) {
+                                gestureFired = true; moved = true; twoFingerMoved = true;
+                                sendKey("alt_tab");
+                                triggerTaptic(HAPTIC_CONFIRM, padView);
+                            } else if (dy3 > dp(48) && Math.abs(dy3) > Math.abs(dx3) * 1.3f) {
+                                gestureFired = true; moved = true; twoFingerMoved = true;
+                                sendKey("desktop");
+                                triggerTaptic(HAPTIC_CONFIRM, padView);
+                            } else if (dy3 < -dp(48) && Math.abs(dy3) > Math.abs(dx3) * 1.3f) {
+                                gestureFired = true; moved = true; twoFingerMoved = true;
+                                sendKey("win_tab");
+                                triggerTaptic(HAPTIC_CONFIRM, padView);
+                            }
+                        }
+                        return true;
+                    }
                     if (twoFinger && ptrs >= 2) {
                         float mx = (e.getX(0) + e.getX(1)) * 0.5f;
                         float my = (e.getY(0) + e.getY(1)) * 0.5f;
@@ -2671,6 +2750,18 @@ public class RemotePcActivity extends Activity {
                     float dy = cy - lastY;
                     lastX = cx;
                     lastY = cy;
+                    if (edgeSwipeMode && !gestureFired && !hadMultiTouch && !dragActive) {
+                        float edx = cx - downX, edy = Math.abs(cy - downY);
+                        if (edx > dp(58) && edy < dp(30)) {
+                            gestureFired = true; moved = true; edgeSwipeMode = false;
+                            padView.removeCallbacks(longPressRightTask);
+                            sendKey("browser_back");
+                            triggerTaptic(HAPTIC_CONFIRM, padView);
+                            return true;
+                        } else if (edy > dp(34)) {
+                            edgeSwipeMode = false;
+                        }
+                    }
                     float moveDist = (float) Math.hypot(cx - downX, cy - downY);
                     if (moveDist > dp(6)) {
                         padView.removeCallbacks(longPressRightTask);
@@ -2857,7 +2948,7 @@ public class RemotePcActivity extends Activity {
         setKbKeysExpanded(false);
         resetLiveKeyBuffer();
         sendStreamConfigToWs();
-        if (screenCanvas != null && isLandscape) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+        if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
         liveKeyInput.setFocusableInTouchMode(true);
         liveKeyInput.requestFocus();
         mainHandler.postDelayed(new Runnable() {
@@ -2907,7 +2998,7 @@ public class RemotePcActivity extends Activity {
         if (SystemClock.uptimeMillis() - lastManualKbHideMs < 650L) return;
         if (!keyboardOpen) {
             showLiveKeyboard();
-        } else if (screenCanvas != null && isLandscape) {
+        } else if (screenCanvas != null) {
             screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
         }
     }
@@ -2965,6 +3056,198 @@ public class RemotePcActivity extends Activity {
                 }
             });
         }
+    }
+
+    private HorizontalScrollView buildQuickShortcutBar() {
+        HorizontalScrollView sv = new HorizontalScrollView(this);
+        sv.setHorizontalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(4), dp(10), dp(2));
+
+        // 1. Live PC Audio pill
+        LinearLayout aChip = new LinearLayout(this);
+        aChip.setOrientation(LinearLayout.HORIZONTAL);
+        aChip.setGravity(Gravity.CENTER_VERTICAL);
+        aChip.setPadding(dp(11), dp(5), dp(11), dp(5));
+        aChip.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.parseColor("#BB1C1C1E"), 99), Color.parseColor("#2AFFFFFF")));
+        audioChipIcon = new android.widget.ImageView(this);
+        audioChipIcon.setImageDrawable(TalqaTheme.icon(this, "vol_mute", 13, Color.parseColor("#AEAEB2")));
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(dp(13), dp(13));
+        aiLp.setMarginEnd(dp(5));
+        aChip.addView(audioChipIcon, aiLp);
+        audioChipLabel = new TextView(this);
+        audioChipLabel.setText(t("Audio", "\u0635\u0648\u062a"));
+        audioChipLabel.setTextColor(Color.parseColor("#AEAEB2"));
+        audioChipLabel.setTextSize(11f);
+        audioChipLabel.setTypeface(TalqaTheme.fontBold(this));
+        aChip.addView(audioChipLabel);
+        aChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { togglePcAudio(); }
+        });
+        audioChipBtn = aChip;
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.setMarginEnd(dp(7));
+        row.addView(aChip, acLp);
+
+        String[][] items = {
+            { t("Paste", "\u0644\u0635\u0642"), "paste" },
+            { t("Copy", "\u0646\u0633\u062e"), "copy" },
+            { t("Undo", "\u062a\u0631\u0627\u062c\u0639"), "undo" },
+            { "Enter", "enter" },
+            { "Esc", "esc" },
+            { t("Close Tab", "\u0625\u063a\u0644\u0627\u0642 \u062a\u0628\u0648\u064a\u0628"), "close_tab" },
+            { t("Back", "\u0631\u062c\u0648\u0639"), "browser_back" }
+        };
+        for (final String[] it : items) {
+            TextView pill = new TextView(this);
+            pill.setText(it[0]);
+            pill.setTextColor(Color.parseColor("#E5E5EA"));
+            pill.setTextSize(11f);
+            pill.setTypeface(TalqaTheme.fontBold(this));
+            pill.setSingleLine(true);
+            pill.setPadding(dp(11), dp(5), dp(11), dp(5));
+            pill.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.parseColor("#BB1C1C1E"), 99), Color.parseColor("#2AFFFFFF")));
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    triggerTaptic(HAPTIC_TICK, v);
+                    sendKey(it[1]);
+                }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.setMarginEnd(dp(7));
+            row.addView(pill, plp);
+        }
+        sv.addView(row, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return sv;
+    }
+
+    private void updatePcAudioButtons() {
+        final boolean on = pcAudioOn;
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                int tint = on ? Color.WHITE : Color.parseColor("#AEAEB2");
+                String ico = on ? "vol_up" : "vol_mute";
+                if (audioChipIcon != null) audioChipIcon.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this, ico, 13, tint));
+                if (audioChipLabel != null) audioChipLabel.setTextColor(tint);
+                if (audioChipBtn != null) {
+                    audioChipBtn.setBackground(TalqaTheme.ripple(
+                            TalqaTheme.card(RemotePcActivity.this, Color.parseColor(on ? "#CC2C2C2E" : "#BB1C1C1E"), 99),
+                            Color.parseColor("#2AFFFFFF")));
+                }
+                if (landAudioIcon != null) landAudioIcon.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this, ico, 15, tint));
+                if (landAudioBtn != null) {
+                    landAudioBtn.setBackground(TalqaTheme.ripple(
+                            TalqaTheme.card(RemotePcActivity.this, Color.parseColor(on ? "#CC2C2C2E" : "#881C1C1E"), 99),
+                            Color.parseColor("#33FFFFFF")));
+                }
+            }
+        });
+    }
+
+    private void togglePcAudio() {
+        if (pcAudioOn) {
+            stopPcAudio();
+        } else {
+            pcAudioOn = true;
+            updatePcAudioButtons();
+            startPcAudioLoop();
+        }
+    }
+
+    private void stopPcAudio() {
+        pcAudioOn = false;
+        WsTunnelSocket ws = pcAudioWs;
+        pcAudioWs = null;
+        if (ws != null) {
+            try { ws.close(); } catch (Exception ignored) {}
+        }
+        android.media.AudioTrack at = pcAudioTrack;
+        pcAudioTrack = null;
+        if (at != null) {
+            try { at.pause(); } catch (Exception ignored) {}
+            try { at.flush(); } catch (Exception ignored) {}
+            try { at.release(); } catch (Exception ignored) {}
+        }
+        updatePcAudioButtons();
+    }
+
+    private void startPcAudioLoop() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                while (alive && pcAudioOn) {
+                    String base = !activeBaseUrl.isEmpty() ? activeBaseUrl : resolveBestPcUrl();
+                    if (base.isEmpty() || authToken == null || authToken.isEmpty()) {
+                        SystemClock.sleep(500);
+                        continue;
+                    }
+                    WsTunnelSocket sock = null;
+                    android.media.AudioTrack track = null;
+                    try {
+                        URL u = new URL(base);
+                        boolean tls = "https".equalsIgnoreCase(u.getProtocol());
+                        int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
+                        String edge = tls ? activeEdgeIp : "";
+                        String path = "/ws-pc-audio?mode=" + (tls ? "cloud" : "lan");
+                        sock = WsTunnelSocket.connect(u.getHost(), edge, port, tls, path, authToken, Build.MODEL, 5000);
+                        sock.setTcpNoDelay(true);
+                        sock.setSoTimeout(8000);
+                        pcAudioWs = sock;
+                        InputStream is = sock.getInputStream();
+                        byte[] hdr = new byte[4];
+                        int got = 0;
+                        while (got < 4 && alive && pcAudioOn) {
+                            int r = is.read(hdr, got, 4 - got);
+                            if (r <= 0) throw new java.io.EOFException();
+                            got += r;
+                        }
+                        if (hdr[0] != 0x41 || hdr[1] != 0x55) throw new java.io.IOException("Bad audio hdr");
+                        int rate = (hdr[2] & 0xFF) * 1000;
+                        int ch = (hdr[3] & 0xFF);
+                        int chMask = (ch <= 1) ? android.media.AudioFormat.CHANNEL_OUT_MONO : android.media.AudioFormat.CHANNEL_OUT_STEREO;
+                        int minBuf = android.media.AudioTrack.getMinBufferSize(rate, chMask, android.media.AudioFormat.ENCODING_PCM_16BIT);
+                        int bufSize = Math.max(minBuf * 2, 8192);
+                        android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build();
+                        android.media.AudioFormat fmt = new android.media.AudioFormat.Builder()
+                                .setSampleRate(rate)
+                                .setChannelMask(chMask)
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                .build();
+                        track = new android.media.AudioTrack.Builder()
+                                .setAudioAttributes(attrs)
+                                .setAudioFormat(fmt)
+                                .setBufferSizeInBytes(bufSize)
+                                .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                                .build();
+                        pcAudioTrack = track;
+                        track.play();
+
+                        byte[] pcm = new byte[4096];
+                        while (alive && pcAudioOn) {
+                            int n = is.read(pcm);
+                            if (n <= 0) break;
+                            track.write(pcm, 0, n);
+                        }
+                    } catch (Exception ignored) {
+                        if (alive && pcAudioOn) SystemClock.sleep(800);
+                    } finally {
+                        if (pcAudioWs == sock) pcAudioWs = null;
+                        if (sock != null) try { sock.close(); } catch (Exception ignored) {}
+                        if (pcAudioTrack == track) pcAudioTrack = null;
+                        if (track != null) {
+                            try { track.pause(); } catch (Exception ignored) {}
+                            try { track.flush(); } catch (Exception ignored) {}
+                            try { track.release(); } catch (Exception ignored) {}
+                        }
+                    }
+                }
+            }
+        }, "TalqaPcAudio").start();
     }
 
     private String getQualityLabel() {
@@ -6044,6 +6327,14 @@ public class RemotePcActivity extends Activity {
         private int maxPointersInGesture = 1;
         private boolean moved, scaling, twoFingerActive, twoFingerScrolling, twoFingerCursorMoved, longPressed;
         private boolean doubleTapArmed = false, dragHoldActive = false, dragDirectMode = false;
+        private boolean loupeActive = false, loupeHasFrame = false, loupeCopyInFlight = false;
+        private float loupeX = 0f, loupeY = 0f;
+        private long lastLoupeCopyMs = 0L;
+        private Bitmap loupeBmp = null;
+        private final android.graphics.Path loupeClipPath = new android.graphics.Path();
+        private final Paint loupeRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint loupeCrossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint loupeShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private int activePointerId = MotionEvent.INVALID_POINTER_ID;
 
         private final Runnable scrollInertiaTask = new Runnable() {
@@ -6144,6 +6435,7 @@ public class RemotePcActivity extends Activity {
                 sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
             } else {
                 dragDirectMode = true;
+                updateLoupeAt(vx, vy);
                 float[] norm = viewToNormalized(vx, vy);
                 if (norm != null) {
                     sendInputJson(String.format(Locale.US, "{\"type\":\"down_abs\",\"x\":%.5f,\"y\":%.5f,\"btn\":\"left\"}", norm[0], norm[1]));
@@ -6169,6 +6461,8 @@ public class RemotePcActivity extends Activity {
                 sendInputJson("{\"type\":\"click\",\"btn\":\"up\"}");
             }
             dragDirectMode = false;
+            loupeActive = false;
+            loupeHasFrame = false;
             if (dragLockActive) {
                 dragLockActive = false;
             }
@@ -6179,6 +6473,8 @@ public class RemotePcActivity extends Activity {
             removeCallbacks(longPressTask);
             removeCallbacks(doubleTapHoldTask);
             lpRingActive = false;
+            loupeActive = false;
+            loupeHasFrame = false;
             if (dragHoldActive) {
                 dragHoldActive = false;
                 dragDirectMode = false;
@@ -6320,6 +6616,47 @@ public class RemotePcActivity extends Activity {
             }
         }
 
+        private void updateLoupeAt(float vx, float vy) {
+            loupeActive = true;
+            loupeX = vx;
+            loupeY = vy;
+            if (!h264Active || videoSurfaceView == null || Build.VERSION.SDK_INT < 26 || loupeCopyInFlight) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastLoupeCopyMs < 32L) return;
+            int sw = videoSurfaceView.getWidth();
+            int sh = videoSurfaceView.getHeight();
+            if (sw <= 16 || sh <= 16) return;
+            float sx = lastSurfSx > 0.01f ? lastSurfSx : 1f;
+            float sy = lastSurfSy > 0.01f ? lastSurfSy : 1f;
+            float tx = Float.isNaN(lastSurfTx) ? 0f : lastSurfTx;
+            float ty = Float.isNaN(lastSurfTy) ? 0f : lastSurfTy;
+            int px = Math.round((vx - tx) / sx);
+            int py = Math.round((vy - ty) / sy);
+            int half = Math.max(24, Math.min(sw, sh) / 14);
+            int left = Math.max(0, Math.min(sw - half * 2, px - half));
+            int top = Math.max(0, Math.min(sh - half * 2, py - half));
+            int right = Math.min(sw, left + half * 2);
+            int bot = Math.min(sh, top + half * 2);
+            if (right - left < 8 || bot - top < 8) return;
+            if (loupeBmp == null || loupeBmp.isRecycled()) {
+                loupeBmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+            }
+            loupeCopyInFlight = true;
+            lastLoupeCopyMs = now;
+            final android.graphics.Rect srcRect = new android.graphics.Rect(left, top, right, bot);
+            try {
+                android.view.PixelCopy.request(videoSurfaceView, srcRect, loupeBmp, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                    @Override public void onPixelCopyFinished(int copyResult) {
+                        loupeCopyInFlight = false;
+                        loupeHasFrame = (copyResult == android.view.PixelCopy.SUCCESS);
+                        if (loupeActive) invalidate();
+                    }
+                }, mainHandler);
+            } catch (Throwable t) {
+                loupeCopyInFlight = false;
+            }
+        }
+
         private float[] viewToNormalized(float vx, float vy) {
             if (baseRect.width() <= 1f || baseRect.height() <= 1f) return null;
             float cx = baseRect.centerX() + panX;
@@ -6385,7 +6722,7 @@ public class RemotePcActivity extends Activity {
             }
 
             float dw, dh, l, tTop;
-            if (!isLandscape && !kbFocused) {
+            if (!isLandscape) {
                 dw = vw;
                 float natDh = vw * (bh / bw);
                 dh = Math.min(vh, natDh * 1.24f);
@@ -6401,11 +6738,13 @@ public class RemotePcActivity extends Activity {
             baseRect.set(l, tTop, l + dw, tTop + dh);
 
             if (kbFocused) {
-                zoom = Math.max(savedZoom, 1.45f);
-                float targetX = baseRect.left + kbFocusNx * baseRect.width();
-                float targetY = baseRect.top + kbFocusNy * baseRect.height();
-                panX = (baseRect.centerX() - targetX) * zoom;
-                panY = (baseRect.centerY() - targetY) * zoom;
+                zoom = Math.max(savedZoom, isLandscape ? 1.45f : 1.55f);
+                if (kbPanPending) {
+                    kbPanPending = false;
+                    float targetViewY = isLandscape ? (vh * 0.5f) : (Math.min(vh, baseRect.height() * zoom) * 0.5f);
+                    panX = (vw * 0.5f) - baseRect.centerX() - (kbFocusNx - 0.5f) * baseRect.width() * zoom;
+                    panY = targetViewY - baseRect.centerY() - (kbFocusNy - 0.5f) * baseRect.height() * zoom;
+                }
                 clampPan();
             }
 
@@ -6466,6 +6805,53 @@ public class RemotePcActivity extends Activity {
                         : Color.argb(Math.round((1f - p) * 210f), 255, 255, 255));
                 canvas.drawCircle(rippleX, rippleY, dp(8) + p * dp(18), ripplePaint);
                 postInvalidateOnAnimation();
+            }
+
+            if (dragHoldActive && dragDirectMode && loupeActive) {
+                float rad = dp(50);
+                float lcx = Math.max(rad + dp(8), Math.min(getWidth() - rad - dp(8), loupeX));
+                float lcy = loupeY - dp(76);
+                if (lcy < rad + dp(6)) lcy = Math.min(getHeight() - rad - dp(6), loupeY + dp(76));
+                loupeShadowPaint.setStyle(Paint.Style.FILL);
+                loupeShadowPaint.setColor(Color.parseColor("#88000000"));
+                canvas.drawCircle(lcx, lcy + dp(3), rad + dp(2), loupeShadowPaint);
+
+                canvas.save();
+                loupeClipPath.reset();
+                loupeClipPath.addCircle(lcx, lcy, rad, android.graphics.Path.Direction.CW);
+                canvas.clipPath(loupeClipPath);
+                canvas.drawColor(Color.parseColor("#111318"));
+                RectF dstLoupe = new RectF(lcx - rad, lcy - rad, lcx + rad, lcy + rad);
+                if (h264Active && loupeHasFrame && loupeBmp != null && !loupeBmp.isRecycled()) {
+                    canvas.drawBitmap(loupeBmp, null, dstLoupe, bmpPaint);
+                } else if (!h264Active && frameBmp != null && !frameBmp.isRecycled()) {
+                    float[] norm = viewToNormalized(loupeX, loupeY);
+                    if (norm != null) {
+                        int bw = frameBmp.getWidth(), bh = frameBmp.getHeight();
+                        int half = Math.max(24, Math.min(bw, bh) / 14);
+                        int px = Math.round(norm[0] * bw);
+                        int py = Math.round(norm[1] * bh);
+                        int sl = Math.max(0, Math.min(bw - half * 2, px - half));
+                        int st = Math.max(0, Math.min(bh - half * 2, py - half));
+                        android.graphics.Rect sr = new android.graphics.Rect(sl, st, Math.min(bw, sl + half * 2), Math.min(bh, st + half * 2));
+                        canvas.drawBitmap(frameBmp, sr, dstLoupe, bmpPaint);
+                    }
+                }
+                canvas.restore();
+
+                loupeRimPaint.setStyle(Paint.Style.STROKE);
+                loupeRimPaint.setStrokeWidth(dp(2));
+                loupeRimPaint.setColor(Color.parseColor("#B8FFFFFF"));
+                canvas.drawCircle(lcx, lcy, rad, loupeRimPaint);
+
+                loupeCrossPaint.setStyle(Paint.Style.STROKE);
+                loupeCrossPaint.setStrokeWidth(Math.max(1.5f, dp(1)));
+                loupeCrossPaint.setColor(Color.parseColor("#E50914"));
+                float arm = dp(7), gap = dp(2);
+                canvas.drawLine(lcx - arm, lcy, lcx - gap, lcy, loupeCrossPaint);
+                canvas.drawLine(lcx + gap, lcy, lcx + arm, lcy, loupeCrossPaint);
+                canvas.drawLine(lcx, lcy - arm, lcx, lcy - gap, loupeCrossPaint);
+                canvas.drawLine(lcx, lcy + gap, lcx, lcy + arm, loupeCrossPaint);
             }
         }
 
@@ -6685,6 +7071,7 @@ public class RemotePcActivity extends Activity {
                         invalidate();
                     } else if (dragHoldActive) {
                         if (dragDirectMode) {
+                            updateLoupeAt(cx, cy);
                             long now = SystemClock.uptimeMillis();
                             if (now - lastMoveSendTs >= 14L) {
                                 lastMoveSendTs = now;

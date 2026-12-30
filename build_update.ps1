@@ -38,6 +38,7 @@ $UpdateFiles = @(
   "pc_remote_agent.exe",
   "wpd_usb.exe",
   "mtp_bridge.exe",
+  "wasapi_capture.exe",
   "TalqaPhone.apk",
   "TalqaClip.apk",
   "TalqaPhone.ico",

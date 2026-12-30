@@ -39,6 +39,7 @@ Source: "clip_img.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pc_remote_agent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "wpd_usb.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "mtp_bridge.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "wasapi_capture.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion

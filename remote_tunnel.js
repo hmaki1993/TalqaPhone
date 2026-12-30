@@ -57,6 +57,7 @@ class WsDuplexSocket extends Duplex {
     this._raw = rawSocket;
     this._rxBuf = Buffer.alloc(0);
     this._closed = false;
+    this._writing = false;
     this.isRemoteCloud = true;
     this.remoteAddress = rawSocket.remoteAddress || '';
 
@@ -70,7 +71,7 @@ class WsDuplexSocket extends Duplex {
 
     // Keep Cloudflare edge proxy alive with periodic WebSocket pings (every 25s)
     this._pingTimer = setInterval(() => {
-      if (this._closed || this._raw.destroyed) return;
+      if (this._closed || this._raw.destroyed || this._writing) return;
       try { this._raw.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch (_) {}
     }, 25000);
     if (this._pingTimer.unref) this._pingTimer.unref();
@@ -156,29 +157,43 @@ class WsDuplexSocket extends Duplex {
     }
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding);
     if (!buf.length) return callback();
+    this._writing = true;
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      this._writing = false;
+      callback(err);
+    };
     try {
-      const CHUNK = 60 * 1024;
-      if (buf.length <= CHUNK) {
-        this._raw.write(encodeWsFrame(0x2, buf), callback);
-      } else {
-        let pos = 0;
-        const writeNext = () => {
-          if (this._closed || this._raw.destroyed) return callback(new Error('WebSocket tunnel closed'));
+      const CHUNK = 128 * 1024;
+      let pos = 0;
+      const writeNext = () => {
+        while (pos < buf.length) {
+          if (this._closed || this._raw.destroyed) return done(new Error('WebSocket tunnel closed'));
           const slice = buf.subarray(pos, Math.min(buf.length, pos + CHUNK));
           pos += slice.length;
-          if (pos >= buf.length) {
-            this._raw.write(encodeWsFrame(0x2, slice), callback);
-          } else {
-            this._raw.write(encodeWsFrame(0x2, slice), (err) => {
-              if (err) return callback(err);
-              writeNext();
-            });
+          const ok = this._raw.write(encodeWsFrame(0x2, slice));
+          if (!ok && pos < buf.length) {
+            const onDrain = () => { cleanupWait(); writeNext(); };
+            const onClose = () => { cleanupWait(); done(new Error('WebSocket tunnel closed')); };
+            const onErr = (err) => { cleanupWait(); done(err || new Error('WebSocket write error')); };
+            const cleanupWait = () => {
+              this._raw.removeListener('drain', onDrain);
+              this._raw.removeListener('close', onClose);
+              this._raw.removeListener('error', onErr);
+            };
+            this._raw.once('drain', onDrain);
+            this._raw.once('close', onClose);
+            this._raw.once('error', onErr);
+            return;
           }
-        };
-        writeNext();
-      }
+        }
+        done();
+      };
+      writeNext();
     } catch (e) {
-      callback(e);
+      done(e);
     }
   }
 

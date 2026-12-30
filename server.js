@@ -226,6 +226,7 @@ const {
   companionReq,
   companionJson,
   companionDownloadToFile,
+  companionUploadFile,
   wpdPullFile,
   wpdDeleteFile,
   probeWpdUsb,
@@ -375,6 +376,78 @@ let pcRemoteDaemon = null;
 let pcRemoteBuf = Buffer.alloc(0);
 let pcRemoteWaiter = null;
 let pcRemoteQueue = Promise.resolve();
+
+const WASAPI_CAPTURE_EXE = path.join(__dirname, 'wasapi_capture.exe');
+let pcAudioProc = null;
+const pcAudioClients = new Set();
+let pcAudioCarry = Buffer.alloc(0);
+let pcAudioRestartTimer = null;
+
+function stopPcAudioCapture() {
+  if (pcAudioRestartTimer) { clearTimeout(pcAudioRestartTimer); pcAudioRestartTimer = null; }
+  pcAudioCarry = Buffer.alloc(0);
+  if (pcAudioProc) {
+    const p = pcAudioProc;
+    pcAudioProc = null;
+    try { p.stdout && p.stdout.removeAllListeners(); } catch (_) {}
+    try { p.removeAllListeners(); } catch (_) {}
+    try { p.kill('SIGKILL'); } catch (_) {}
+  }
+}
+
+function ensurePcAudioCapture() {
+  if (pcAudioClients.size === 0 || pcAudioProc) return;
+  if (!fs.existsSync(WASAPI_CAPTURE_EXE)) return;
+  pcAudioCarry = Buffer.alloc(0);
+  try {
+    const p = spawn(WASAPI_CAPTURE_EXE, [], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    pcAudioProc = p;
+    p.stdout.on('data', (chunk) => {
+      if (pcAudioProc !== p || pcAudioClients.size === 0) return;
+      const combined = pcAudioCarry.length ? Buffer.concat([pcAudioCarry, chunk]) : chunk;
+      const usableLen = combined.length - (combined.length % 8);
+      pcAudioCarry = (usableLen < combined.length) ? Buffer.from(combined.subarray(usableLen)) : Buffer.alloc(0);
+      if (usableLen <= 0) return;
+      const lanBuf = combined.subarray(0, usableLen);
+      let cloudBuf = null;
+      for (const c of pcAudioClients) {
+        if (!c || !c.ws || c.ws.destroyed || c.ws._closed) continue;
+        if (!c.cloud) {
+          if ((c.ws.writableLength || 0) < 65536) {
+            try { c.ws.write(lanBuf); } catch (_) {}
+          }
+        } else {
+          if (!cloudBuf) {
+            const outSamples = usableLen >> 3;
+            cloudBuf = Buffer.allocUnsafe(outSamples * 2);
+            for (let i = 0; i < outSamples; i++) {
+              const off = i * 8;
+              const l = lanBuf.readInt16LE(off);
+              const r = lanBuf.readInt16LE(off + 2);
+              cloudBuf.writeInt16LE((l + r) >> 1, i * 2);
+            }
+          }
+          if ((c.ws.writableLength || 0) < 32768) {
+            try { c.ws.write(cloudBuf); } catch (_) {}
+          }
+        }
+      }
+    });
+    const onStop = () => {
+      if (pcAudioProc === p) pcAudioProc = null;
+      if (pcAudioClients.size > 0 && !pcAudioRestartTimer) {
+        pcAudioRestartTimer = setTimeout(() => {
+          pcAudioRestartTimer = null;
+          ensurePcAudioCapture();
+        }, 1500);
+      }
+    };
+    p.on('exit', onStop);
+    p.on('error', onStop);
+  } catch (_) {
+    pcAudioProc = null;
+  }
+}
 
 function getPrimaryPcMac() {
   try {
@@ -1955,6 +2028,9 @@ const LAN_PHONE_ROUTES = new Set([
   '/api/pc-files/download',
   '/api/pc-files/thumb',
   '/api/pc-files/upload',
+  '/api/pc-files/upload-chunk',
+  '/api/pc-files/upload-commit',
+  '/api/pc-files/upload-abort',
   '/api/pc-files/delete',
   '/api/pc-files/mkdir',
   '/api/pc-files/open',
@@ -2619,11 +2695,67 @@ async function handleHttpRequest(req, res) {
         if (p === '/api/pc-files/thumb' && st.size > 6 * 1024 * 1024) {
           return json(res, { ok: false, error: 'Image too large for direct thumb' }, 413);
         }
+        const mime = getMimeForExt(ext);
+        const disp = `inline; filename="${encodeURIComponent(path.basename(resolved))}"`;
+        const cacheHdr = p === '/api/pc-files/thumb' ? 'public, max-age=300' : 'no-store';
+        if (req.method === 'HEAD') {
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': st.size,
+            'Accept-Ranges': 'bytes',
+            'Content-Disposition': disp,
+            'Cache-Control': cacheHdr
+          });
+          res.end();
+          return;
+        }
+        const rangeHdr = String(req.headers.range || '').trim();
+        if (p === '/api/pc-files/download' && rangeHdr.startsWith('bytes=') && st.size > 0) {
+          const spec = rangeHdr.slice(6).split(',')[0].trim();
+          const dash = spec.indexOf('-');
+          if (dash >= 0) {
+            const left = spec.slice(0, dash).trim();
+            const right = spec.slice(dash + 1).trim();
+            let start = 0;
+            let end = st.size - 1;
+            let valid = false;
+            if (!left && right) {
+              const suf = parseInt(right, 10);
+              if (suf > 0) { start = Math.max(0, st.size - suf); valid = true; }
+            } else if (left) {
+              start = parseInt(left, 10);
+              end = right ? Math.min(st.size - 1, parseInt(right, 10)) : (st.size - 1);
+              if (!Number.isNaN(start) && !Number.isNaN(end) && start >= 0 && start < st.size && end >= start) {
+                valid = true;
+              }
+            }
+            if (!valid) {
+              res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'Content-Length': 0 });
+              res.end();
+              return;
+            }
+            const chunkLen = (end - start) + 1;
+            res.writeHead(206, {
+              'Content-Type': mime,
+              'Content-Length': chunkLen,
+              'Content-Range': `bytes ${start}-${end}/${st.size}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Disposition': disp,
+              'Cache-Control': 'no-store'
+            });
+            const rs = fs.createReadStream(resolved, { start, end, highWaterMark: 256 * 1024 });
+            rs.on('error', () => { try { if (!res.writableEnded) res.end(); } catch (_) {} });
+            res.on('close', () => { try { rs.destroy(); } catch (_) {} });
+            rs.pipe(res);
+            return;
+          }
+        }
         res.writeHead(200, {
-          'Content-Type': getMimeForExt(ext),
+          'Content-Type': mime,
           'Content-Length': st.size,
-          'Content-Disposition': `inline; filename="${encodeURIComponent(path.basename(resolved))}"`,
-          'Cache-Control': p === '/api/pc-files/thumb' ? 'public, max-age=300' : 'no-store'
+          'Accept-Ranges': 'bytes',
+          'Content-Disposition': disp,
+          'Cache-Control': cacheHdr
         });
         safeStreamFile(res, resolved);
         return;
@@ -2655,6 +2787,78 @@ async function handleHttpRequest(req, res) {
       });
       const st = await fsp.stat(dest).catch(() => null);
       return json(res, { ok: true, path: dest, name: path.basename(dest), size: st ? st.size : 0 });
+    }
+
+    if (p === '/api/pc-files/upload-chunk' && req.method === 'POST') {
+      const upId = String(urlObj.searchParams.get('id') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,64}$/.test(upId)) return json(res, { ok: false, error: 'Invalid upload id' }, 400);
+      let targetDir = String(urlObj.searchParams.get('dir') || '').trim();
+      if (!targetDir) targetDir = path.join(os.homedir(), 'Desktop', 'TalqaPhone');
+      const offset = parseInt(urlObj.searchParams.get('offset') || '0', 10);
+      if (Number.isNaN(offset) || offset < 0) return json(res, { ok: false, error: 'Invalid offset' }, 400);
+      const resolvedDir = path.resolve(targetDir);
+      await fsp.mkdir(resolvedDir, { recursive: true });
+      const partPath = path.join(resolvedDir, `.talqa_pc_up_${upId}.part`);
+      if (!global.__talqaPcUpInit) global.__talqaPcUpInit = new Map();
+      let initP = global.__talqaPcUpInit.get(partPath);
+      if (!initP) {
+        initP = (async () => {
+          if (!fs.existsSync(partPath)) {
+            const fhInit = await fsp.open(partPath, 'a');
+            await fhInit.close();
+          }
+        })();
+        global.__talqaPcUpInit.set(partPath, initP);
+      }
+      await initP;
+      const bodyBuf = await readBody(req, 8 * 1024 * 1024);
+      const fh = await fsp.open(partPath, 'r+');
+      try {
+        if (bodyBuf.length > 0) {
+          await fh.write(bodyBuf, 0, bodyBuf.length, offset);
+        }
+      } finally {
+        await fh.close();
+      }
+      return json(res, { ok: true, offset, written: bodyBuf.length });
+    }
+
+    if (p === '/api/pc-files/upload-commit' && req.method === 'POST') {
+      const upId = String(urlObj.searchParams.get('id') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,64}$/.test(upId)) return json(res, { ok: false, error: 'Invalid upload id' }, 400);
+      let targetDir = String(urlObj.searchParams.get('dir') || '').trim();
+      if (!targetDir) targetDir = path.join(os.homedir(), 'Desktop', 'TalqaPhone');
+      let rawName = String(urlObj.searchParams.get('name') || 'file_' + Date.now()).trim();
+      rawName = path.basename(rawName).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+      if (!rawName) rawName = 'file_' + Date.now();
+      const total = parseInt(urlObj.searchParams.get('total') || '0', 10) || 0;
+      const resolvedDir = path.resolve(targetDir);
+      const partPath = path.join(resolvedDir, `.talqa_pc_up_${upId}.part`);
+      if (global.__talqaPcUpInit) global.__talqaPcUpInit.delete(partPath);
+      const st = await fsp.stat(partPath).catch(() => null);
+      if (!st || (total > 0 && st.size !== total)) {
+        return json(res, { ok: false, error: 'Incomplete upload' }, 400);
+      }
+      let dest = path.join(resolvedDir, rawName);
+      if (fs.existsSync(dest)) {
+        const ext = path.extname(rawName);
+        const stem = path.basename(rawName, ext);
+        dest = path.join(resolvedDir, `${stem}_${Date.now()}${ext}`);
+      }
+      await fsp.rename(partPath, dest);
+      return json(res, { ok: true, path: dest, name: path.basename(dest), size: st.size });
+    }
+
+    if (p === '/api/pc-files/upload-abort' && req.method === 'POST') {
+      const upId = String(urlObj.searchParams.get('id') || '').trim();
+      if (/^[a-zA-Z0-9_-]{4,64}$/.test(upId)) {
+        let targetDir = String(urlObj.searchParams.get('dir') || '').trim();
+        if (!targetDir) targetDir = path.join(os.homedir(), 'Desktop', 'TalqaPhone');
+        const partPath = path.join(path.resolve(targetDir), `.talqa_pc_up_${upId}.part`);
+        if (global.__talqaPcUpInit) global.__talqaPcUpInit.delete(partPath);
+        try { await fsp.unlink(partPath); } catch (_) {}
+      }
+      return json(res, { ok: true });
     }
 
     if (p === '/api/pc-files/mkdir' && req.method === 'POST') {
@@ -5682,6 +5886,28 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
     const name = sanitizeWinName(path.posix.basename(rawName));
     const comp = await getCompanion();
     if (comp) {
+      const reqLen = parseInt(req.headers['content-length'] || '0', 10) || 0;
+      const isCloud = (conn.getStatusSnapshot().channel === 'remote-cloud');
+      if (isCloud || reqLen >= 512 * 1024 || reqLen === 0) {
+        const tmpDir = path.join(CACHE_DIR, 'up_' + Date.now() + '_' + crypto.randomBytes(6).toString('hex'));
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const tmpFile = path.join(tmpDir, name);
+        const streamedOk = await new Promise((resolve) => {
+          const ws = fs.createWriteStream(tmpFile, { highWaterMark: 1024 * 1024 });
+          req.pipe(ws);
+          ws.on('finish', () => resolve(true));
+          ws.on('error', () => resolve(false));
+          req.on('error', () => resolve(false));
+        });
+        let ok = false;
+        if (streamedOk) {
+          ok = await companionUploadFile(tmpFile, dir, name);
+        }
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+        evictFileCaches([`${dir.replace(/\/+$/, '')}/${name}`]);
+        invalidateDirCache(dir);
+        return json(res, { ok, name });
+      }
       const hdrs = { 'Content-Type': 'application/octet-stream' };
       if (req.headers['content-length']) hdrs['Content-Length'] = req.headers['content-length'];
       const ok = await new Promise((resolve) => {
@@ -6380,6 +6606,30 @@ server.on('upgrade', async (req, socket) => {
     const resetModsOnClose = () => { sendPcRemoteCmd('MOD_RESET', 1000).catch(() => {}); };
     ws.on('close', resetModsOnClose);
     ws.on('error', resetModsOnClose);
+    return;
+  }
+  if (req.url && req.url.startsWith('/ws-pc-audio')) {
+    const tok = req.headers['x-talqa-token'] || '';
+    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+      try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
+      socket.destroy();
+      return;
+    }
+    try { socket.setNoDelay(true); } catch (_) {}
+    const ws = upgradeToWsDuplex(req, socket);
+    if (!ws) return;
+    const isCloud = !!(req.headers['cf-connecting-ip'] || req.headers['cf-ray'] || req.url.includes('mode=cloud'));
+    const client = { ws, cloud: isCloud };
+    pcAudioClients.add(client);
+    try { ws.write(Buffer.from([0x41, 0x55, isCloud ? 24 : 48, isCloud ? 1 : 2])); } catch (_) {}
+    ensurePcAudioCapture();
+    const dropAudio = () => {
+      pcAudioClients.delete(client);
+      if (pcAudioClients.size === 0) stopPcAudioCapture();
+    };
+    ws.on('close', dropAudio);
+    ws.on('end', dropAudio);
+    ws.on('error', dropAudio);
     return;
   }
 
@@ -7490,6 +7740,7 @@ function cleanupDaemons() {
   try { if (thumbDaemon && !thumbDaemon.killed) thumbDaemon.kill(); } catch (_) {}
   try { if (pcRemoteDaemon && !pcRemoteDaemon.killed) pcRemoteDaemon.kill(); } catch (_) {}
   try { if (pcInputDaemon && !pcInputDaemon.killed) pcInputDaemon.kill(); } catch (_) {}
+  stopPcAudioCapture();
   try { if (typeof inotifyProc !== 'undefined' && inotifyProc && !inotifyProc.killed) inotifyProc.kill(); } catch (_) {}
 }
 process.on('SIGINT', () => { cleanupDaemons(); process.exit(0); });

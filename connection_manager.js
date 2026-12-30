@@ -149,8 +149,8 @@ function createConnectionManager(opts) {
   const tunnelAgent = new http.Agent({
     keepAlive: true,
     keepAliveMsecs: 15000,
-    maxSockets: 6,
-    maxFreeSockets: 4,
+    maxSockets: 10,
+    maxFreeSockets: 8,
     scheduling: 'lifo'
   });
   tunnelAgent.createConnection = (options, cb) => {
@@ -828,11 +828,18 @@ function createConnectionManager(opts) {
     }
 
     const partDst = `${localDst}.part_${crypto.randomBytes(4).toString('hex')}`;
-    const numStreams = Math.max(2, Math.min(6, streams));
-    const chunkSize = Math.ceil(total / numStreams);
+    const isCloud = !skipTunnel && activeChannel === 'remote-cloud';
+    const blockSize = isCloud ? (1024 * 1024) : (2 * 1024 * 1024);
+    const blocks = [];
+    for (let s = 0; s < total; s += blockSize) {
+      blocks.push([s, Math.min(total - 1, s + blockSize - 1)]);
+    }
+    const numWorkers = Math.min(blocks.length, Math.max(2, Math.min(6, streams)));
+    const reqTimeout = isCloud ? 35000 : 60000;
     let fd = null;
     let totalReceived = 0;
     let aborted = false;
+    let nextIdx = 0;
     const activeReqs = new Set();
 
     const abortAll = () => {
@@ -844,9 +851,9 @@ function createConnectionManager(opts) {
     const downloadRange = (start, end, attempt = 0) => new Promise((resolve) => {
       if (aborted) return resolve(false);
       const rangeHdr = { 'Range': `bytes=${start}-${end}` };
-      const { opts } = makePhoneHttpOptions(encodedPath, 'GET', rangeHdr, 300000, skipTunnel);
+      const { opts } = makePhoneHttpOptions(encodedPath, 'GET', rangeHdr, reqTimeout, skipTunnel);
       let pos = start;
-      let expected = (end - start) + 1;
+      const expected = (end - start) + 1;
       let written = 0;
       let pendingWrites = 0;
       let ended = false;
@@ -858,14 +865,14 @@ function createConnectionManager(opts) {
         if (pendingWrites > 0) return;
         settled = true;
         if (req) activeReqs.delete(req);
-        if (!ok && !aborted && attempt < 2) {
+        if (!ok && !aborted && attempt < 6) {
           if (written > 0) {
             totalReceived = Math.max(0, totalReceived - written);
             if (onProgress) { try { onProgress(-written, totalReceived, total); } catch (_) {} }
           }
           setTimeout(() => {
             downloadRange(start, end, attempt + 1).then(resolve);
-          }, 250);
+          }, 300 * (attempt + 1));
           return;
         }
         resolve(ok);
@@ -919,14 +926,20 @@ function createConnectionManager(opts) {
 
     try {
       fd = fs.openSync(partDst, 'w');
-      const ranges = [];
-      for (let i = 0; i < numStreams; i++) {
-        const s = i * chunkSize;
-        if (s >= total) break;
-        const e = Math.min(total - 1, s + chunkSize - 1);
-        ranges.push([s, e]);
-      }
-      const results = await Promise.all(ranges.map(([s, e]) => downloadRange(s, e, 0)));
+      const workers = Array.from({ length: numWorkers }, async () => {
+        while (!aborted) {
+          const idx = nextIdx++;
+          if (idx >= blocks.length) return true;
+          const [s, e] = blocks[idx];
+          const ok = await downloadRange(s, e, 0);
+          if (!ok) {
+            abortAll();
+            return false;
+          }
+        }
+        return false;
+      });
+      const results = await Promise.all(workers);
       try { fs.closeSync(fd); } catch (_) {}
       fd = null;
       if (results.every(Boolean) && fs.existsSync(partDst) && fs.statSync(partDst).size === total) {
@@ -952,7 +965,7 @@ function createConnectionManager(opts) {
       if (okWpd) return true;
     }
 
-    // Use 3-4 stream IDM-style parallel Range acceleration on USB (4), Direct LAN (3), AND Remote Cloud (3 when tunnels >= 2)!
+    // Use work-stealing parallel Range acceleration on USB (4), Direct LAN (3), AND Remote Cloud (1 MB resumable blocks!)
     const hasDirectIp = !!(companionState.phoneIp && companionState.phoneIp !== 'remote');
     const isUsbFast = usbFwdActive || activeChannel === 'usb-tether';
     const preferDirect = !usbFwdActive && hasDirectIp && activeChannel !== 'remote-cloud';
@@ -961,8 +974,8 @@ function createConnectionManager(opts) {
       const streams = isUsbFast ? 4 : 3;
       const par = await companionDownloadParallel(remotePath, localDst, onProgress, preferDirect, streams);
       if (par.ok) return true;
-    } else if (getLiveTunnelCount() >= 2) {
-      const streams = Math.min(6, getLiveTunnelCount());
+    } else if (getLiveTunnelCount() >= 1) {
+      const streams = Math.max(2, Math.min(6, getLiveTunnelCount()));
       const par = await companionDownloadParallel(remotePath, localDst, onProgress, false, streams);
       if (par.ok) return true;
     }
@@ -977,6 +990,174 @@ function createConnectionManager(opts) {
       const r2 = await companionDownloadToFileOnce(remotePath, localDst, onProgress, true);
       return !!r2.ok;
     }
+    return false;
+  }
+
+  function companionUploadLegacy(localPath, remoteDir, remoteName, skipTunnel, onProgress) {
+    return new Promise((resolve) => {
+      let total = 0;
+      try { total = fs.statSync(localPath).size; } catch (_) { return resolve({ ok: false, status: 0 }); }
+      const hdrs = { 'Content-Type': 'application/octet-stream', 'Content-Length': total };
+      const { opts } = makePhoneHttpOptions(
+        `/upload?dir=${encodeURIComponent(remoteDir)}&name=${encodeURIComponent(remoteName)}`,
+        'POST',
+        hdrs,
+        300000,
+        skipTunnel
+      );
+      let settled = false;
+      const finish = (ok, status = 0) => {
+        if (settled) return;
+        settled = true;
+        resolve({ ok, status });
+      };
+      const req = http.request(opts, (res) => {
+        res.resume();
+        lastCompanionRxAt = Date.now();
+        finish(res.statusCode >= 200 && res.statusCode < 300, res.statusCode || 0);
+      });
+      req.on('timeout', () => { try { req.destroy(); } catch (_) {} finish(false, 0); });
+      req.on('error', () => finish(false, 0));
+      const rs = fs.createReadStream(localPath, { highWaterMark: 256 * 1024 });
+      let sent = 0;
+      rs.on('data', (c) => {
+        sent += c.length;
+        if (onProgress) { try { onProgress(c.length, sent, total); } catch (_) {} }
+      });
+      rs.on('error', () => { try { req.destroy(); } catch (_) {} finish(false, 0); });
+      rs.pipe(req);
+    });
+  }
+
+  async function companionUploadFile(localPath, remoteDir, remoteName, onProgress) {
+    let total = 0;
+    try { total = fs.statSync(localPath).size; } catch (_) { return false; }
+    const isCloud = (activeChannel === 'remote-cloud');
+    const hasDirectIp = !!(companionState.phoneIp && companionState.phoneIp !== 'remote');
+    const preferDirect = !usbFwdActive && hasDirectIp && !isCloud;
+
+    if (total === 0 || (total < 512 * 1024 && !isCloud)) {
+      const r = await companionUploadLegacy(localPath, remoteDir, remoteName, preferDirect, onProgress);
+      if (r.ok) return true;
+      const r2 = await companionUploadLegacy(localPath, remoteDir, remoteName, !preferDirect ? false : true, onProgress);
+      return !!r2.ok;
+    }
+
+    const blockSize = isCloud ? (1024 * 1024) : (2 * 1024 * 1024);
+    const uploadId = crypto.randomBytes(8).toString('hex');
+    const blocks = [];
+    for (let s = 0; s < total; s += blockSize) {
+      blocks.push([s, Math.min(blockSize, total - s)]);
+    }
+    const numWorkers = Math.min(
+      blocks.length,
+      isCloud ? Math.max(2, Math.min(6, getLiveTunnelCount() || 4)) : (usbFwdActive ? 4 : 3)
+    );
+    const reqTimeout = isCloud ? 40000 : 60000;
+    let fd = null;
+    let aborted = false;
+    let chunkUnsupported = false;
+    let nextIdx = 0;
+    let totalSent = 0;
+    const activeReqs = new Set();
+
+    const abortAll = () => {
+      aborted = true;
+      for (const r of activeReqs) { try { r.destroy(); } catch (_) {} }
+      activeReqs.clear();
+    };
+
+    const sendChunk = (offset, len, buf, attempt = 0) => new Promise((resolve) => {
+      if (aborted) return resolve(false);
+      const urlPath = `/upload-chunk?id=${uploadId}&dir=${encodeURIComponent(remoteDir)}&name=${encodeURIComponent(remoteName)}&offset=${offset}&total=${total}`;
+      const { opts } = makePhoneHttpOptions(
+        urlPath,
+        'POST',
+        { 'Content-Type': 'application/octet-stream', 'Content-Length': len },
+        reqTimeout,
+        preferDirect
+      );
+      let settled = false;
+      let req = null;
+      const finish = (ok, status = 0) => {
+        if (settled) return;
+        settled = true;
+        if (req) activeReqs.delete(req);
+        if (status === 404) {
+          chunkUnsupported = true;
+          abortAll();
+          return resolve(false);
+        }
+        if (!ok && !aborted && attempt < 6) {
+          setTimeout(() => {
+            sendChunk(offset, len, buf, attempt + 1).then(resolve);
+          }, 300 * (attempt + 1));
+          return;
+        }
+        resolve(ok);
+      };
+      req = http.request(opts, (res) => {
+        res.resume();
+        lastCompanionRxAt = Date.now();
+        finish(res.statusCode >= 200 && res.statusCode < 300, res.statusCode || 0);
+      });
+      activeReqs.add(req);
+      req.on('timeout', () => { try { req.destroy(); } catch (_) {} finish(false, 0); });
+      req.on('error', () => finish(false, 0));
+      req.end(buf);
+    });
+
+    try {
+      fd = fs.openSync(localPath, 'r');
+      const workers = Array.from({ length: numWorkers }, async () => {
+        while (!aborted) {
+          const idx = nextIdx++;
+          if (idx >= blocks.length) return true;
+          const [start, len] = blocks[idx];
+          const buf = Buffer.allocUnsafe(len);
+          let readPos = 0;
+          while (readPos < len) {
+            const n = fs.readSync(fd, buf, readPos, len - readPos, start + readPos);
+            if (n <= 0) throw new Error('Short read on upload');
+            readPos += n;
+          }
+          const ok = await sendChunk(start, len, buf, 0);
+          if (!ok) {
+            abortAll();
+            return false;
+          }
+          totalSent += len;
+          if (onProgress) { try { onProgress(len, totalSent, total); } catch (_) {} }
+        }
+        return false;
+      });
+      const results = await Promise.all(workers);
+      try { fs.closeSync(fd); } catch (_) {}
+      fd = null;
+
+      if (chunkUnsupported) {
+        const legacy = await companionUploadLegacy(localPath, remoteDir, remoteName, preferDirect, onProgress);
+        return !!legacy.ok;
+      }
+
+      if (results.every(Boolean)) {
+        const commitPath = `/upload-commit?id=${uploadId}&dir=${encodeURIComponent(remoteDir)}&name=${encodeURIComponent(remoteName)}&total=${total}`;
+        for (let a = 0; a < 3; a++) {
+          const { opts } = makePhoneHttpOptions(commitPath, 'POST', { 'Content-Length': 0 }, 30000, preferDirect);
+          const cr = await rawHttpReq(opts);
+          if (cr.ok) return true;
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
+    } catch (_) {
+      abortAll();
+      if (fd !== null) { try { fs.closeSync(fd); } catch (__) {} }
+    }
+    try {
+      const abortPath = `/upload-abort?id=${uploadId}&dir=${encodeURIComponent(remoteDir)}`;
+      const { opts } = makePhoneHttpOptions(abortPath, 'POST', { 'Content-Length': 0 }, 8000, preferDirect);
+      rawHttpReq(opts).catch(() => {});
+    } catch (_) {}
     return false;
   }
 
@@ -1686,6 +1867,7 @@ function createConnectionManager(opts) {
     companionReq,
     companionJson,
     companionDownloadToFile,
+    companionUploadFile,
     wpdPullFile,
     wpdDeleteFile,
     probeWpdUsb,
