@@ -158,7 +158,6 @@ public class RemotePcActivity extends Activity {
     private FrameLayout screenStageWrap;
     private LinearLayout portraitPadSection;
     private FrameLayout liveTrackpadArea;
-    private LinearLayout bottomControlBar;
     private LinearLayout bottomStatusPill;
     private View bottomStatusDot;
     private TextView bottomStatusTxt;
@@ -493,9 +492,8 @@ public class RemotePcActivity extends Activity {
                                 } else if (ln.contains("\"caret\"")) {
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
-                                            if (alive && activeTab == TAB_SCREEN) {
-                                                if (!keyboardOpen) showLiveKeyboard();
-                                                else if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+                                            if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
+                                                screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
                                             }
                                         }
                                     });
@@ -714,9 +712,8 @@ public class RemotePcActivity extends Activity {
                                     if (ev.optBoolean("caret", false) || "caret".equals(ev.optString("event", ""))) {
                                         mainHandler.post(new Runnable() {
                                             @Override public void run() {
-                                                if (alive && activeTab == TAB_SCREEN) {
-                                                    if (!keyboardOpen) showLiveKeyboard();
-                                                    else if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+                                                if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
+                                                    screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
                                                 }
                                             }
                                         });
@@ -1225,7 +1222,7 @@ public class RemotePcActivity extends Activity {
             radialOrbBtn.setVisibility(showOrb ? View.VISIBLE : View.GONE);
             if (radialOrbBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) radialOrbBtn.getLayoutParams();
-                int bm = isLandscape ? dp(12) : dp(5);
+                int bm = dp(12);
                 if (olp.bottomMargin != bm) {
                     olp.bottomMargin = bm;
                     radialOrbBtn.setLayoutParams(olp);
@@ -1238,6 +1235,9 @@ public class RemotePcActivity extends Activity {
                     radialOrbBtn.setAlpha(1.0f);
                 }
             }
+        }
+        if (bottomStatusPill != null) {
+            bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape && !keyboardOpen) ? View.VISIBLE : View.GONE);
         }
         if (radialPieOverlay != null && radialPieOverlay.isOpen() && (activeTab != TAB_SCREEN || keyboardOpen)) {
             radialPieOverlay.close(false);
@@ -1296,6 +1296,7 @@ public class RemotePcActivity extends Activity {
             setKbKeysExpanded(false);
             if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
             if (radialOrbBtn != null) radialOrbBtn.setVisibility(View.GONE);
+            if (bottomStatusPill != null) bottomStatusPill.setVisibility(View.GONE);
             updateScreenStageLayout();
             if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
             sendStreamConfigToWs();
@@ -1306,6 +1307,9 @@ public class RemotePcActivity extends Activity {
             if (keyboardBar != null) keyboardBar.setVisibility(View.GONE);
             if (screenCanvas != null) screenCanvas.restoreAfterKeyboard();
             if (radialOrbBtn != null && activeTab == TAB_SCREEN) radialOrbBtn.setVisibility(View.VISIBLE);
+            if (bottomStatusPill != null) {
+                bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
+            }
             updateScreenStageLayout();
             sendStreamConfigToWs();
             applyOrientationChrome();
@@ -1461,163 +1465,63 @@ public class RemotePcActivity extends Activity {
         screenPortraitCol.addView(screenStageWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
 
-        // ─── Portrait Lower Section: Rocket-Fast 125Hz Trackpad + Click Bar + Bottom Controls ───
+        // ─── Portrait Lower Section: 100% Seamless Invisible Rocket Trackpad ───
         portraitPadSection = new LinearLayout(this);
         portraitPadSection.setOrientation(LinearLayout.VERTICAL);
-        portraitPadSection.setBackgroundColor(Color.parseColor("#0B0C10"));
-
-        View topDivider = new View(this);
-        topDivider.setBackgroundColor(Color.parseColor("#1EFFFFFF"));
-        portraitPadSection.addView(topDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        portraitPadSection.setBackgroundColor(Color.TRANSPARENT);
 
         liveTrackpadArea = new FrameLayout(this);
-        liveTrackpadArea.setBackground(TalqaTheme.strokeCard(this, Color.parseColor("#12141B"), Color.parseColor("#20FFFFFF"), 18));
-
-        LinearLayout livePadHintCol = new LinearLayout(this);
-        livePadHintCol.setOrientation(LinearLayout.VERTICAL);
-        livePadHintCol.setGravity(Gravity.CENTER);
-        livePadHintCol.setAlpha(0.42f);
-        android.widget.ImageView livePadIco = new android.widget.ImageView(this);
-        livePadIco.setImageDrawable(TalqaTheme.icon(this, "trackpad", 26, Color.parseColor("#9CA3AF")));
-        livePadHintCol.addView(livePadIco, new LinearLayout.LayoutParams(dp(26), dp(26)));
-        TextView livePadHint = new TextView(this);
-        livePadHint.setText(t("1 Finger: Move & Click  ·  2 Fingers: Scroll & Right Click", "\u0625\u0635\u0628\u0639: \u062a\u062d\u0631\u064a\u0643 \u0648\u0643\u0644\u064a\u0643  \u00b7  \u0625\u0635\u0628\u0639\u0627\u0646: \u0633\u0643\u0631\u0648\u0644 \u0648\u0643\u0644\u064a\u0643 \u064a\u0645\u064a\u0646"));
-        livePadHint.setTextColor(Color.parseColor("#9CA3AF"));
-        livePadHint.setTextSize(11f);
-        livePadHint.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lphLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lphLp.topMargin = dp(6);
-        livePadHintCol.addView(livePadHint, lphLp);
-        liveTrackpadArea.addView(livePadHintCol, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-
+        liveTrackpadArea.setBackground(null);
         attachRocketTrackpadListener(liveTrackpadArea);
 
-        LinearLayout.LayoutParams ltaLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        ltaLp.setMargins(dp(10), dp(8), dp(10), dp(7));
-        portraitPadSection.addView(liveTrackpadArea, ltaLp);
-
-        // Slim Holdable Left/Right Click Bar
-        LinearLayout liveClickRow = new LinearLayout(this);
-        liveClickRow.setOrientation(LinearLayout.HORIZONTAL);
-        liveClickRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        liveClickRow.setGravity(Gravity.CENTER_VERTICAL);
-        liveClickRow.setBackground(makeGlassBar("#161923", "#101219", "#24FFFFFF", 16));
-
-        TextView liveLeftClick = new TextView(this);
-        liveLeftClick.setText(t("Left Click", "\u0643\u0644\u064a\u0643 \u0634\u0645\u0627\u0644"));
-        liveLeftClick.setTextColor(Color.parseColor("#F4F4F5"));
-        liveLeftClick.setTextSize(12.5f);
-        liveLeftClick.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
-        liveLeftClick.setGravity(Gravity.CENTER);
-        liveLeftClick.setPadding(dp(10), dp(11), dp(10), dp(11));
-        liveLeftClick.setBackground(withRipple(makeCard("#00000000", 14), "#28FFFFFF"));
-        liveLeftClick.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent ev) {
-                int a = ev.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN) {
-                    v.setPressed(true);
-                    notifyUserActivity();
-                    sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
-                    return true;
-                }
-                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                    v.setPressed(false);
-                    notifyUserActivity();
-                    sendInputJson("{\"type\":\"click\",\"btn\":\"up\"}");
-                    return true;
-                }
-                return false;
-            }
-        });
-        liveClickRow.addView(liveLeftClick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        View liveClickDiv = new View(this);
-        liveClickDiv.setBackgroundColor(Color.parseColor("#22FFFFFF"));
-        liveClickRow.addView(liveClickDiv, new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(22)));
-
-        TextView liveRightClick = new TextView(this);
-        liveRightClick.setText(t("Right Click", "\u0643\u0644\u064a\u0643 \u064a\u0645\u064a\u0646"));
-        liveRightClick.setTextColor(Color.parseColor("#F4F4F5"));
-        liveRightClick.setTextSize(12.5f);
-        liveRightClick.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
-        liveRightClick.setGravity(Gravity.CENTER);
-        liveRightClick.setPadding(dp(10), dp(11), dp(10), dp(11));
-        liveRightClick.setBackground(withRipple(makeCard("#00000000", 14), "#28FFFFFF"));
-        liveRightClick.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                notifyUserActivity();
-                sendInputJson("{\"type\":\"click\",\"btn\":\"right\"}");
-            }
-        });
-        liveClickRow.addView(liveRightClick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout.LayoutParams lcrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lcrLp.setMargins(dp(10), 0, dp(10), dp(6));
-        portraitPadSection.addView(liveClickRow, lcrLp);
-
-        // Bottom Control Bar: [ ● 62fps · 3ms ⌄ ]   ( Radial Orb )   [ ⌨ ] [ ↻ ]
-        bottomControlBar = new LinearLayout(this);
-        bottomControlBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomControlBar.setGravity(Gravity.CENTER_VERTICAL);
-        bottomControlBar.setPadding(dp(10), dp(4), dp(10), dp(8));
-
-        bottomStatusPill = new LinearLayout(this);
-        bottomStatusPill.setOrientation(LinearLayout.HORIZONTAL);
-        bottomStatusPill.setGravity(Gravity.CENTER_VERTICAL);
-        bottomStatusPill.setPadding(dp(10), dp(7), dp(9), dp(7));
-        bottomStatusPill.setBackground(TalqaTheme.ripple(
-                TalqaTheme.strokeCard(this, Color.parseColor("#161822"), Color.parseColor("#24FFFFFF"), 99),
-                Color.parseColor("#28FFFFFF")));
-
-        bottomStatusDot = new View(this);
-        bottomStatusDot.setBackground(makeCard("#F59E0B", 99));
-        LinearLayout.LayoutParams bsdLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        bsdLp.setMarginEnd(dp(6));
-        bottomStatusPill.addView(bottomStatusDot, bsdLp);
-
-        bottomStatusTxt = new TextView(this);
-        bottomStatusTxt.setText(t("Connecting", "\u062c\u0627\u0631\u064a"));
-        bottomStatusTxt.setTextColor(Color.parseColor("#FAFAFA"));
-        bottomStatusTxt.setTextSize(11f);
-        bottomStatusTxt.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
-        bottomStatusTxt.setSingleLine(true);
-        bottomStatusPill.addView(bottomStatusTxt);
-
-        android.widget.ImageView bChev = new android.widget.ImageView(this);
-        bChev.setImageDrawable(TalqaTheme.icon(this, "down", 11, Color.parseColor("#9CA3AF")));
-        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(dp(11), dp(11));
-        bcLp.setMarginStart(dp(5));
-        bottomStatusPill.addView(bChev, bcLp);
-
-        bottomStatusPill.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { setTopMenuOpen(!topMenuOpen); }
-        });
-        bottomControlBar.addView(bottomStatusPill, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        bottomControlBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        bottomControlBar.addView(new View(this), new LinearLayout.LayoutParams(dp(62), dp(54)));
-        bottomControlBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-
-        android.widget.ImageView bottomKbBtn = makeGlassIconBtn("keyboard", 36, 17, Color.parseColor("#FAFAFA"), Color.parseColor("#181B25"), Color.parseColor("#26FFFFFF"), new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleLiveKeyboard(); }
-        });
-        bottomControlBar.addView(bottomKbBtn);
-
-        android.widget.ImageView bottomRotBtn = makeGlassIconBtn("rotate", 36, 16, Color.parseColor("#FAFAFA"), Color.parseColor("#181B25"), Color.parseColor("#26FFFFFF"), new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleOrientation(); }
-        });
-        ((LinearLayout.LayoutParams) bottomRotBtn.getLayoutParams()).setMarginStart(dp(6));
-        bottomControlBar.addView(bottomRotBtn);
-
-        portraitPadSection.addView(bottomControlBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        portraitPadSection.addView(liveTrackpadArea, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         screenPortraitCol.addView(portraitPadSection, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         screenTabWrap.addView(screenPortraitCol, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Subtle Borderless Floating Status Pill (Bottom-Left in Portrait)
+        bottomStatusPill = new LinearLayout(this);
+        bottomStatusPill.setOrientation(LinearLayout.HORIZONTAL);
+        bottomStatusPill.setGravity(Gravity.CENTER_VERTICAL);
+        bottomStatusPill.setPadding(dp(9), dp(5), dp(8), dp(5));
+        bottomStatusPill.setAlpha(0.72f);
+        bottomStatusPill.setBackground(TalqaTheme.ripple(
+                TalqaTheme.card(this, Color.parseColor("#5514161E"), 99),
+                Color.parseColor("#28FFFFFF")));
+
+        bottomStatusDot = new View(this);
+        bottomStatusDot.setBackground(makeCard("#F59E0B", 99));
+        LinearLayout.LayoutParams bsdLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        bsdLp.setMarginEnd(dp(5));
+        bottomStatusPill.addView(bottomStatusDot, bsdLp);
+
+        bottomStatusTxt = new TextView(this);
+        bottomStatusTxt.setText(t("Connecting", "\u062c\u0627\u0631\u064a"));
+        bottomStatusTxt.setTextColor(Color.parseColor("#FAFAFA"));
+        bottomStatusTxt.setTextSize(10.5f);
+        bottomStatusTxt.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
+        bottomStatusTxt.setSingleLine(true);
+        bottomStatusPill.addView(bottomStatusTxt);
+
+        android.widget.ImageView bChev = new android.widget.ImageView(this);
+        bChev.setImageDrawable(TalqaTheme.icon(this, "down", 10, Color.parseColor("#9CA3AF")));
+        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        bcLp.setMarginStart(dp(4));
+        bottomStatusPill.addView(bChev, bcLp);
+
+        bottomStatusPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setTopMenuOpen(!topMenuOpen); }
+        });
+        FrameLayout.LayoutParams bspLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        bspLp.bottomMargin = dp(18);
+        bspLp.leftMargin = dp(12);
+        screenTabWrap.addView(bottomStatusPill, bspLp);
 
         // ─── Signature iOS Radial Orb (Press & Slide Semi-Circle Menu in BOTH Portrait & Landscape) ───
         radialOrbBtn = new FrameLayout(this);
@@ -1634,7 +1538,7 @@ public class RemotePcActivity extends Activity {
             }
         });
         FrameLayout.LayoutParams orbLp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        orbLp.bottomMargin = dp(5);
+        orbLp.bottomMargin = dp(12);
         screenTabWrap.addView(radialOrbBtn, orbLp);
 
         body.addView(screenTabWrap);
@@ -2219,6 +2123,7 @@ public class RemotePcActivity extends Activity {
             long downTs, lastTapTs, twoDownTs, lastSendTs;
             int maxPtrs = 1;
             boolean moved, twoFinger, doubleTapArmed, dragActive;
+            boolean hadMultiTouch, twoFingerMoved, multiClickSent, longPressRightFired;
             int activePointerId = MotionEvent.INVALID_POINTER_ID;
 
             final Runnable inertiaTask = new Runnable() {
@@ -2232,14 +2137,25 @@ public class RemotePcActivity extends Activity {
                 }
             };
 
+            final Runnable longPressRightTask = new Runnable() {
+                @Override public void run() {
+                    if (!moved && !hadMultiTouch && !twoFinger && !dragActive && !doubleTapArmed) {
+                        longPressRightFired = true;
+                        moved = true;
+                        notifyUserActivity();
+                        sendInputJson("{\"type\":\"click\",\"btn\":\"right\"}");
+                        try { padView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } catch (Exception ignored) {}
+                    }
+                }
+            };
+
             final Runnable dtHoldTask = new Runnable() {
                 @Override public void run() {
-                    if (doubleTapArmed && !dragActive && !twoFinger) {
+                    if (doubleTapArmed && !dragActive && !twoFinger && !hadMultiTouch) {
                         dragActive = true;
                         doubleTapArmed = false;
                         notifyUserActivity();
                         sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
-                        padView.setBackground(TalqaTheme.strokeCard(RemotePcActivity.this, Color.parseColor("#141720"), Color.parseColor("#66E50914"), 18));
                         try { padView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } catch (Exception ignored) {}
                     }
                 }
@@ -2252,6 +2168,7 @@ public class RemotePcActivity extends Activity {
                 if (act == MotionEvent.ACTION_DOWN) {
                     padView.removeCallbacks(inertiaTask);
                     padView.removeCallbacks(dtHoldTask);
+                    padView.removeCallbacks(longPressRightTask);
                     lastVel = 0f;
                     activePointerId = e.getPointerId(0);
                     downX = lastX = e.getX(0);
@@ -2260,6 +2177,10 @@ public class RemotePcActivity extends Activity {
                     moved = false;
                     twoFinger = false;
                     dragActive = false;
+                    hadMultiTouch = false;
+                    twoFingerMoved = false;
+                    multiClickSent = false;
+                    longPressRightFired = false;
                     maxPtrs = 1;
                     accDx = accDy = accScroll = accHScroll = 0f;
                     doubleTapArmed = (downTs - lastTapTs) < 280L;
@@ -2268,15 +2189,19 @@ public class RemotePcActivity extends Activity {
                         doubleTapArmed = false;
                         notifyUserActivity();
                         sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
-                        padView.setBackground(TalqaTheme.strokeCard(RemotePcActivity.this, Color.parseColor("#141720"), Color.parseColor("#66E50914"), 18));
                     } else if (doubleTapArmed) {
                         padView.postDelayed(dtHoldTask, 165L);
+                    } else {
+                        padView.postDelayed(longPressRightTask, 420L);
                     }
                     return true;
                 }
                 if (act == MotionEvent.ACTION_POINTER_DOWN && ptrs >= 2) {
                     padView.removeCallbacks(dtHoldTask);
+                    padView.removeCallbacks(longPressRightTask);
                     doubleTapArmed = false;
+                    hadMultiTouch = true;
+                    twoFingerMoved = false;
                     maxPtrs = Math.max(maxPtrs, ptrs);
                     twoFinger = true;
                     twoDownTs = SystemClock.uptimeMillis();
@@ -2288,14 +2213,16 @@ public class RemotePcActivity extends Activity {
                 if (act == MotionEvent.ACTION_POINTER_UP) {
                     int upIdx = e.getActionIndex();
                     int upId = e.getPointerId(upIdx);
-                    if (ptrs == 2 && !moved) {
+                    if (ptrs == 2 && !twoFingerMoved && !multiClickSent) {
                         long dur = SystemClock.uptimeMillis() - twoDownTs;
                         float mx = (e.getX(0) + e.getX(1)) * 0.5f;
                         float my = (e.getY(0) + e.getY(1)) * 0.5f;
-                        if (dur < 240L && Math.hypot(mx - twoStartMidX, my - twoStartMidY) < dp(14)) {
+                        if (dur < 360L && Math.hypot(mx - twoStartMidX, my - twoStartMidY) < dp(20)) {
+                            multiClickSent = true;
+                            moved = true;
                             notifyUserActivity();
                             sendInputJson("{\"type\":\"click\",\"btn\":\"" + (maxPtrs >= 3 ? "middle" : "right") + "\"}");
-                            moved = true;
+                            try { padView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
                         }
                     }
                     if (ptrs - 1 <= 1) {
@@ -2327,7 +2254,14 @@ public class RemotePcActivity extends Activity {
                         float dy = my - lastY;
                         lastX = mx;
                         lastY = my;
-                        if (Math.hypot(mx - twoStartMidX, my - twoStartMidY) > dp(5)) moved = true;
+                        if (!twoFingerMoved) {
+                            if (Math.hypot(mx - twoStartMidX, my - twoStartMidY) > dp(12)) {
+                                twoFingerMoved = true;
+                                moved = true;
+                            } else {
+                                return true;
+                            }
+                        }
                         accScroll += dy;
                         accHScroll += dx;
                         float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
@@ -2369,15 +2303,18 @@ public class RemotePcActivity extends Activity {
                     float dy = cy - lastY;
                     lastX = cx;
                     lastY = cy;
-                    if (Math.hypot(cx - downX, cy - downY) > dp(4)) {
+                    float moveDist = (float) Math.hypot(cx - downX, cy - downY);
+                    if (moveDist > dp(6)) {
+                        padView.removeCallbacks(longPressRightTask);
+                    }
+                    if (moveDist > dp(4)) {
                         moved = true;
-                        if (doubleTapArmed && !dragActive) {
+                        if (doubleTapArmed && !dragActive && !hadMultiTouch) {
                             padView.removeCallbacks(dtHoldTask);
                             dragActive = true;
                             doubleTapArmed = false;
                             notifyUserActivity();
                             sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
-                            padView.setBackground(TalqaTheme.strokeCard(RemotePcActivity.this, Color.parseColor("#141720"), Color.parseColor("#66E50914"), 18));
                         }
                     }
                     float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
@@ -2399,6 +2336,7 @@ public class RemotePcActivity extends Activity {
                 }
                 if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                     padView.removeCallbacks(dtHoldTask);
+                    padView.removeCallbacks(longPressRightTask);
                     doubleTapArmed = false;
                     if (moved && !twoFinger) {
                         int rx = Math.round(accDx);
@@ -2413,14 +2351,13 @@ public class RemotePcActivity extends Activity {
                         dragActive = false;
                         dragLockActive = false;
                         sendInputJson("{\"type\":\"click\",\"btn\":\"up\"}");
-                        padView.setBackground(TalqaTheme.strokeCard(RemotePcActivity.this, Color.parseColor("#12141B"), Color.parseColor("#20FFFFFF"), 18));
-                    } else if (act == MotionEvent.ACTION_UP && !moved && !twoFinger && (SystemClock.uptimeMillis() - downTs) < 250L) {
+                    } else if (act == MotionEvent.ACTION_UP && !moved && !hadMultiTouch && !twoFinger && !longPressRightFired && (SystemClock.uptimeMillis() - downTs) < 260L) {
                         long now = SystemClock.uptimeMillis();
                         boolean isDbl = (now - lastTapTs) < 280L;
                         lastTapTs = now;
                         notifyUserActivity();
                         sendInputJson("{\"type\":\"click\",\"btn\":\"" + (isDbl ? "double" : "left") + "\"}");
-                    } else if (twoFinger && moved && Math.abs(lastVel) >= 24f) {
+                    } else if (twoFingerMoved && moved && Math.abs(lastVel) >= 24f) {
                         lastVel = Math.max(-110f, Math.min(110f, lastVel));
                         padView.postDelayed(inertiaTask, 22L);
                     }
@@ -2541,6 +2478,7 @@ public class RemotePcActivity extends Activity {
         kbPeekScreen = false;
         if (radialPieOverlay != null && radialPieOverlay.isOpen()) radialPieOverlay.close(false);
         if (radialOrbBtn != null) radialOrbBtn.setVisibility(View.GONE);
+        if (bottomStatusPill != null) bottomStatusPill.setVisibility(View.GONE);
         updateScreenStageLayout();
         keyboardBar.setVisibility(View.VISIBLE);
         setKbKeysExpanded(false);
@@ -2576,6 +2514,9 @@ public class RemotePcActivity extends Activity {
             radialOrbBtn.setVisibility(View.VISIBLE);
             if (isLandscape) scheduleFabDim(2600L);
             else radialOrbBtn.setAlpha(1.0f);
+        }
+        if (bottomStatusPill != null) {
+            bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
         }
         updateScreenStageLayout();
         sendStreamConfigToWs();
@@ -3801,9 +3742,8 @@ public class RemotePcActivity extends Activity {
                 if (caret && "left".equals(btn)) {
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            if (alive && activeTab == TAB_SCREEN) {
-                                if (!keyboardOpen) showLiveKeyboard();
-                                else if (screenCanvas != null) screenCanvas.focusForKeyboard(nx, ny);
+                            if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
+                                screenCanvas.focusForKeyboard(nx, ny);
                             }
                         }
                     });
