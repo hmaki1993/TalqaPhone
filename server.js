@@ -6657,14 +6657,14 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=0`,
           '-fps_mode', 'vfr',
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
-          '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-rc-lookahead', '0',
+          '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-dpb_size', '1', '-rc-lookahead', '0',
           '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
           '-rc', 'vbr', '-cq', String(cq), '-qmin', '19', '-qmax', String(qmax), '-b:v', '0',
           '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
-          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1', '-aud', '1',
+          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
           '-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0',
-          '-flush_packets', '1',
-          '-f', 'h264', 'pipe:1'
+          '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
+          '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
         args = [
@@ -6672,10 +6672,11 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
           '-vf', 'format=yuv420p',
           '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1',
           '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(400, Math.round(maxKbps / 3))}k`,
           '-g', String(gop), '-bf', '0',
-          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
-          '-f', 'h264', 'pipe:1'
+          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
+          '-f', 'flv', 'pipe:1'
         ];
       } else {
         args = [
@@ -6683,7 +6684,8 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
           '-vf', 'format=nv12',
           '-c:v', 'h264_mf', '-rate_control', 'cbr', '-b:v', `${maxKbps}k`, '-g', String(gop),
-          '-f', 'h264', 'pipe:1'
+          '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
+          '-f', 'flv', 'pipe:1'
         ];
       }
 
@@ -6699,97 +6701,113 @@ server.on('upgrade', async (req, socket) => {
       ffProc = proc;
 
       let acc = Buffer.alloc(0);
+      let flvHeaderSkipped = false;
+      let nalLenSize = 4;
       let cachedSps = null;
       let cachedPps = null;
       let gotFirstFrame = false;
+      const SC4 = Buffer.from([0, 0, 0, 1]);
 
-      const findStartCode = (buf, fromIdx) => {
-        const limit = buf.length - 3;
-        for (let i = fromIdx; i <= limit; i++) {
-          if (buf[i] === 0 && buf[i + 1] === 0) {
-            if (buf[i + 2] === 1) return { idx: i, scLen: 3 };
-            if (i + 3 < buf.length && buf[i + 2] === 0 && buf[i + 3] === 1) return { idx: i, scLen: 4 };
-          }
-        }
-        return null;
-      };
-
-      const emitNalUnit = (nalBuf, scLen) => {
-        if (nalBuf.length <= scLen) return;
-        const nalType = nalBuf[scLen] & 0x1f;
-        if (nalType === 7) {
-          cachedSps = nalBuf;
-          return;
-        }
-        if (nalType === 8) {
-          cachedPps = nalBuf;
-          return;
-        }
-        if (nalType === 6 || nalType === 9 || nalType === 12) return;
-        if (nalType === 5) {
-          gotFirstFrame = true;
-          h264WaitingIdr = false;
-          const parts = [Buffer.from([0x03])];
-          if (cachedSps) parts.push(cachedSps);
-          if (cachedPps) parts.push(cachedPps);
-          parts.push(nalBuf);
-          sendPacket(0x03, Buffer.concat(parts));
-          return;
-        }
-        if (nalType === 1) {
-          const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-          const maxQ = (maxKbps && maxKbps <= 1500) ? 160 * 1024 : 320 * 1024;
-          if (qBytes > maxQ) {
-            h264WaitingIdr = true;
+      const drainFlv = () => {
+        if (closed || myGen !== ffGen) return;
+        if (!flvHeaderSkipped) {
+          if (acc.length < 13) return;
+          if (acc[0] !== 0x46 || acc[1] !== 0x4c || acc[2] !== 0x56) {
+            acc = Buffer.alloc(0);
             return;
           }
-          if (!h264WaitingIdr) {
-            sendPacket(0x03, Buffer.concat([Buffer.from([0x00]), nalBuf]));
-          }
+          const dataOff = acc.readUInt32BE(5);
+          if (acc.length < dataOff + 4) return;
+          acc = acc.subarray(dataOff + 4);
+          flvHeaderSkipped = true;
         }
-      };
+        while (acc.length >= 11) {
+          const tagType = acc[0] & 0x1f;
+          const dataSize = (acc[1] << 16) | (acc[2] << 8) | acc[3];
+          if (acc.length < 11 + dataSize + 4) break;
+          const payload = acc.subarray(11, 11 + dataSize);
+          acc = acc.subarray(11 + dataSize + 4);
+          if (tagType !== 9 || payload.length < 5 || (payload[0] & 0x0f) !== 7) continue;
 
-      const drainAnnexB = () => {
-        if (closed || myGen !== ffGen) return;
-        clearTimeout(h264FlushTimer);
-        h264FlushTimer = null;
-        let first = findStartCode(acc, 0);
-        if (!first) {
-          if (acc.length > 512 * 1024) acc = Buffer.alloc(0);
-          return;
-        }
-        if (first.idx > 0) acc = acc.subarray(first.idx);
-        while (true) {
-          const cur = findStartCode(acc, 0);
-          if (!cur) break;
-          const next = findStartCode(acc, cur.scLen);
-          if (!next) {
-            const remType = acc.length > cur.scLen ? (acc[cur.scLen] & 0x1f) : 0;
-            if (remType === 1 || remType === 5) {
-              h264FlushTimer = setTimeout(() => {
-                if (closed || myGen !== ffGen || acc.length <= 4) return;
-                const c2 = findStartCode(acc, 0);
-                if (!c2) return;
-                const n2 = findStartCode(acc, c2.scLen);
-                if (!n2) {
-                  const tail = acc;
-                  acc = Buffer.alloc(0);
-                  emitNalUnit(tail, c2.scLen);
-                }
-              }, 1);
+          const frameType = (payload[0] >> 4) & 0x0f;
+          const pktType = payload[1];
+          if (pktType === 0) {
+            if (payload.length < 11) continue;
+            nalLenSize = (payload[9] & 3) + 1;
+            let p = 10;
+            const numSps = payload[p++] & 0x1f;
+            for (let i = 0; i < numSps && p + 2 <= payload.length; i++) {
+              const sLen = payload.readUInt16BE(p);
+              p += 2;
+              if (p + sLen <= payload.length && sLen > 0) {
+                cachedSps = Buffer.concat([SC4, payload.subarray(p, p + sLen)]);
+              }
+              p += sLen;
             }
-            break;
+            if (p < payload.length) {
+              const numPps = payload[p++];
+              for (let i = 0; i < numPps && p + 2 <= payload.length; i++) {
+                const pLen = payload.readUInt16BE(p);
+                p += 2;
+                if (p + pLen <= payload.length && pLen > 0) {
+                  cachedPps = Buffer.concat([SC4, payload.subarray(p, p + pLen)]);
+                }
+                p += pLen;
+              }
+            }
+            continue;
           }
-          const nal = acc.subarray(0, next.idx);
-          acc = acc.subarray(next.idx);
-          emitNalUnit(nal, cur.scLen);
+          if (pktType !== 1) continue;
+
+          let p = 5;
+          let isIdr = (frameType === 1);
+          const slices = [];
+          while (p + nalLenSize <= payload.length) {
+            let nLen = 0;
+            if (nalLenSize === 4) nLen = payload.readUInt32BE(p);
+            else if (nalLenSize === 2) nLen = payload.readUInt16BE(p);
+            else if (nalLenSize === 1) nLen = payload[p];
+            else nLen = (payload[p] << 16) | (payload[p + 1] << 8) | payload[p + 2];
+            p += nalLenSize;
+            if (nLen <= 0 || p + nLen > payload.length) break;
+            const nal = payload.subarray(p, p + nLen);
+            p += nLen;
+            const nalType = nal[0] & 0x1f;
+            if (nalType === 7) { cachedSps = Buffer.concat([SC4, nal]); continue; }
+            if (nalType === 8) { cachedPps = Buffer.concat([SC4, nal]); continue; }
+            if (nalType === 6 || nalType === 9 || nalType === 12) continue;
+            if (nalType === 5) isIdr = true;
+            if (nalType === 5 || nalType === 1) {
+              slices.push(SC4, nal);
+            }
+          }
+          if (!slices.length) continue;
+          if (isIdr) {
+            gotFirstFrame = true;
+            h264WaitingIdr = false;
+            const parts = [Buffer.from([0x03])];
+            if (cachedSps) parts.push(cachedSps);
+            if (cachedPps) parts.push(cachedPps);
+            for (const s of slices) parts.push(s);
+            sendPacket(0x03, Buffer.concat(parts));
+          } else {
+            const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
+            const maxQ = (maxKbps && maxKbps <= 1500) ? 160 * 1024 : 320 * 1024;
+            if (qBytes > maxQ) {
+              h264WaitingIdr = true;
+              continue;
+            }
+            if (!h264WaitingIdr) {
+              sendPacket(0x03, Buffer.concat([Buffer.from([0x00]), ...slices]));
+            }
+          }
         }
       };
 
       proc.stdout.on('data', (chunk) => {
         if (closed || myGen !== ffGen) return;
         acc = acc.length === 0 ? chunk : Buffer.concat([acc, chunk]);
-        drainAnnexB();
+        drainFlv();
       });
 
       proc.stderr.on('data', () => {});
@@ -6916,7 +6934,7 @@ server.on('upgrade', async (req, socket) => {
             const nq = Math.max(25, Math.min(92, parseInt(obj.q, 10) || 36));
             const sw = obj.settleW ? Math.max(360, Math.min(1920, parseInt(obj.settleW, 10) || 1120)) : 0;
             const sq = obj.settleQ ? Math.max(25, Math.min(92, parseInt(obj.settleQ, 10) || 72)) : 0;
-            const nfps = Math.max(4, Math.min(60, parseInt(obj.fps, 10) || 24));
+            const nfps = Math.max(4, Math.min(120, parseInt(obj.fps, 10) || 24));
             const changed = (nw !== streamCfg.w || nq !== streamCfg.q || sw !== streamCfg.settleW || !streamCfg.active);
             streamCfg = {
               active: obj.active !== false,
