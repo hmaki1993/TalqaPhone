@@ -787,10 +787,11 @@ public class TalqaHubActivity extends Activity {
         topBar.setPadding(dp(18), dp(12), dp(14), dp(10));
 
         FrameLayout brandWrap = new FrameLayout(this);
-        ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 36);
+        ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 24);
         FrameLayout.LayoutParams blLp = new FrameLayout.LayoutParams(
-                brandLogo.getLayoutParams() != null ? brandLogo.getLayoutParams().width : ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(36), Gravity.START | Gravity.CENTER_VERTICAL);
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(26), Gravity.START | Gravity.CENTER_VERTICAL);
+        blLp.setMarginEnd(dp(8));
         brandWrap.addView(brandLogo, blLp);
         topBar.addView(brandWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 

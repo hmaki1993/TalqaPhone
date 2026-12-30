@@ -412,10 +412,11 @@ public class MainActivity extends Activity {
             header.addView(brand, bp);
         } else {
             FrameLayout brandWrap = new FrameLayout(this);
-            ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 38);
+            ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 26);
             FrameLayout.LayoutParams blLp = new FrameLayout.LayoutParams(
-                    brandLogo.getLayoutParams() != null ? brandLogo.getLayoutParams().width : ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(38), Gravity.START | Gravity.CENTER_VERTICAL);
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(28), Gravity.START | Gravity.CENTER_VERTICAL);
+            blLp.setMarginEnd(dp(10));
             brandWrap.addView(brandLogo, blLp);
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             header.addView(brandWrap, bp);
