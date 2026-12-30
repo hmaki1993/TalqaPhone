@@ -2735,20 +2735,45 @@ async function handleHttpRequest(req, res) {
         safeProc ? `if (-not $exe) { try { $exe = (Get-Process -Name '${safeProc}' -ErrorAction SilentlyContinue | Select-Object -First 1).Path } catch {} }` : '',
         `if ($exe -and (Test-Path -LiteralPath $exe)) {`,
         `  Add-Type -AssemblyName System.Drawing`,
-        `  $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)`,
-        `  if ($ic) {`,
-        `    $bmp = $ic.ToBitmap()`,
+        `  $cs = @'`,
+        `using System;`,
+        `using System.Drawing;`,
+        `using System.Runtime.InteropServices;`,
+        `public class HiIcon {`,
+        `  [DllImport("user32.dll", CharSet = CharSet.Unicode)]`,
+        `  public static extern uint PrivateExtractIcons(string f, int idx, int cx, int cy, IntPtr[] ph, uint[] pid, uint n, uint fl);`,
+        `  [DllImport("user32.dll")]`,
+        `  public static extern bool DestroyIcon(IntPtr h);`,
+        `  public static Bitmap Get(string path, int sz) {`,
+        `    IntPtr[] ph = new IntPtr[1]; uint[] pid = new uint[1];`,
+        `    uint n = PrivateExtractIcons(path, 0, sz, sz, ph, pid, 1, 0);`,
+        `    if (n > 0 && ph[0] != IntPtr.Zero) {`,
+        `      try { using (var ic = Icon.FromHandle(ph[0])) { return ic.ToBitmap(); } }`,
+        `      finally { DestroyIcon(ph[0]); }`,
+        `    }`,
+        `    return null;`,
+        `  }`,
+        `}`,
+        `'@`,
+        `  try { Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Drawing } catch {}`,
+        `  $bmp = $null`,
+        `  try { $bmp = [HiIcon]::Get($exe, 128) } catch {}`,
+        `  if (-not $bmp) {`,
+        `    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)`,
+        `    if ($ic) { $bmp = $ic.ToBitmap(); $ic.Dispose() }`,
+        `  }`,
+        `  if ($bmp) {`,
         `    $ms = New-Object System.IO.MemoryStream`,
         `    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)`,
         `    [Convert]::ToBase64String($ms.ToArray())`,
-        `    $ms.Dispose(); $bmp.Dispose(); $ic.Dispose()`,
+        `    $ms.Dispose(); $bmp.Dispose()`,
         `  }`,
         `}`
       ].filter(Boolean).join('\n');
       const enc = Buffer.from(psScript, 'utf16le').toString('base64');
       const b64 = await new Promise(resolve => {
         execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc],
-          { timeout: 4500, windowsHide: true, maxBuffer: 512 * 1024 },
+          { timeout: 6000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
           (err, stdout) => resolve(err ? '' : String(stdout || '').trim()));
       });
       const buf = b64 ? Buffer.from(b64, 'base64') : null;
@@ -6590,7 +6615,7 @@ server.on('upgrade', async (req, socket) => {
     const startH264Stream = async (cfg) => {
       const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
       const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 23));
-      const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4200));
+      const maxKbps = Math.max(600, Math.min(10000, parseInt(cfg.maxKbps, 10) || 4200));
       const gop = Math.max(30, Math.min(300, parseInt(cfg.gop, 10) || 240));
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
       if (ffProc && ffKey === nextKey) return;
@@ -6625,17 +6650,19 @@ server.on('upgrade', async (req, socket) => {
 
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
-        const vbvKbps = Math.max(120, Math.round(maxKbps / 15));
+        const qmax = Math.min(30, cq + 4);
+        const bufKbps = Math.max(400, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1`,
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
-          '-zerolatency', '1', '-delay', '0', '-rc-lookahead', '0',
+          '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-rc-lookahead', '0',
           '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
-          '-rc', 'cbr', '-b:v', `${maxKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${vbvKbps}k`,
+          '-rc', 'vbr', '-cq', String(cq), '-qmin', '18', '-qmax', String(qmax), '-b:v', '0',
+          '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1', '-aud', '1',
           '-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0',
-          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
+          '-flush_packets', '1',
           '-f', 'h264', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
@@ -6710,7 +6737,7 @@ server.on('upgrade', async (req, socket) => {
         }
         if (nalType === 1) {
           const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-          const maxQ = (maxKbps && maxKbps <= 1600) ? 64 * 1024 : 112 * 1024;
+          const maxQ = (maxKbps && maxKbps <= 2000) ? 96 * 1024 : 192 * 1024;
           if (qBytes > maxQ) {
             h264WaitingIdr = true;
             return;
