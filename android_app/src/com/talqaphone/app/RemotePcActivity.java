@@ -90,8 +90,16 @@ public class RemotePcActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService inputExec = Executors.newSingleThreadExecutor();
-    private final ExecutorService editExec = Executors.newSingleThreadExecutor();
+    private final ExecutorService editExec = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "TalqaEditFast");
+            t.setDaemon(true);
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Exception ignored) {}
+            return t;
+        }
+    });
     private final ExecutorService infoExec = Executors.newSingleThreadExecutor();
+    private volatile long lastKeyframeReqMs = 0L;
     private volatile boolean alive = false;
     private volatile boolean streaming = false;
     private volatile int qualityMode = QUAL_FAST;
@@ -371,7 +379,6 @@ public class RemotePcActivity extends Activity {
         acquireLowLatencyWifiLock();
         applyHighRefreshRate(videoSurface);
         refreshPcInfoAsync();
-        refreshDrawerWindowsAsync();
         startPcInputWebSocketLoop();
         startDedicatedInputSocketLoop();
         if (activeTab == TAB_SCREEN) startScreenLoop();
@@ -531,7 +538,7 @@ public class RemotePcActivity extends Activity {
                         Thread pingT = new Thread(new Runnable() {
                             @Override public void run() {
                                 while (alive && !keepSock.isClosed()) {
-                                    SystemClock.sleep(2500);
+                                    SystemClock.sleep(6000);
                                     if (!alive || keepSock.isClosed()) break;
                                     try {
                                         long ts = SystemClock.uptimeMillis();
@@ -674,19 +681,19 @@ public class RemotePcActivity extends Activity {
                     int hFps, hCq, hKbps, hGop;
                     if (!isRem) {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 90; hCq = 18; hKbps = 10000; hGop = 360;
+                            hFps = 90; hCq = 19; hKbps = 5500; hGop = 120;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 60; hCq = 25; hKbps = 3000; hGop = 240;
+                            hFps = 60; hCq = 27; hKbps = 1400; hGop = 90;
                         } else {
-                            hFps = 120; hCq = 22; hKbps = 8500; hGop = 360;
+                            hFps = 90; hCq = 23; hKbps = 3500; hGop = 120;
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 22; hKbps = 3200; hGop = 240;
+                            hFps = 60; hCq = 23; hKbps = 2000; hGop = 90;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 28; hKbps = 1200; hGop = 180;
+                            hFps = 45; hCq = 30; hKbps = 650; hGop = 75;
                         } else {
-                            hFps = 60; hCq = 25; hKbps = 2200; hGop = 240;
+                            hFps = 60; hCq = 27; hKbps = 1100; hGop = 90;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -1009,6 +1016,15 @@ public class RemotePcActivity extends Activity {
                                         }
                                     });
                                 }
+                            } else {
+                                long nowIdleMs = SystemClock.uptimeMillis();
+                                if (nowIdleMs - h264FpsWindowMs >= 1400L && h264FrameCount == 0 && liveFps > 0) {
+                                    liveFps = 0;
+                                    h264FpsWindowMs = nowIdleMs;
+                                    mainHandler.post(new Runnable() {
+                                        @Override public void run() { updateIslandPillLabel(); }
+                                    });
+                                }
                             }
                         } catch (Exception e) {
                             break;
@@ -1055,9 +1071,18 @@ public class RemotePcActivity extends Activity {
                     if (!startH264DecoderLocked(w, h, sps, pps)) return;
                 }
                 if (h264NeedKey && !isKey) return;
-                int inIdx = h264Codec.dequeueInputBuffer(8000L);
+                int inIdx = h264Codec.dequeueInputBuffer(35000L);
                 if (inIdx < 0) {
-                    if (!isKey) h264NeedKey = true;
+                    if (!isKey) {
+                        h264NeedKey = true;
+                        long nowReq = SystemClock.uptimeMillis();
+                        if (nowReq - lastKeyframeReqMs >= 1500L) {
+                            lastKeyframeReqMs = nowReq;
+                            infoExec.execute(new Runnable() {
+                                @Override public void run() { writePcWsJson("{\"type\":\"keyframe\"}"); }
+                            });
+                        }
+                    }
                     return;
                 }
                 ByteBuffer inBuf = h264Codec.getInputBuffer(inIdx);
@@ -1169,6 +1194,7 @@ public class RemotePcActivity extends Activity {
             if (uiShowingOnline && (liveFps > 0 || livePingMs > 0)) {
                 StringBuilder sb = new StringBuilder();
                 if (liveFps > 0) sb.append(liveFps).append("fps");
+                else if (h264Active) sb.append(t("Live", "\u0645\u0628\u0627\u0634\u0631"));
                 if (livePingMs > 0) {
                     if (sb.length() > 0) sb.append(" \u00b7 ");
                     sb.append(livePingMs).append("ms");
@@ -1877,13 +1903,13 @@ public class RemotePcActivity extends Activity {
         qualRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qrLp.topMargin = dp(10);
-        drawerQualEco = makeDrawerChip(t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60"), new View.OnClickListener() {
+        drawerQualEco = makeDrawerChip(t("Eco", "\u062a\u0648\u0641\u064a\u0631"), new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_ECO); }
         });
-        drawerQualFast = makeDrawerChip(t("Fast 120", "\u0633\u0631\u064a\u0639 120"), new View.OnClickListener() {
+        drawerQualFast = makeDrawerChip(t("Fast", "\u0633\u0631\u064a\u0639"), new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_FAST); }
         });
-        drawerQualHd = makeDrawerChip("HD 90", new View.OnClickListener() {
+        drawerQualHd = makeDrawerChip("HD", new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_HD); }
         });
         TextView keyframeBtn = makeDrawerChip(t("Refresh", "\u062a\u062d\u062f\u064a\u062b"), new View.OnClickListener() {
@@ -2486,7 +2512,9 @@ public class RemotePcActivity extends Activity {
                     accDx += dx * gain;
                     accDy += dy * gain;
                     long now = SystemClock.uptimeMillis();
-                    if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= 4L) {
+                    boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
+                    long moveStepMs = isRem ? 14L : 8L;
+                    if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                         int sx = Math.round(accDx);
                         int sy = Math.round(accDy);
                         accDx -= sx;
@@ -2771,20 +2799,6 @@ public class RemotePcActivity extends Activity {
                 if (!alive) return;
                 if (wins != null) {
                     cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>(wins);
-                    int preCount = Math.min(wins.size(), 8);
-                    for (int k = 0; k < preCount; k++) {
-                        final TalqaHubData.PcWindow pw = wins.get(k);
-                        final String ck = (pw.proc != null ? pw.proc : "") + "#" + pw.pid;
-                        if (!winIconCache.containsKey(ck)) {
-                            final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, pw.pid, pw.proc);
-                            if (bmp != null && alive) {
-                                winIconCache.put(ck, bmp);
-                                if (openAppsOverlay != null && openAppsOverlay.isOpen()) {
-                                    openAppsOverlay.postInvalidate();
-                                }
-                            }
-                        }
-                    }
                 }
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
@@ -4306,9 +4320,9 @@ public class RemotePcActivity extends Activity {
             if (i == 1) return t("Desktop", "\u0627\u0644\u0645\u0643\u062a\u0628");
             if (i == 2) return t("Task Mgr", "\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0645\u0647\u0627\u0645");
             if (i == 3) {
-                if (qualityMode == QUAL_HD) return "HD 90";
-                if (qualityMode == QUAL_ECO) return t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60");
-                return t("Fast 120", "\u0633\u0631\u064a\u0639 120");
+                if (qualityMode == QUAL_HD) return "HD";
+                if (qualityMode == QUAL_ECO) return t("Eco", "\u062a\u0648\u0641\u064a\u0631");
+                return t("Fast", "\u0633\u0631\u064a\u0639");
             }
             if (i == 4) return t("Refresh", "\u062a\u062d\u062f\u064a\u062b");
             if (i == 5) return privacyOn ? t("Privacy ON", "\u0627\u0644\u062e\u0635\u0648\u0635\u064a\u0629 \u0645\u0641\u0639\u0651\u0644\u0629") : t("Privacy", "\u062e\u0635\u0648\u0635\u064a\u0629");
@@ -4349,7 +4363,7 @@ public class RemotePcActivity extends Activity {
             } else if (idx == 3) {
                 int nextMode = (qualityMode == QUAL_FAST) ? QUAL_HD : (qualityMode == QUAL_HD ? QUAL_ECO : QUAL_FAST);
                 setQualityAndApply(nextMode);
-                String name = nextMode == QUAL_HD ? "HD 90" : (nextMode == QUAL_ECO ? t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60") : t("Fast 120", "\u0633\u0631\u064a\u0639 120"));
+                String name = nextMode == QUAL_HD ? "HD" : (nextMode == QUAL_ECO ? t("Eco", "\u062a\u0648\u0641\u064a\u0631") : t("Fast", "\u0633\u0631\u064a\u0639"));
                 Toast.makeText(RemotePcActivity.this, name, Toast.LENGTH_SHORT).show();
             } else if (idx == 4) {
                 infoExec.execute(new Runnable() {

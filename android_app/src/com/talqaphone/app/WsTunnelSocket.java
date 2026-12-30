@@ -168,7 +168,7 @@ public class WsTunnelSocket extends Socket {
         return closed || raw.isClosed();
     }
 
-    private final SecureRandom maskRng = new SecureRandom();
+    private final java.util.Random maskRng = new java.util.Random(new SecureRandom().nextLong());
 
     @Override
     public void close() throws IOException {

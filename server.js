@@ -505,7 +505,7 @@ function drainPcInputQueue() {
   if (!d || !d.stdin || !d.stdin.writable) {
     pcInputBusy = false;
     resolve('');
-    setImmediate(drainPcInputQueue);
+    process.nextTick(drainPcInputQueue);
     return;
   }
   let done = false;
@@ -514,7 +514,7 @@ function drainPcInputQueue() {
     done = true;
     pcInputBusy = false;
     resolve(val);
-    setImmediate(drainPcInputQueue);
+    process.nextTick(drainPcInputQueue);
   };
   const timer = setTimeout(() => {
     if (pcInputWaiter) pcInputWaiter = null;
@@ -6650,15 +6650,16 @@ server.on('upgrade', async (req, socket) => {
 
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
-        const qmax = Math.min(30, cq + 4);
-        const bufKbps = Math.max(400, Math.round(maxKbps / 4));
+        const qmax = Math.min(34, cq + 5);
+        const bufKbps = Math.max(350, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
-          '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1`,
+          '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=0`,
+          '-fps_mode', 'vfr',
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-rc-lookahead', '0',
           '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
-          '-rc', 'vbr', '-cq', String(cq), '-qmin', '18', '-qmax', String(qmax), '-b:v', '0',
+          '-rc', 'vbr', '-cq', String(cq), '-qmin', '19', '-qmax', String(qmax), '-b:v', '0',
           '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1', '-aud', '1',
           '-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0',
@@ -6737,7 +6738,7 @@ server.on('upgrade', async (req, socket) => {
         }
         if (nalType === 1) {
           const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-          const maxQ = (maxKbps && maxKbps <= 2000) ? 96 * 1024 : 192 * 1024;
+          const maxQ = (maxKbps && maxKbps <= 1500) ? 160 * 1024 : 320 * 1024;
           if (qBytes > maxQ) {
             h264WaitingIdr = true;
             return;
