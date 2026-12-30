@@ -2563,6 +2563,7 @@ public class RemotePcActivity extends Activity {
                 int act = e.getActionMasked();
                 int ptrs = e.getPointerCount();
                 if (act == MotionEvent.ACTION_DOWN) {
+                    if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
                     padView.removeCallbacks(inertiaTask);
                     padView.removeCallbacks(dtHoldTask);
                     padView.removeCallbacks(longPressRightTask);
@@ -2595,6 +2596,7 @@ public class RemotePcActivity extends Activity {
                     return true;
                 }
                 if (act == MotionEvent.ACTION_POINTER_DOWN && ptrs >= 2) {
+                    if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
                     padView.removeCallbacks(dtHoldTask);
                     padView.removeCallbacks(longPressRightTask);
                     doubleTapArmed = false;
@@ -2737,6 +2739,7 @@ public class RemotePcActivity extends Activity {
                     return true;
                 }
                 if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (keyboardOpen && floatingKb != null) floatingKb.scheduleMouseGhostRestore(650L);
                     padView.removeCallbacks(dtHoldTask);
                     padView.removeCallbacks(longPressRightTask);
                     doubleTapArmed = false;
@@ -6616,6 +6619,7 @@ public class RemotePcActivity extends Activity {
         public boolean onTouchEvent(MotionEvent e) {
             int act = e.getActionMasked();
             if (act == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2) {
+                if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
                 maxPointersInGesture = Math.max(maxPointersInGesture, e.getPointerCount());
                 removeCallbacks(longPressTask);
                 removeCallbacks(doubleTapHoldTask);
@@ -6643,6 +6647,7 @@ public class RemotePcActivity extends Activity {
             if (e.getPointerCount() >= 2) scaleDet.onTouchEvent(e);
 
             if (act == MotionEvent.ACTION_DOWN) {
+                if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
                 removeCallbacks(scrollInertiaTask);
                 removeCallbacks(doubleTapHoldTask);
                 twoLastVel = 0f;
@@ -6927,6 +6932,7 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (keyboardOpen && floatingKb != null) floatingKb.scheduleMouseGhostRestore(650L);
                 removeCallbacks(longPressTask);
                 removeCallbacks(doubleTapHoldTask);
                 lpRingActive = false;
