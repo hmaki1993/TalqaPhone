@@ -307,7 +307,7 @@ public class RemotePcActivity extends Activity {
     private void triggerTaptic(int kind, View fallbackView) {
         long now = SystemClock.uptimeMillis();
         if (kind == HAPTIC_TICK) {
-            if (now - lastTickHapticMs < 18L) return;
+            if (now - lastTickHapticMs < 42L) return;
             lastTickHapticMs = now;
         }
         try {
@@ -315,15 +315,21 @@ public class RemotePcActivity extends Activity {
                 tapticVibrator = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (tapticVibrator != null && tapticVibrator.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    long ms = (kind == HAPTIC_TICK) ? 10L : (kind == HAPTIC_OPEN ? 16L : 18L);
-                    int amp = (kind == HAPTIC_TICK) ? 95 : (kind == HAPTIC_OPEN ? 140 : 175);
-                    if (!tapticVibrator.hasAmplitudeControl()) {
-                        amp = android.os.VibrationEffect.DEFAULT_AMPLITUDE;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    if (kind == HAPTIC_OPEN) {
+                        tapticVibrator.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK));
+                    } else if (kind == HAPTIC_CONFIRM) {
+                        tapticVibrator.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_HEAVY_CLICK));
+                    } else if (tapticVibrator.hasAmplitudeControl()) {
+                        tapticVibrator.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK));
+                    } else {
+                        tapticVibrator.vibrate(android.os.VibrationEffect.createOneShot(28L, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
                     }
-                    tapticVibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, amp));
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    long ms = (kind == HAPTIC_TICK) ? 28L : (kind == HAPTIC_OPEN ? 38L : 46L);
+                    tapticVibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
                 } else {
-                    tapticVibrator.vibrate(kind == HAPTIC_TICK ? 10L : 16L);
+                    tapticVibrator.vibrate(kind == HAPTIC_TICK ? 28L : 38L);
                 }
                 return;
             }
@@ -953,17 +959,33 @@ public class RemotePcActivity extends Activity {
     }
 
     private void releaseH264Decoder(boolean keepCachedKey) {
+        final MediaCodec oldCodec;
+        final Thread oldOut;
         synchronized (codecLock) {
+            oldCodec = h264Codec;
+            oldOut = h264OutThread;
             h264Running = false;
             h264NeedKey = true;
             firstH264PktMs = 0L;
             if (!keepCachedKey) lastH264KeyPacket = null;
-            if (h264Codec != null) {
-                try { h264Codec.stop(); } catch (Exception ignored) {}
-                try { h264Codec.release(); } catch (Exception ignored) {}
-                h264Codec = null;
-            }
+            h264Codec = null;
             h264OutThread = null;
+        }
+        if (oldCodec != null) {
+            Thread relT = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (oldOut != null) {
+                            oldOut.interrupt();
+                            oldOut.join(80);
+                        }
+                    } catch (Exception ignored) {}
+                    try { oldCodec.stop(); } catch (Exception ignored) {}
+                    try { oldCodec.release(); } catch (Exception ignored) {}
+                }
+            }, "TalqaCodecRel");
+            relT.setDaemon(true);
+            relT.start();
         }
         if (h264Active) {
             h264Active = false;
@@ -4594,13 +4616,13 @@ public class RemotePcActivity extends Activity {
             float[] pc = (subParentRing != 0 && subParentIdx >= 0) ? parentBubbleCenter(subParentRing, subParentIdx) : new float[]{ centerX, centerY };
             float left, top;
             if (sideMode) {
-                float right = Math.max(trayW + dp(14), centerX - outerRingRadius - dp(34));
+                float right = Math.max(trayW + dp(12), centerX - outerRingRadius - dp(22));
                 right = Math.min(vw - dp(12), right);
                 left = right - trayW;
                 top = Math.max(dp(54), Math.min(vh - trayH - dp(14), pc[1] - trayH * 0.5f));
             } else {
                 left = Math.max(dp(12), Math.min(vw - trayW - dp(12), pc[0] - trayW * 0.5f));
-                float bot = Math.max(trayH + dp(56), centerY - outerRingRadius - dp(32));
+                float bot = Math.max(trayH + dp(52), centerY - outerRingRadius - dp(20));
                 top = Math.max(dp(54), bot - trayH);
             }
             subTrayRect.set(left, top, left + trayW, top + trayH);
@@ -4649,11 +4671,46 @@ public class RemotePcActivity extends Activity {
             invalidate();
         }
 
-        private int hitTestSubTray(float lx, float ly) {
-            if (subParentRing == 0 || subProgress < 0.15f) return -1;
+        private boolean isPointHeadingToSubTray(float lx, float ly) {
+            if (subParentRing == 0 || subParentIdx < 0 || subProgress < 0.08f) return false;
+            float[] pc = parentBubbleCenter(subParentRing, subParentIdx);
             computeSubMenuRects();
-            if (lx < subTrayRect.left - dp(16) || lx > subTrayRect.right + dp(16)
-                    || ly < subTrayRect.top - dp(16) || ly > subTrayRect.bottom + dp(16)) {
+            if (sideMode) {
+                if (hoveredSubIdx >= 0 && lx >= subTrayRect.left - dp(36) && lx <= subTrayRect.right + dp(34)
+                        && ly >= subTrayRect.top - dp(44) && ly <= subTrayRect.bottom + dp(44)) {
+                    return true;
+                }
+                if (lx < pc[0] - dp(12) && lx >= subTrayRect.left - dp(28)
+                        && ly >= Math.min(pc[1], subTrayRect.top) - dp(26)
+                        && ly <= Math.max(pc[1], subTrayRect.bottom) + dp(26)) {
+                    return true;
+                }
+            } else {
+                if (hoveredSubIdx >= 0 && lx >= subTrayRect.left - dp(36) && lx <= subTrayRect.right + dp(36)
+                        && ly >= subTrayRect.top - dp(44) && ly <= subTrayRect.bottom + dp(36)) {
+                    return true;
+                }
+                if (ly < pc[1] - dp(12) && ly >= subTrayRect.top - dp(28)
+                        && lx >= Math.min(pc[0], subTrayRect.left) - dp(26)
+                        && lx <= Math.max(pc[0], subTrayRect.right) + dp(26)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private int hitTestSubTray(float lx, float ly) {
+            if (subParentRing == 0 || subProgress < 0.08f) return -1;
+            computeSubMenuRects();
+            float padX = dp(20);
+            float padY = hoveredSubIdx >= 0 ? dp(42) : dp(22);
+            boolean inTrayBox = (lx >= subTrayRect.left - padX && lx <= subTrayRect.right + padX
+                    && ly >= subTrayRect.top - padY && ly <= subTrayRect.bottom + padY);
+            boolean clearedArch = (sideMode && lx < centerX - outerRingRadius - dp(10)
+                    && ly >= subTrayRect.top - padY && ly <= subTrayRect.bottom + padY)
+                    || (!sideMode && ly < centerY - outerRingRadius - dp(10)
+                    && lx >= subTrayRect.left - padX && lx <= subTrayRect.right + padX);
+            if (!inTrayBox && !clearedArch) {
                 return -1;
             }
             for (int i = 0; i < 3; i++) {
@@ -4819,6 +4876,7 @@ public class RemotePcActivity extends Activity {
             float dy = ly - centerY;
             float dist = (float) Math.hypot(dx, dy);
             if (requireMinDist && dist < dp(30)) return new int[]{ 0, -1 };
+            if (dist > outerRingRadius + dp(28)) return new int[]{ 0, -1 };
             float baseAngle = sideMode ? 90f : 180f;
             double deg = Math.toDegrees(Math.atan2(dy, dx));
             if (deg < 0) deg += 360.0;
@@ -4884,16 +4942,15 @@ public class RemotePcActivity extends Activity {
                     }
                     return true;
                 }
-                int[] hit = hitTestBothRings(lx, ly, true);
-                int nextRing = hit[0], nextIdx = hit[1];
-                boolean inCorridor = (subParentRing != 0 && subProgress > 0.15f && nextRing == 0 && subCorrRect.contains(lx, ly));
-                if (inCorridor) {
+                if (isPointHeadingToSubTray(lx, ly)) {
                     if (hoveredSubIdx != -1) {
                         hoveredSubIdx = -1;
                         invalidate();
                     }
                     return true;
                 }
+                int[] hit = hitTestBothRings(lx, ly, true);
+                int nextRing = hit[0], nextIdx = hit[1];
                 if (nextRing != hoveredRing || nextIdx != hoveredIdx || hoveredSubIdx != -1) {
                     hoveredSubIdx = -1;
                     hoveredRing = nextRing;
@@ -4950,6 +5007,10 @@ public class RemotePcActivity extends Activity {
         public boolean onTouchEvent(MotionEvent ev) {
             if (!open || !lockedOpen) return false;
             int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_CANCEL) {
+                close(true);
+                return true;
+            }
             float lx = ev.getX();
             float ly = ev.getY();
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
@@ -5030,16 +5091,28 @@ public class RemotePcActivity extends Activity {
             bandRect.set(centerX - r, centerY - r, centerX + r, centerY + r);
 
             arcBgPaint.setStrokeWidth(bandW);
-            arcBgPaint.setColor(Color.argb(Math.round(230f * clampedP), 18, 20, 28));
+            arcBgPaint.setColor(Color.argb(Math.round(224f * clampedP), 16, 18, 26));
             canvas.drawArc(bandRect, baseAngle, 180f, false, arcBgPaint);
 
             float rOut = r + bandW * 0.5f;
             float rIn = Math.max(1f, r - bandW * 0.5f);
             outerArcRect.set(centerX - rOut, centerY - rOut, centerX + rOut, centerY + rOut);
             innerArcRect.set(centerX - rIn, centerY - rIn, centerX + rIn, centerY + rIn);
-            arcStrokePaint.setColor(Color.argb(Math.round(52f * clampedP), 255, 255, 255));
+            arcStrokePaint.setColor(Color.argb(Math.round(26f * clampedP), 255, 255, 255));
             canvas.drawArc(outerArcRect, baseAngle, 180f, false, arcStrokePaint);
             canvas.drawArc(innerArcRect, baseAngle, 180f, false, arcStrokePaint);
+            for (int i = 0; i < innerRelDeg.length - 1; i++) {
+                double midRad = Math.toRadians(baseAngle + (innerRelDeg[i] + innerRelDeg[i + 1]) * 0.5f);
+                float d0 = r - bandW * 0.24f;
+                float d1 = r + bandW * 0.24f;
+                arcStrokePaint.setColor(Color.argb(Math.round(22f * clampedP), 255, 255, 255));
+                canvas.drawLine(
+                        centerX + (float) Math.cos(midRad) * d0,
+                        centerY + (float) Math.sin(midRad) * d0,
+                        centerX + (float) Math.cos(midRad) * d1,
+                        centerY + (float) Math.sin(midRad) * d1,
+                        arcStrokePaint);
+            }
 
             float op = Math.max(0f, outerOpenProgress);
             float clampedOp = Math.min(1f, op);
@@ -5049,41 +5122,39 @@ public class RemotePcActivity extends Activity {
             if (clampedOp > 0.01f) {
                 bandRect2.set(centerX - r2, centerY - r2, centerX + r2, centerY + r2);
                 arcBgPaint.setStrokeWidth(bandW2);
-                arcBgPaint.setColor(Color.argb(Math.round(234f * clampedOp), 20, 22, 32));
+                arcBgPaint.setColor(Color.argb(Math.round(216f * clampedOp), 12, 14, 21));
                 canvas.drawArc(bandRect2, baseAngle, 180f, false, arcBgPaint);
 
                 float r2In = Math.max(1f, r2 - bandW2 * 0.5f);
                 outerArcRect2.set(centerX - r2Out, centerY - r2Out, centerX + r2Out, centerY + r2Out);
                 innerArcRect2.set(centerX - r2In, centerY - r2In, centerX + r2In, centerY + r2In);
-                arcStrokePaint.setColor(Color.argb(Math.round(60f * clampedOp), 255, 255, 255));
+                arcStrokePaint.setColor(Color.argb(Math.round(26f * clampedOp), 255, 255, 255));
                 canvas.drawArc(outerArcRect2, baseAngle, 180f, false, arcStrokePaint);
                 canvas.drawArc(innerArcRect2, baseAngle, 180f, false, arcStrokePaint);
+                for (int i = 0; i < outerRelDeg.length - 1; i++) {
+                    double midRad = Math.toRadians(baseAngle + (outerRelDeg[i] + outerRelDeg[i + 1]) * 0.5f);
+                    float d0 = r2 - bandW2 * 0.24f;
+                    float d1 = r2 + bandW2 * 0.24f;
+                    arcStrokePaint.setColor(Color.argb(Math.round(22f * clampedOp), 255, 255, 255));
+                    canvas.drawLine(
+                            centerX + (float) Math.cos(midRad) * d0,
+                            centerY + (float) Math.sin(midRad) * d0,
+                            centerX + (float) Math.cos(midRad) * d1,
+                            centerY + (float) Math.sin(midRad) * d1,
+                            arcStrokePaint);
+                }
             }
 
             if (hoveredRing == 1 && hoveredIdx >= 0 && hoveredIdx < innerRelDeg.length) {
                 float a = baseAngle + innerRelDeg[hoveredIdx];
                 sectorPaint.setStrokeWidth(bandW);
-                sectorPaint.setColor(Color.argb(Math.round(78f * clampedP), 229, 9, 20));
+                sectorPaint.setColor(Color.argb(Math.round(52f * clampedP), 229, 9, 20));
                 canvas.drawArc(bandRect, a - 17.5f, 35f, false, sectorPaint);
-
-                double rad = Math.toRadians(a);
-                float bx = centerX + (float) Math.cos(rad) * (r - dp(10));
-                float by = centerY + (float) Math.sin(rad) * (r - dp(10));
-                beamPaint.setStrokeWidth(dp(2));
-                beamPaint.setColor(Color.argb(Math.round(145f * clampedP), 229, 9, 20));
-                canvas.drawLine(centerX, centerY, bx, by, beamPaint);
             } else if (hoveredRing == 2 && hoveredIdx >= 0 && hoveredIdx < outerRelDeg.length && clampedOp > 0.05f) {
                 float a = baseAngle + outerRelDeg[hoveredIdx];
                 sectorPaint.setStrokeWidth(bandW2);
-                sectorPaint.setColor(Color.argb(Math.round(84f * clampedOp), 229, 9, 20));
+                sectorPaint.setColor(Color.argb(Math.round(56f * clampedOp), 229, 9, 20));
                 canvas.drawArc(bandRect2, a - 11.5f, 23f, false, sectorPaint);
-
-                double rad = Math.toRadians(a);
-                float bx = centerX + (float) Math.cos(rad) * (r2 - dp(10));
-                float by = centerY + (float) Math.sin(rad) * (r2 - dp(10));
-                beamPaint.setStrokeWidth(dp(2));
-                beamPaint.setColor(Color.argb(Math.round(145f * clampedOp), 229, 9, 20));
-                canvas.drawLine(centerX, centerY, bx, by, beamPaint);
             }
 
             boolean needMoreFrames = false;
@@ -5100,29 +5171,29 @@ public class RemotePcActivity extends Activity {
                 float by = centerY + (float) Math.sin(rad) * r;
                 float br = baseBubR * itemScales[i] * clampedP;
 
-                if (hov || tog) {
-                    bubblePaint.setColor(Color.argb(Math.round((hov ? 245f : 215f) * clampedP), 229, 9, 20));
-                    bubbleRingPaint.setStrokeWidth(dp(2));
-                    bubbleRingPaint.setColor(Color.argb(Math.round(190f * clampedP), 255, 255, 255));
-                } else {
-                    bubblePaint.setColor(Color.argb(Math.round(238f * clampedP), 27, 29, 39));
-                    bubbleRingPaint.setStrokeWidth(dp(1));
-                    bubbleRingPaint.setColor(Color.argb(Math.round(58f * clampedP), 255, 255, 255));
+                if (hov) {
+                    bubblePaint.setColor(Color.argb(Math.round(62f * clampedP), 229, 9, 20));
+                    canvas.drawCircle(bx, by, br * 1.24f, bubblePaint);
+                    bubblePaint.setColor(Color.argb(Math.round(245f * clampedP), 229, 9, 20));
+                    canvas.drawCircle(bx, by, br, bubblePaint);
+                } else if (tog) {
+                    subDotPaint.setColor(Color.argb(Math.round(230f * clampedP), 255, 69, 79));
+                    canvas.drawCircle(bx, by + dp(14), dp(2), subDotPaint);
                 }
-                canvas.drawCircle(bx, by, br, bubblePaint);
-                canvas.drawCircle(bx, by, br, bubbleRingPaint);
 
-                int icoSz = Math.round(dp(17) * itemScales[i]);
-                Drawable ico = TalqaTheme.icon(RemotePcActivity.this, itemIcon(i), Math.round(17 * itemScales[i]), Color.WHITE);
+                int icoCol = hov ? Color.WHITE : (tog ? Color.parseColor("#FF454F") : Color.parseColor("#ECEEF2"));
+                int icoSz = Math.round(dp(18) * itemScales[i]);
+                Drawable ico = TalqaTheme.icon(RemotePcActivity.this, itemIcon(i), Math.round(18 * itemScales[i]), icoCol);
                 int half = icoSz / 2;
                 ico.setAlpha(Math.round(255f * clampedP));
                 ico.setBounds(Math.round(bx) - half, Math.round(by) - half, Math.round(bx) + half, Math.round(by) + half);
                 ico.draw(canvas);
 
                 if (hasSubOptions(1, i)) {
-                    subDotPaint.setColor(Color.argb(Math.round(215f * clampedP), 255, 255, 255));
+                    subDotPaint.setColor(Color.argb(Math.round((hov ? 235f : 145f) * clampedP), 255, 255, 255));
+                    float dyDots = by + (hov ? br - dp(4) : dp(15));
                     for (int d = -1; d <= 1; d++) {
-                        canvas.drawCircle(bx + d * dp(4), by + br - dp(4), dp(1), subDotPaint);
+                        canvas.drawCircle(bx + d * dp(4), dyDots, Math.max(1.2f, dp(1)), subDotPaint);
                     }
                 }
             }
@@ -5141,29 +5212,29 @@ public class RemotePcActivity extends Activity {
                     float by = centerY + (float) Math.sin(rad) * r2;
                     float br = outBubR * outerScales[i] * clampedOp;
 
-                    if (hov || tog) {
-                        bubblePaint.setColor(Color.argb(Math.round((hov ? 245f : 215f) * clampedOp), 229, 9, 20));
-                        bubbleRingPaint.setStrokeWidth(dp(2));
-                        bubbleRingPaint.setColor(Color.argb(Math.round(195f * clampedOp), 255, 255, 255));
-                    } else {
-                        bubblePaint.setColor(Color.argb(Math.round(238f * clampedOp), 29, 32, 43));
-                        bubbleRingPaint.setStrokeWidth(dp(1));
-                        bubbleRingPaint.setColor(Color.argb(Math.round(62f * clampedOp), 255, 255, 255));
+                    if (hov) {
+                        bubblePaint.setColor(Color.argb(Math.round(62f * clampedOp), 229, 9, 20));
+                        canvas.drawCircle(bx, by, br * 1.24f, bubblePaint);
+                        bubblePaint.setColor(Color.argb(Math.round(245f * clampedOp), 229, 9, 20));
+                        canvas.drawCircle(bx, by, br, bubblePaint);
+                    } else if (tog) {
+                        subDotPaint.setColor(Color.argb(Math.round(230f * clampedOp), 255, 69, 79));
+                        canvas.drawCircle(bx, by + dp(14), dp(2), subDotPaint);
                     }
-                    canvas.drawCircle(bx, by, br, bubblePaint);
-                    canvas.drawCircle(bx, by, br, bubbleRingPaint);
 
-                    int icoSz = Math.round(dp(16) * outerScales[i]);
-                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, outerItemIcon(i), Math.round(16 * outerScales[i]), Color.WHITE);
+                    int icoCol = hov ? Color.WHITE : (tog ? Color.parseColor("#FF454F") : Color.parseColor("#ECEEF2"));
+                    int icoSz = Math.round(dp(17) * outerScales[i]);
+                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, outerItemIcon(i), Math.round(17 * outerScales[i]), icoCol);
                     int half = icoSz / 2;
                     ico.setAlpha(Math.round(255f * clampedOp));
                     ico.setBounds(Math.round(bx) - half, Math.round(by) - half, Math.round(bx) + half, Math.round(by) + half);
                     ico.draw(canvas);
 
                     if (hasSubOptions(2, i)) {
-                        subDotPaint.setColor(Color.argb(Math.round(215f * clampedOp), 255, 255, 255));
+                        subDotPaint.setColor(Color.argb(Math.round((hov ? 235f : 145f) * clampedOp), 255, 255, 255));
+                        float dyDots = by + (hov ? br - dp(4) : dp(14));
                         for (int d = -1; d <= 1; d++) {
-                            canvas.drawCircle(bx + d * dp(4), by + br - dp(4), dp(1), subDotPaint);
+                            canvas.drawCircle(bx + d * dp(4), dyDots, Math.max(1.2f, dp(1)), subDotPaint);
                         }
                     }
                 }
@@ -5181,20 +5252,27 @@ public class RemotePcActivity extends Activity {
                 canvas.translate(-subTrayRect.centerX(), -subTrayRect.centerY());
 
                 subTrayShadowRect.set(subTrayRect.left, subTrayRect.top + dp(4), subTrayRect.right, subTrayRect.bottom + dp(6));
-                pillBgPaint.setColor(Color.argb(Math.round(140f * clampedSp), 0, 0, 0));
+                pillBgPaint.setColor(Color.argb(Math.round(135f * clampedSp), 0, 0, 0));
                 canvas.drawRoundRect(subTrayShadowRect, dp(22), dp(22), pillBgPaint);
 
-                subTrayPaint.setColor(Color.argb(Math.round(244f * clampedSp), 20, 22, 32));
+                subTrayPaint.setColor(Color.argb(Math.round(238f * clampedSp), 18, 20, 29));
                 canvas.drawRoundRect(subTrayRect, dp(22), dp(22), subTrayPaint);
-                subTrayStrokePaint.setColor(Color.argb(Math.round(78f * clampedSp), 255, 255, 255));
+                subTrayStrokePaint.setColor(Color.argb(Math.round(32f * clampedSp), 255, 255, 255));
                 canvas.drawRoundRect(subTrayRect, dp(22), dp(22), subTrayStrokePaint);
+
+                for (int d = 0; d < 2; d++) {
+                    if (hoveredSubIdx == d || hoveredSubIdx == d + 1) continue;
+                    float dx = (subItemRects[d].right + subItemRects[d + 1].left) * 0.5f;
+                    subTrayStrokePaint.setColor(Color.argb(Math.round(26f * clampedSp), 255, 255, 255));
+                    canvas.drawLine(dx, subTrayRect.top + dp(16), dx, subTrayRect.bottom - dp(16), subTrayStrokePaint);
+                }
 
                 int activeSub = activeSubOptionIdx(subParentRing, subParentIdx);
                 Paint.FontMetrics sfm = subTextPaint.getFontMetrics();
                 for (int i = 0; i < 3; i++) {
                     boolean hov = (i == hoveredSubIdx);
                     boolean act = (i == activeSub);
-                    float targetScale = hov ? 1.10f : 1.0f;
+                    float targetScale = hov ? 1.08f : 1.0f;
                     subScales[i] += (targetScale - subScales[i]) * 0.36f;
                     if (Math.abs(targetScale - subScales[i]) > 0.01f) needMoreFrames = true;
 
@@ -5203,28 +5281,24 @@ public class RemotePcActivity extends Activity {
                     canvas.scale(subScales[i], subScales[i], sr.centerX(), sr.centerY());
                     if (hov) {
                         subPillPaint.setColor(Color.argb(Math.round(245f * clampedSp), 229, 9, 20));
+                        canvas.drawRoundRect(sr, dp(15), dp(15), subPillPaint);
                     } else if (act) {
-                        subPillPaint.setColor(Color.argb(Math.round(190f * clampedSp), 72, 22, 30));
-                    } else {
-                        subPillPaint.setColor(Color.argb(Math.round(215f * clampedSp), 32, 35, 48));
-                    }
-                    canvas.drawRoundRect(sr, dp(16), dp(16), subPillPaint);
-                    if (hov || act) {
-                        subTrayStrokePaint.setColor(hov
-                                ? Color.argb(Math.round(210f * clampedSp), 255, 255, 255)
-                                : Color.argb(Math.round(165f * clampedSp), 229, 9, 20));
-                        canvas.drawRoundRect(sr, dp(16), dp(16), subTrayStrokePaint);
+                        subDotPaint.setColor(Color.argb(Math.round(230f * clampedSp), 255, 69, 79));
+                        canvas.drawCircle(sr.centerX(), sr.bottom - dp(3), dp(2), subDotPaint);
                     }
 
-                    int icoSz = dp(16);
-                    Drawable sIco = TalqaTheme.icon(RemotePcActivity.this, subOptionIcon(subParentRing, subParentIdx, i), 16, Color.WHITE);
+                    int sCol = hov ? Color.WHITE : (act ? Color.parseColor("#FF454F") : Color.parseColor("#E4E6EC"));
+                    int tCol = hov ? Color.WHITE : (act ? Color.parseColor("#FF454F") : Color.parseColor("#B8BDC9"));
+                    int icoSz = dp(17);
+                    Drawable sIco = TalqaTheme.icon(RemotePcActivity.this, subOptionIcon(subParentRing, subParentIdx, i), 17, sCol);
                     int sHalf = icoSz / 2;
                     int icx = Math.round(sr.centerX());
-                    int icy = Math.round(sr.top + dp(18));
+                    int icy = Math.round(sr.top + dp(17));
                     sIco.setAlpha(Math.round(255f * clampedSp));
                     sIco.setBounds(icx - sHalf, icy - sHalf, icx + sHalf, icy + sHalf);
                     sIco.draw(canvas);
 
+                    subTextPaint.setColor(tCol);
                     subTextPaint.setAlpha(Math.round(255f * clampedSp));
                     float sty = sr.bottom - dp(12) - (sfm.ascent + sfm.descent) * 0.5f;
                     canvas.drawText(subOptionLabel(subParentRing, subParentIdx, i), sr.centerX(), sty, subTextPaint);
@@ -5688,6 +5762,10 @@ public class RemotePcActivity extends Activity {
         public boolean onTouchEvent(MotionEvent ev) {
             if (!open || !lockedOpen) return false;
             int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_CANCEL) {
+                close(true);
+                return true;
+            }
             float lx = ev.getX();
             float ly = ev.getY();
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
