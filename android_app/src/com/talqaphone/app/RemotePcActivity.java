@@ -425,7 +425,6 @@ public class RemotePcActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         isLandscape = (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE);
-        if (keyboardOpen) hideLiveKeyboard();
         currentImeHeight = 0;
         if (screenCanvas != null) {
             screenCanvas.restoreAfterKeyboard();
@@ -439,7 +438,7 @@ public class RemotePcActivity extends Activity {
                     if (Build.VERSION.SDK_INT >= 20) rootLayout.requestApplyInsets();
                     rootLayout.requestLayout();
                     if (screenCanvas != null) screenCanvas.invalidate();
-                    if (floatingKb != null && floatingKb.getVisibility() == View.VISIBLE) floatingKb.clampToParent();
+                    if (floatingKb != null) floatingKb.setOrientationMode(isLandscape);
                 }
             });
         }
@@ -1899,6 +1898,7 @@ public class RemotePcActivity extends Activity {
                 hideLiveKeyboard();
             }
         });
+        floatingKb.setOrientationMode(isLandscape);
         floatingKb.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) floatingKb.setElevation(dp(24));
         screenTabWrap.addView(floatingKb, new FrameLayout.LayoutParams(
@@ -2893,7 +2893,10 @@ public class RemotePcActivity extends Activity {
         } catch (Exception ignored) {}
         if (liveKeyInput != null) liveKeyInput.clearFocus();
         applyOrientationChrome();
-        if (floatingKb != null) floatingKb.showAnimated();
+        if (floatingKb != null) {
+            floatingKb.setOrientationMode(isLandscape);
+            floatingKb.showAnimated();
+        }
         if (radialPieOverlay != null) radialPieOverlay.invalidate();
     }
 
@@ -3855,7 +3858,6 @@ public class RemotePcActivity extends Activity {
 
     private void toggleOrientation() {
         isLandscape = !isLandscape;
-        if (keyboardOpen) hideLiveKeyboard();
         currentImeHeight = 0;
         if (screenCanvas != null) {
             screenCanvas.restoreAfterKeyboard();
@@ -3870,6 +3872,7 @@ public class RemotePcActivity extends Activity {
                     if (Build.VERSION.SDK_INT >= 20) rootLayout.requestApplyInsets();
                     rootLayout.requestLayout();
                     if (screenCanvas != null) screenCanvas.invalidate();
+                    if (floatingKb != null) floatingKb.setOrientationMode(isLandscape);
                 }
             }, 120L);
         }
