@@ -345,9 +345,46 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         setKeyboardSizeDp(kbWidthDp + dw, kbHeightDp + dh);
     }
 
+    private int getMaxAllowedWidthDp() {
+        float dens = Math.max(1f, getResources().getDisplayMetrics().density);
+        int pw = (getParent() instanceof View && ((View) getParent()).getWidth() > 0)
+                ? ((View) getParent()).getWidth()
+                : getResources().getDisplayMetrics().widthPixels;
+        int maxDp = (int) Math.floor(pw / dens) - 12;
+        return Math.max(MIN_WIDTH_DP, Math.min(MAX_WIDTH_DP, maxDp));
+    }
+
+    private int getMaxAllowedHeightDp() {
+        float dens = Math.max(1f, getResources().getDisplayMetrics().density);
+        int ph = (getParent() instanceof View && ((View) getParent()).getHeight() > 0)
+                ? ((View) getParent()).getHeight()
+                : getResources().getDisplayMetrics().heightPixels;
+        int maxDp = (int) Math.floor(ph / dens) - 76;
+        return Math.max(MIN_HEIGHT_DP, Math.min(MAX_HEIGHT_DP, maxDp));
+    }
+
+    private void enforceSizeWithinParent() {
+        int clampedW = clampInt(kbWidthDp, MIN_WIDTH_DP, getMaxAllowedWidthDp());
+        int clampedH = clampInt(kbHeightDp, MIN_HEIGHT_DP, getMaxAllowedHeightDp());
+        boolean changed = (clampedW != kbWidthDp || clampedH != kbHeightDp);
+        kbWidthDp = clampedW;
+        kbHeightDp = clampedH;
+        ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
+        if (rlp != null && rlp.width != dp(kbWidthDp)) {
+            rlp.width = dp(kbWidthDp);
+            cardRoot.setLayoutParams(rlp);
+        }
+        ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
+        if (glp != null && glp.height != dp(kbHeightDp)) {
+            glp.height = dp(kbHeightDp);
+            keyGrid.setLayoutParams(glp);
+        }
+        if (changed) updateResizeLabels();
+    }
+
     private void setKeyboardSizeDp(int newW, int newH) {
-        kbWidthDp = clampInt(newW, MIN_WIDTH_DP, MAX_WIDTH_DP);
-        kbHeightDp = clampInt(newH, MIN_HEIGHT_DP, MAX_HEIGHT_DP);
+        kbWidthDp = clampInt(newW, MIN_WIDTH_DP, getMaxAllowedWidthDp());
+        kbHeightDp = clampInt(newH, MIN_HEIGHT_DP, getMaxAllowedHeightDp());
         prefs.edit().putInt(KEY_WIDTH_DP, kbWidthDp).putInt(KEY_HEIGHT_DP, kbHeightDp).apply();
 
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
@@ -361,6 +398,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             keyGrid.setLayoutParams(glp);
         }
         updateResizeLabels();
+        clampToParent();
         postClamp();
     }
 
@@ -490,18 +528,27 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         setVisibility(GONE);
     }
 
+    private int currentCardWidthPx() {
+        ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
+        if (rlp != null && rlp.width > 0) return rlp.width;
+        return Math.max(getWidth(), dp(kbWidthDp));
+    }
+
     public void clampToParent() {
         if (!(getParent() instanceof View)) return;
+        enforceSizeWithinParent();
         View p = (View) getParent();
         int pw = p.getWidth();
         int ph = p.getHeight();
-        int w = getWidth() > 0 ? getWidth() : dp(kbWidthDp);
-        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 44);
+        int w = currentCardWidthPx();
+        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 52);
         if (pw <= 0 || ph <= 0) return;
-        float maxX = Math.max(0f, pw - w - dp(4));
-        float maxY = Math.max(0f, ph - h - dp(4));
-        float nx = Math.max(dp(4), Math.min(maxX, getX()));
-        float ny = Math.max(dp(4), Math.min(maxY, getY()));
+        int marginX = dp(6);
+        int marginY = dp(6);
+        float maxX = Math.max((float) marginX, (float) (pw - w - marginX));
+        float maxY = Math.max((float) marginY, (float) (ph - h - marginY));
+        float nx = Math.max((float) marginX, Math.min(maxX, getX()));
+        float ny = Math.max((float) marginY, Math.min(maxY, getY()));
         setX(nx);
         setY(ny);
     }
@@ -514,18 +561,21 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private void applySavedPosition() {
         if (!(getParent() instanceof View)) return;
+        enforceSizeWithinParent();
         View p = (View) getParent();
         int pw = p.getWidth();
         int ph = p.getHeight();
-        int w = getWidth() > 0 ? getWidth() : dp(kbWidthDp);
-        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 44);
+        int w = currentCardWidthPx();
+        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 52);
         if (pw <= 0 || ph <= 0) return;
-        float maxX = Math.max(dp(4), pw - w - dp(8));
-        float maxY = Math.max(dp(4), ph - h - dp(12));
+        int marginX = dp(6);
+        int marginY = dp(6);
+        float maxX = Math.max((float) marginX, (float) (pw - w - marginX));
+        float maxY = Math.max((float) marginY, (float) (ph - h - marginY));
         if (!hasPositioned) {
             hasPositioned = true;
-            setX(Math.max(dp(4), Math.min(maxX, maxX * posXFrac)));
-            setY(Math.max(dp(4), Math.min(maxY, maxY * posYFrac)));
+            setX(Math.max((float) marginX, Math.min(maxX, marginX + (maxX - marginX) * posXFrac)));
+            setY(Math.max((float) marginY, Math.min(maxY, marginY + (maxY - marginY) * posYFrac)));
         } else {
             clampToParent();
         }
@@ -536,12 +586,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         View p = (View) getParent();
         int pw = p.getWidth();
         int ph = p.getHeight();
-        int w = getWidth() > 0 ? getWidth() : dp(kbWidthDp);
-        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 44);
-        float maxX = Math.max(1f, pw - w - dp(8));
-        float maxY = Math.max(1f, ph - h - dp(12));
-        posXFrac = clampFloat(getX() / maxX, 0f, 1f);
-        posYFrac = clampFloat(getY() / maxY, 0f, 1f);
+        int w = currentCardWidthPx();
+        int h = getHeight() > 0 ? getHeight() : dp(kbHeightDp + 52);
+        int marginX = dp(6);
+        int marginY = dp(6);
+        float spanX = Math.max(1f, (float) (pw - w - marginX * 2));
+        float spanY = Math.max(1f, (float) (ph - h - marginY * 2));
+        posXFrac = clampFloat((getX() - marginX) / spanX, 0f, 1f);
+        posYFrac = clampFloat((getY() - marginY) / spanY, 0f, 1f);
         prefs.edit().putFloat(KEY_POS_X_FRAC, posXFrac).putFloat(KEY_POS_Y_FRAC, posYFrac).apply();
     }
 
