@@ -120,6 +120,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             if (Build.VERSION.SDK_INT >= 21) {
                 setElevation(dp(24));
                 cardRoot.setElevation(dp(22));
+                resizeFrameOverlay.setElevation(dp(26));
             }
             animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170L).start();
         }
@@ -231,12 +232,25 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         // ─── 4. Interactive 4-Edge Drag-Resize Frame Overlay ───
         resizeFrameOverlay = new ResizeFrameOverlay(ctx);
         resizeFrameOverlay.setVisibility(GONE);
-        addView(resizeFrameOverlay, new LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 21) resizeFrameOverlay.setElevation(dp(26));
+        addView(resizeFrameOverlay, new LayoutParams(0, 0));
 
         loadOrientationProfile(false);
         applyTheme();
         updateToolbarStates();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        measureChildWithMargins(cardRoot, widthMeasureSpec, 0, heightMeasureSpec, 0);
+        int cw = cardRoot.getMeasuredWidth();
+        int ch = cardRoot.getMeasuredHeight();
+        if (resizeFrameOverlay.getVisibility() != GONE) {
+            resizeFrameOverlay.measure(
+                    MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY));
+        }
+        setMeasuredDimension(cw, ch);
     }
 
     private String orientSuffix() {
@@ -302,13 +316,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     }
 
     public void beginMouseGhost() {
-        if (getVisibility() != VISIBLE) return;
+        if (getVisibility() != VISIBLE || resizeMode) return;
         uiHandler.removeCallbacks(restoreGhostTask);
         if (!mouseGhosted) {
             mouseGhosted = true;
             if (Build.VERSION.SDK_INT >= 21) {
                 setElevation(0f);
                 cardRoot.setElevation(0f);
+                resizeFrameOverlay.setElevation(0f);
             }
             animate().cancel();
             animate().alpha(0.08f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start();
@@ -576,6 +591,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         if (Build.VERSION.SDK_INT >= 21) {
             setElevation(dp(24));
             cardRoot.setElevation(dp(22));
+            resizeFrameOverlay.setElevation(dp(26));
         }
         if (getVisibility() == VISIBLE) {
             animate().cancel();
@@ -827,6 +843,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         private FkbTheme theme = THEMES[0];
 
         private int dragMask = 0;
+        private boolean dragMoved = false;
         private float downRawX, downRawY;
         private float startX, startY;
         private int startWdp, startHdp;
@@ -877,27 +894,50 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             c.drawRoundRect(pillRect, 99f * d, 99f * d, handleStrokePaint);
         }
 
+        private boolean isInsideChild(View v, float ox, float oy) {
+            if (v == null || v.getVisibility() != VISIBLE) return false;
+            int[] ovLoc = new int[2];
+            int[] chLoc = new int[2];
+            this.getLocationOnScreen(ovLoc);
+            v.getLocationOnScreen(chLoc);
+            float l = chLoc[0] - ovLoc[0];
+            float t = chLoc[1] - ovLoc[1];
+            return ox >= l && ox <= l + v.getWidth() && oy >= t && oy <= t + v.getHeight();
+        }
+
         @Override public boolean onTouchEvent(MotionEvent e) {
             float d = getResources().getDisplayMetrics().density;
             int act = e.getActionMasked();
             float x = e.getX(), y = e.getY();
 
             if (act == MotionEvent.ACTION_DOWN) {
-                float w = getWidth(), h = getHeight();
-                // Allow preset bar taps inside cardRoot top area to pass through
-                float topControlsBottom = toolbarRow.getBottom() + resizePresetRow.getHeight();
-                if (y >= toolbarRow.getTop() && y <= topControlsBottom && x > 26f * d && x < w - 26f * d) {
+                if (isInsideChild(closeBtn, x, y) || isInsideChild(resizeBtn, x, y)
+                        || isInsideChild(themeBtn, x, y) || isInsideChild(langBtn, x, y)) {
                     return false;
                 }
-                int mask = 0;
-                float edgeBand = 24f * d;
-                if (x <= edgeBand) mask |= EDGE_LEFT;
-                else if (x >= w - edgeBand) mask |= EDGE_RIGHT;
-                if (y <= edgeBand) mask |= EDGE_TOP;
-                else if (y >= h - edgeBand) mask |= EDGE_BOTTOM;
-                if (mask == 0) mask = EDGE_MOVE;
+                for (TextView chip : presetChips) {
+                    if (isInsideChild(chip, x, y)) return false;
+                }
 
+                float w = getWidth(), h = getHeight();
+                int mask = 0;
+                float sideBand = 28f * d;
+                float botBand = 28f * d;
+                if (y <= 22f * d && Math.abs(x - w * 0.5f) <= 52f * d) mask |= EDGE_TOP;
+                if (y >= h - botBand) mask |= EDGE_BOTTOM;
+                if (x <= sideBand && y > toolbarRow.getBottom()) mask |= EDGE_LEFT;
+                else if (x >= w - sideBand && y > resizePresetRow.getBottom()) mask |= EDGE_RIGHT;
+
+                if (mask == 0) {
+                    if (y <= resizePresetRow.getBottom()) {
+                        return false;
+                    }
+                    mask = EDGE_MOVE;
+                }
+
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 dragMask = mask;
+                dragMoved = false;
                 downRawX = e.getRawX();
                 downRawY = e.getRawY();
                 startX = FloatingFashaKeyboardView.this.getX();
@@ -913,8 +953,17 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             if (act == MotionEvent.ACTION_MOVE && dragMask != 0) {
                 float dxPx = e.getRawX() - downRawX;
                 float dyPx = e.getRawY() - downRawY;
-                int pw = (getParent() instanceof View) ? ((View) getParent()).getWidth() : getResources().getDisplayMetrics().widthPixels;
-                int ph = (getParent() instanceof View) ? ((View) getParent()).getHeight() : getResources().getDisplayMetrics().heightPixels;
+                if (!dragMoved && Math.hypot(dxPx, dyPx) < 3f * d) {
+                    return true;
+                }
+                dragMoved = true;
+
+                View screenParent = (FloatingFashaKeyboardView.this.getParent() instanceof View)
+                        ? (View) FloatingFashaKeyboardView.this.getParent() : null;
+                int pw = (screenParent != null && screenParent.getWidth() > 0)
+                        ? screenParent.getWidth() : getResources().getDisplayMetrics().widthPixels;
+                int ph = (screenParent != null && screenParent.getHeight() > 0)
+                        ? screenParent.getHeight() : getResources().getDisplayMetrics().heightPixels;
                 int marginX = dp(6), marginY = dp(6);
 
                 if (dragMask == EDGE_MOVE) {
@@ -959,10 +1008,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
 
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                boolean wasMoved = dragMoved;
                 dragMask = 0;
-                clampToParent();
-                saveCurrentSize();
-                saveCurrentPositionFraction();
+                dragMoved = false;
+                if (wasMoved) {
+                    clampToParent();
+                    saveCurrentSize();
+                    saveCurrentPositionFraction();
+                }
                 return true;
             }
             return false;
