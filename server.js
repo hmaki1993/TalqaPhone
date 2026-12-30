@@ -6613,10 +6613,10 @@ server.on('upgrade', async (req, socket) => {
     activePcStreamKickFn = () => kickPusher(false);
 
     const startH264Stream = async (cfg) => {
-      const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
-      const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 23));
-      const maxKbps = Math.max(600, Math.min(10000, parseInt(cfg.maxKbps, 10) || 4200));
-      const gop = Math.max(30, Math.min(300, parseInt(cfg.gop, 10) || 240));
+      const fps = Math.max(24, Math.min(120, parseInt(cfg.fps, 10) || 120));
+      const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 22));
+      const maxKbps = Math.max(600, Math.min(12000, parseInt(cfg.maxKbps, 10) || 8500));
+      const gop = Math.max(30, Math.min(600, parseInt(cfg.gop, 10) || Math.min(480, fps * 3)));
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
       if (ffProc && ffKey === nextKey) return;
 

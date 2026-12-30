@@ -369,6 +369,7 @@ public class RemotePcActivity extends Activity {
         lastFrameHash = "";
         applyOrientationChrome();
         acquireLowLatencyWifiLock();
+        applyHighRefreshRate(videoSurface);
         refreshPcInfoAsync();
         refreshDrawerWindowsAsync();
         startPcInputWebSocketLoop();
@@ -405,6 +406,49 @@ public class RemotePcActivity extends Activity {
         try { editExec.shutdownNow(); } catch (Exception ignored) {}
         try { infoExec.shutdownNow(); } catch (Exception ignored) {}
         super.onDestroy();
+    }
+
+    private void applyHighRefreshRate(Surface surf) {
+        float bestHz = 120f;
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.view.Display disp = getWindowManager().getDefaultDisplay();
+                if (disp != null) {
+                    android.view.Display.Mode cur = disp.getMode();
+                    android.view.Display.Mode[] modes = disp.getSupportedModes();
+                    android.view.Display.Mode best = cur;
+                    if (modes != null && cur != null) {
+                        for (android.view.Display.Mode m : modes) {
+                            if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                                    && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                                    && m.getRefreshRate() > best.getRefreshRate()) {
+                                best = m;
+                            }
+                        }
+                    }
+                    if (best != null) {
+                        bestHz = best.getRefreshRate();
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        if (lp.preferredDisplayModeId != best.getModeId() || lp.preferredRefreshRate != bestHz) {
+                            lp.preferredDisplayModeId = best.getModeId();
+                            lp.preferredRefreshRate = bestHz;
+                            getWindow().setAttributes(lp);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        if (surf != null && surf.isValid()) {
+            try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    Surface.class.getMethod("setFrameRate", float.class, int.class, int.class)
+                            .invoke(surf, bestHz, 1, 1);
+                } else if (Build.VERSION.SDK_INT >= 30) {
+                    Surface.class.getMethod("setFrameRate", float.class, int.class)
+                            .invoke(surf, bestHz, 1);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private void acquireLowLatencyWifiLock() {
@@ -630,19 +674,19 @@ public class RemotePcActivity extends Activity {
                     int hFps, hCq, hKbps, hGop;
                     if (!isRem) {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 18; hKbps = 8000; hGop = 240;
+                            hFps = 90; hCq = 18; hKbps = 10000; hGop = 360;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 26; hKbps = 2200; hGop = 180;
+                            hFps = 60; hCq = 25; hKbps = 3000; hGop = 240;
                         } else {
-                            hFps = 60; hCq = 21; hKbps = 6000; hGop = 240;
+                            hFps = 120; hCq = 22; hKbps = 8500; hGop = 360;
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 45; hCq = 22; hKbps = 2800; hGop = 180;
+                            hFps = 60; hCq = 22; hKbps = 3200; hGop = 240;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 30; hCq = 28; hKbps = 1000; hGop = 120;
+                            hFps = 45; hCq = 28; hKbps = 1200; hGop = 180;
                         } else {
-                            hFps = 45; hCq = 25; hKbps = 1800; hGop = 180;
+                            hFps = 60; hCq = 25; hKbps = 2200; hGop = 240;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -906,7 +950,7 @@ public class RemotePcActivity extends Activity {
                     h264FrameCount = 0;
                     while (h264Running && alive) {
                         try {
-                            int outIdx = codec.dequeueOutputBuffer(info, 4000L);
+                            int outIdx = codec.dequeueOutputBuffer(info, 2000L);
                             if (outIdx >= 0) {
                                 int latestIdx = outIdx;
                                 int skipped = 0;
@@ -1025,7 +1069,9 @@ public class RemotePcActivity extends Activity {
                 if (writeLen <= 0 || writeLen > inBuf.capacity()) return;
                 inBuf.clear();
                 inBuf.put(src, writeOff, writeLen);
-                h264PtsUs += 16667L;
+                long nowPts = SystemClock.elapsedRealtimeNanos() / 1000L;
+                if (nowPts <= h264PtsUs) nowPts = h264PtsUs + 1000L;
+                h264PtsUs = nowPts;
                 h264Codec.queueInputBuffer(inIdx, 0, writeLen, h264PtsUs, isKey ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                 if (isKey) h264NeedKey = false;
             } catch (Exception e) {
@@ -1515,6 +1561,7 @@ public class RemotePcActivity extends Activity {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
                 videoSurface = holder.getSurface();
+                applyHighRefreshRate(videoSurface);
                 h264NeedKey = true;
                 lastSurfSx = -1f;
                 if (screenCanvas != null) screenCanvas.updateVideoTransform();
@@ -1528,6 +1575,7 @@ public class RemotePcActivity extends Activity {
             @Override
             public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
                 videoSurface = holder.getSurface();
+                applyHighRefreshRate(videoSurface);
                 lastSurfSx = -1f;
                 if (screenCanvas != null) screenCanvas.updateVideoTransform();
             }
@@ -1829,13 +1877,13 @@ public class RemotePcActivity extends Activity {
         qualRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qrLp.topMargin = dp(10);
-        drawerQualEco = makeDrawerChip(t("Eco", "\u062a\u0648\u0641\u064a\u0631"), new View.OnClickListener() {
+        drawerQualEco = makeDrawerChip(t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60"), new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_ECO); }
         });
-        drawerQualFast = makeDrawerChip(t("Fast 60", "\u0633\u0631\u064a\u0639 60"), new View.OnClickListener() {
+        drawerQualFast = makeDrawerChip(t("Fast 120", "\u0633\u0631\u064a\u0639 120"), new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_FAST); }
         });
-        drawerQualHd = makeDrawerChip("HD 60", new View.OnClickListener() {
+        drawerQualHd = makeDrawerChip("HD 90", new View.OnClickListener() {
             @Override public void onClick(View v) { setQualityAndApply(QUAL_HD); }
         });
         TextView keyframeBtn = makeDrawerChip(t("Refresh", "\u062a\u062d\u062f\u064a\u062b"), new View.OnClickListener() {
@@ -4258,9 +4306,9 @@ public class RemotePcActivity extends Activity {
             if (i == 1) return t("Desktop", "\u0627\u0644\u0645\u0643\u062a\u0628");
             if (i == 2) return t("Task Mgr", "\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0645\u0647\u0627\u0645");
             if (i == 3) {
-                if (qualityMode == QUAL_HD) return "HD 60";
-                if (qualityMode == QUAL_ECO) return t("Eco", "\u062a\u0648\u0641\u064a\u0631");
-                return t("Fast 60", "\u0633\u0631\u064a\u0639 60");
+                if (qualityMode == QUAL_HD) return "HD 90";
+                if (qualityMode == QUAL_ECO) return t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60");
+                return t("Fast 120", "\u0633\u0631\u064a\u0639 120");
             }
             if (i == 4) return t("Refresh", "\u062a\u062d\u062f\u064a\u062b");
             if (i == 5) return privacyOn ? t("Privacy ON", "\u0627\u0644\u062e\u0635\u0648\u0635\u064a\u0629 \u0645\u0641\u0639\u0651\u0644\u0629") : t("Privacy", "\u062e\u0635\u0648\u0635\u064a\u0629");
@@ -4301,7 +4349,7 @@ public class RemotePcActivity extends Activity {
             } else if (idx == 3) {
                 int nextMode = (qualityMode == QUAL_FAST) ? QUAL_HD : (qualityMode == QUAL_HD ? QUAL_ECO : QUAL_FAST);
                 setQualityAndApply(nextMode);
-                String name = nextMode == QUAL_HD ? "HD 60" : (nextMode == QUAL_ECO ? t("Eco", "\u062a\u0648\u0641\u064a\u0631") : t("Fast 60", "\u0633\u0631\u064a\u0639 60"));
+                String name = nextMode == QUAL_HD ? "HD 90" : (nextMode == QUAL_ECO ? t("Eco 60", "\u062a\u0648\u0641\u064a\u0631 60") : t("Fast 120", "\u0633\u0631\u064a\u0639 120"));
                 Toast.makeText(RemotePcActivity.this, name, Toast.LENGTH_SHORT).show();
             } else if (idx == 4) {
                 infoExec.execute(new Runnable() {
