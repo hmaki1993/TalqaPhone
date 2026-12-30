@@ -103,18 +103,25 @@
 
     /* Minimal Frosted Sticky Bar */
     .nav {
-      position: sticky;
+      position: fixed;
       top: 0;
+      left: 0;
+      right: 0;
       z-index: 40;
       backdrop-filter: saturate(180%) blur(24px);
       -webkit-backdrop-filter: saturate(180%) blur(24px);
-      background: rgba(7, 7, 10, 0.72);
-      border-bottom: 0.5px solid transparent;
-      transition: border-color 220ms ease;
+      background: rgba(7, 7, 10, 0.78);
+      border-bottom: 0.5px solid var(--hairline);
+      opacity: 0;
+      transform: translateY(-100%);
+      pointer-events: none;
+      transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    .nav.is-scrolled {
-      border-bottom-color: var(--hairline);
+    .nav.show-cta {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
     }
 
     .nav__inner {
@@ -135,7 +142,7 @@
 
     .nav__wordmark {
       font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      font-size: 1.55rem;
+      font-size: 1.22rem;
       font-weight: 800;
       letter-spacing: -0.045em;
       line-height: 1;
@@ -217,11 +224,11 @@
       flex-direction: column;
       align-items: center;
       text-align: center;
-      padding: 36px 0 42px;
+      padding: 52px 0 42px;
     }
 
     .hero__title {
-      font-size: clamp(2.45rem, 8.6vw, 3.25rem);
+      font-size: clamp(2.65rem, 9.4vw, 3.4rem);
       font-weight: 800;
       letter-spacing: -0.03em;
       line-height: 1.18;
@@ -472,17 +479,6 @@
         <span class="nav__wordmark">Talqa<span class="brand-sub">Phone</span></span>
       </a>
       <div class="nav__actions">
-        <button type="button" id="lang-toggle" class="nav__lang" aria-label="Switch language">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m5 8 6 6"></path>
-            <path d="m4 14 6-6 2-3"></path>
-            <path d="M2 5h12"></path>
-            <path d="M7 2h1"></path>
-            <path d="m22 22-5-10-5 10"></path>
-            <path d="M14 18h6"></path>
-          </svg>
-          <span id="lang-label">عربي</span>
-        </button>
         <a id="nav-cta" class="nav__mini-cta" href="https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.15/TalqaPhone_Release.zip">Get</a>
       </div>
     </div>
@@ -649,7 +645,8 @@
           ? 'TalqaPhone — Link Android & Windows PC Over Wi-Fi'
           : 'طلقة فون | TalqaPhone — اربط موبايلك بالكمبيوتر بسرعة البرق';
 
-        document.getElementById('lang-label').textContent = c.toggle;
+        const langLbl = document.getElementById('lang-label');
+        if (langLbl) langLbl.textContent = c.toggle;
         document.getElementById('nav-cta').textContent = c.miniCta;
         const heroTitleEl = document.getElementById('hero-title');
         if (lang === 'en') {
