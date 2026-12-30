@@ -132,6 +132,7 @@ public class RemotePcActivity extends Activity {
     private boolean isLandscape = false;
     private boolean dockVisible = true;
     private boolean keyboardOpen = false;
+    private volatile long lastManualKbHideMs = 0L;
     private int lastInsetTop = 0, lastInsetBottom = 0;
     private int lastInsetLeft = 0, lastInsetRight = 0;
     private int currentImeHeight = 0;
@@ -653,9 +654,7 @@ public class RemotePcActivity extends Activity {
                                 } else if (ln.contains("\"caret\"")) {
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
-                                            if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
-                                                screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
-                                            }
+                                            handleAutoCaretDetected();
                                         }
                                     });
                                 }
@@ -875,9 +874,7 @@ public class RemotePcActivity extends Activity {
                                     if (ev.optBoolean("caret", false) || "caret".equals(ev.optString("event", ""))) {
                                         mainHandler.post(new Runnable() {
                                             @Override public void run() {
-                                                if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
-                                                    screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
-                                                }
+                                                handleAutoCaretDetected();
                                             }
                                         });
                                     }
@@ -2042,7 +2039,7 @@ public class RemotePcActivity extends Activity {
         wtLp.setMarginEnd(dp(7));
         topBar.addView(wakeTopBtn, wtLp);
 
-        android.widget.ImageView rotBtn = makeGlassIconBtn("rotate", 32, 16, pal.textStrong, pal.surface2, 0, new View.OnClickListener() {
+        android.widget.ImageView rotBtn = makeGlassIconBtn("rotate_screen", 32, 16, pal.textStrong, pal.surface2, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { setTopMenuOpen(false); toggleOrientation(); }
         });
         topBar.addView(rotBtn);
@@ -2876,6 +2873,7 @@ public class RemotePcActivity extends Activity {
 
     private void hideLiveKeyboard() {
         keyboardOpen = false;
+        lastManualKbHideMs = SystemClock.uptimeMillis();
         setKbKeysExpanded(false);
         releaseAllStickyMods();
         keyboardBar.setVisibility(View.GONE);
@@ -2902,6 +2900,16 @@ public class RemotePcActivity extends Activity {
     private void toggleLiveKeyboard() {
         if (keyboardOpen) hideLiveKeyboard();
         else showLiveKeyboard();
+    }
+
+    private void handleAutoCaretDetected() {
+        if (!alive || activeTab != TAB_SCREEN) return;
+        if (SystemClock.uptimeMillis() - lastManualKbHideMs < 650L) return;
+        if (!keyboardOpen) {
+            showLiveKeyboard();
+        } else if (screenCanvas != null && isLandscape) {
+            screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
+        }
     }
 
     private void sendLiveEdit(int bs, String text) {
@@ -4128,9 +4136,7 @@ public class RemotePcActivity extends Activity {
                 if (caret && "left".equals(btn)) {
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            if (alive && activeTab == TAB_SCREEN && keyboardOpen && screenCanvas != null) {
-                                screenCanvas.focusForKeyboard(nx, ny);
-                            }
+                            handleAutoCaretDetected();
                         }
                     });
                 }
@@ -4495,7 +4501,7 @@ public class RemotePcActivity extends Activity {
             if (i == 1) return "sort";
             if (i == 2) return "edit";
             if (i == 3) return (screenCanvas != null && screenCanvas.getCurrentZoom() > 1.05f) ? "zoom_reset" : "zoom_in";
-            return "rotate";
+            return "rotate_screen";
         }
 
         private String itemLabel(int i) {

@@ -381,7 +381,6 @@ class PcRemoteAgent
             SetCursorPos(x, y);
             string kind = parts[3];
             bool checkCaret = parts.Length >= 5 && parts[4] == "CHECK";
-            bool ibeamBefore = checkCaret && IsTextCursorActive();
             if (kind == "left")
             {
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
@@ -402,8 +401,8 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(4);
-                bool hasCaret = ibeamBefore || IsTextCursorActive() || HasTextCaret();
+                Thread.Sleep(45);
+                bool hasCaret = CheckEditableCaretAfterClick();
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
             return "OK";
@@ -502,7 +501,6 @@ class PcRemoteAgent
         {
             string kind = parts[1];
             bool checkCaret = parts.Length >= 3 && parts[2] == "CHECK";
-            bool ibeamBefore = checkCaret && IsTextCursorActive();
             if (kind == "left")
             {
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
@@ -536,8 +534,8 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(22);
-                bool hasCaret = ibeamBefore || IsTextCursorActive() || HasTextCaret();
+                Thread.Sleep(45);
+                bool hasCaret = CheckEditableCaretAfterClick();
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
             return "OK";
@@ -1375,6 +1373,99 @@ class PcRemoteAgent
         }
         catch { }
         return false;
+    }
+
+    static bool CheckEditableCaretAfterClick()
+    {
+        if (HasTextCaret()) return true;
+        int uiaResult = 0; // 1 = editable, -1 = definitely not editable, 0 = unknown
+        try
+        {
+            var done = new ManualResetEventSlim(false);
+            var th = new Thread(() =>
+            {
+                try
+                {
+                    var el = System.Windows.Automation.AutomationElement.FocusedElement;
+                    if (el != null)
+                    {
+                        var ct = el.Current.ControlType;
+                        if (ct == System.Windows.Automation.ControlType.Edit)
+                        {
+                            object vpObj;
+                            if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
+                            {
+                                var vp = (System.Windows.Automation.ValuePattern)vpObj;
+                                uiaResult = vp.Current.IsReadOnly ? -1 : 1;
+                            }
+                            else
+                            {
+                                uiaResult = 1;
+                            }
+                        }
+                        else if (ct == System.Windows.Automation.ControlType.Document)
+                        {
+                            object tpObj;
+                            if (el.TryGetCurrentPattern(System.Windows.Automation.TextPattern.Pattern, out tpObj))
+                            {
+                                var tp = (System.Windows.Automation.TextPattern)tpObj;
+                                var sel = tp.GetSelection();
+                                if (sel != null && sel.Length > 0)
+                                {
+                                    object ro = sel[0].GetAttributeValue(System.Windows.Automation.TextPattern.IsReadOnlyAttribute);
+                                    uiaResult = (ro is bool && (bool)ro) ? -1 : 1;
+                                }
+                                else
+                                {
+                                    uiaResult = el.Current.IsKeyboardFocusable ? 1 : -1;
+                                }
+                            }
+                            else
+                            {
+                                uiaResult = el.Current.IsKeyboardFocusable ? 1 : -1;
+                            }
+                        }
+                        else if (ct == System.Windows.Automation.ControlType.Button ||
+                                 ct == System.Windows.Automation.ControlType.Hyperlink ||
+                                 ct == System.Windows.Automation.ControlType.Image ||
+                                 ct == System.Windows.Automation.ControlType.ListItem ||
+                                 ct == System.Windows.Automation.ControlType.MenuItem ||
+                                 ct == System.Windows.Automation.ControlType.TabItem ||
+                                 ct == System.Windows.Automation.ControlType.CheckBox ||
+                                 ct == System.Windows.Automation.ControlType.RadioButton ||
+                                 ct == System.Windows.Automation.ControlType.Text ||
+                                 ct == System.Windows.Automation.ControlType.Window ||
+                                 ct == System.Windows.Automation.ControlType.Pane ||
+                                 ct == System.Windows.Automation.ControlType.ToolBar)
+                        {
+                            uiaResult = -1;
+                        }
+                        else if (el.Current.IsKeyboardFocusable &&
+                                 ct != System.Windows.Automation.ControlType.Slider &&
+                                 ct != System.Windows.Automation.ControlType.ScrollBar &&
+                                 ct != System.Windows.Automation.ControlType.Spinner)
+                        {
+                            object vpObj;
+                            if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
+                            {
+                                var vp = (System.Windows.Automation.ValuePattern)vpObj;
+                                if (!vp.Current.IsReadOnly) uiaResult = 1;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally { done.Set(); }
+            });
+            th.IsBackground = true;
+            th.SetApartmentState(ApartmentState.MTA);
+            th.Start();
+            done.Wait(90);
+        }
+        catch { }
+        if (uiaResult == 1) return true;
+        if (uiaResult == -1) return false;
+        return IsTextCursorActive();
     }
 
     static void SendUnicodeText(string text)

@@ -88,6 +88,19 @@ public class SfIconDrawable extends Drawable {
             c.drawArc(new RectF(4.2f, 4.2f, 19.8f, 19.8f), -50f, 290f, false, p);
             path.moveTo(18.5f, 4.2f); path.lineTo(19.5f, 8.6f); path.lineTo(15.1f, 8.1f);
             c.drawPath(path, p);
+        } else if ("rotate_screen".equals(name)) {
+            c.save();
+            c.rotate(-45f, 12f, 12f);
+            c.drawRoundRect(new RectF(8.4f, 5.2f, 15.6f, 18.8f), 1.8f, 1.8f, p);
+            c.drawLine(11f, 16.8f, 13f, 16.8f, p);
+            c.restore();
+            c.drawArc(new RectF(2.6f, 2.6f, 21.4f, 21.4f), -72f, 48f, false, p);
+            path.moveTo(19.6f, 4.9f); path.lineTo(20.4f, 8.2f); path.lineTo(17.1f, 7.6f);
+            c.drawPath(path, p);
+            path.reset();
+            c.drawArc(new RectF(2.6f, 2.6f, 21.4f, 21.4f), 108f, 48f, false, p);
+            path.moveTo(4.4f, 19.1f); path.lineTo(3.6f, 15.8f); path.lineTo(6.9f, 16.4f);
+            c.drawPath(path, p);
         } else if ("display".equals(name)) {
             c.drawRoundRect(new RectF(2.8f, 4f, 21.2f, 16.2f), 2.4f, 2.4f, p);
             c.drawLine(8.5f, 20f, 15.5f, 20f, p);

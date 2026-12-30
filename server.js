@@ -638,7 +638,12 @@ async function execPcRemoteInputObj(body) {
     out = await sendPcRemoteCmd(`MOVE_REL|${dx}|${dy}`, 2500);
   } else if (type === 'click') {
     const btn = String(body.btn || 'left');
-    out = await sendPcRemoteCmd(`CLICK|${sanitizePipeArg(btn)}`, 2500);
+    if (btn === 'left') {
+      out = await sendPcRemoteCmd('CLICK|left|CHECK', 2500);
+      if (out && out.includes('|CARET')) caret = true;
+    } else {
+      out = await sendPcRemoteCmd(`CLICK|${sanitizePipeArg(btn)}`, 2500);
+    }
   } else if (type === 'scroll') {
     const delta = Math.round(Number(body.delta) || 0);
     out = await sendPcRemoteCmd(`SCROLL|${delta}`, 2500);
