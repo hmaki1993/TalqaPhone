@@ -64,6 +64,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -357,6 +359,16 @@ public class HttpFileServer {
                         long contentLen = parseContentLength(headers.get("content-length"));
                         boolean chunked = isChunked(headers.get("transfer-encoding"));
                         keepAlive = handleUpload(query.get("dir"), query.get("name"), in, contentLen, chunked, out, keepAlive);
+                    } else if ("POST".equals(method) && "/upload-chunk".equals(path)) {
+                        try { sock.setSoTimeout(60000); } catch (Exception ignored) {}
+                        long contentLen = parseContentLength(headers.get("content-length"));
+                        keepAlive = handleUploadChunk(query, in, contentLen, out, keepAlive);
+                    } else if ("POST".equals(method) && "/upload-commit".equals(path)) {
+                        try { sock.setSoTimeout(30000); } catch (Exception ignored) {}
+                        keepAlive = handleUploadCommit(query, out, keepAlive);
+                    } else if ("POST".equals(method) && "/upload-abort".equals(path)) {
+                        try { sock.setSoTimeout(15000); } catch (Exception ignored) {}
+                        keepAlive = handleUploadAbort(query, out, keepAlive);
                     } else if ("POST".equals(method) && "/clip-image".equals(path)) {
                         try { sock.setSoTimeout(60000); } catch (Exception ignored) {}
                         long contentLen = parseContentLength(headers.get("content-length"));
@@ -2581,6 +2593,123 @@ public class HttpFileServer {
             return keepAlive;
         }
         scanFile(dst);
+        sendJson(out, 200, "{\"ok\":true}", keepAlive);
+        return keepAlive;
+    }
+
+    private boolean handleUploadChunk(Map<String, String> query, BufferedInputStream in, long contentLen, OutputStream out, boolean keepAlive) throws Exception {
+        String id = query.get("id");
+        if (id == null || !id.matches("[a-zA-Z0-9_-]{4,64}")) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid id\"}", false);
+            return false;
+        }
+        File dir = resolveSdFile(query.get("dir"));
+        if (dir == null) {
+            sendJson(out, 403, "{\"ok\":false,\"error\":\"Invalid directory\"}", false);
+            return false;
+        }
+        long offset = 0;
+        try {
+            String offStr = query.get("offset");
+            if (offStr != null && !offStr.isEmpty()) offset = Long.parseLong(offStr);
+        } catch (Exception e) {
+            offset = -1;
+        }
+        if (offset < 0 || contentLen < 0 || contentLen > 8L * 1024L * 1024L) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid offset or length\"}", false);
+            return false;
+        }
+        if (!dir.exists()) dir.mkdirs();
+        File part = new File(dir, ".talqa_up_" + id + ".part");
+        synchronized (("tq_up_init_" + id).intern()) {
+            if (!part.exists()) {
+                new FileOutputStream(part).close();
+                long now = System.currentTimeMillis();
+                File[] oldParts = dir.listFiles();
+                if (oldParts != null) {
+                    for (File op : oldParts) {
+                        if (op != null && op.getName().startsWith(".talqa_up_") && op.getName().endsWith(".part")
+                                && !op.getName().equals(part.getName()) && (now - op.lastModified()) > 3600_000L) {
+                            try { op.delete(); } catch (Exception ignored) {}
+                        }
+                    }
+                }
+            }
+        }
+        long curOffset = offset;
+        long left = contentLen;
+        RandomAccessFile raf = new RandomAccessFile(part, "rw");
+        try {
+            FileChannel ch = raf.getChannel();
+            byte[] buf = new byte[65536];
+            while (left > 0) {
+                int rd = in.read(buf, 0, (int) Math.min(buf.length, left));
+                if (rd <= 0) break;
+                ByteBuffer bb = ByteBuffer.wrap(buf, 0, rd);
+                while (bb.hasRemaining()) {
+                    curOffset += ch.write(bb, curOffset);
+                }
+                left -= rd;
+            }
+        } finally {
+            try { raf.close(); } catch (Exception ignored) {}
+        }
+        if (left > 0) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Incomplete chunk\"}", false);
+            return false;
+        }
+        sendJson(out, 200, "{\"ok\":true,\"offset\":" + offset + ",\"written\":" + contentLen + "}", keepAlive);
+        return keepAlive;
+    }
+
+    private boolean handleUploadCommit(Map<String, String> query, OutputStream out, boolean keepAlive) throws Exception {
+        String id = query.get("id");
+        if (id == null || !id.matches("[a-zA-Z0-9_-]{4,64}")) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid id\"}", keepAlive);
+            return keepAlive;
+        }
+        File dir = resolveSdFile(query.get("dir"));
+        if (dir == null) {
+            sendJson(out, 403, "{\"ok\":false,\"error\":\"Invalid directory\"}", keepAlive);
+            return keepAlive;
+        }
+        String nameParam = query.get("name");
+        String baseName = (nameParam == null || nameParam.isEmpty()) ? ("file_" + System.currentTimeMillis()) : new File(nameParam).getName();
+        if (!isValidEntryName(baseName)) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid file name\"}", keepAlive);
+            return keepAlive;
+        }
+        long total = 0;
+        try {
+            String tStr = query.get("total");
+            if (tStr != null && !tStr.isEmpty()) total = Long.parseLong(tStr);
+        } catch (Exception ignored) {}
+        File part = new File(dir, ".talqa_up_" + id + ".part");
+        if (!part.exists() || (total > 0 && part.length() != total)) {
+            sendJson(out, 400, "{\"ok\":false,\"error\":\"Incomplete upload\"}", keepAlive);
+            return keepAlive;
+        }
+        File dst = new File(dir, baseName);
+        if (dst.exists()) dst.delete();
+        if (!part.renameTo(dst)) {
+            part.delete();
+            sendJson(out, 500, "{\"ok\":false,\"error\":\"Failed to finalize upload\"}", keepAlive);
+            return keepAlive;
+        }
+        scanFile(dst);
+        sendJson(out, 200, "{\"ok\":true,\"size\":" + dst.length() + "}", keepAlive);
+        return keepAlive;
+    }
+
+    private boolean handleUploadAbort(Map<String, String> query, OutputStream out, boolean keepAlive) throws Exception {
+        String id = query.get("id");
+        if (id != null && id.matches("[a-zA-Z0-9_-]{4,64}")) {
+            File dir = resolveSdFile(query.get("dir"));
+            if (dir != null) {
+                File part = new File(dir, ".talqa_up_" + id + ".part");
+                if (part.exists()) try { part.delete(); } catch (Exception ignored) {}
+            }
+        }
         sendJson(out, 200, "{\"ok\":true}", keepAlive);
         return keepAlive;
     }

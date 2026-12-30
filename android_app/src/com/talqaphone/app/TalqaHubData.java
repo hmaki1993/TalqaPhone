@@ -11,6 +11,7 @@ import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaScannerConnection;
 import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.Environment;
@@ -27,6 +28,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
@@ -41,6 +44,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Unified local Phone + remote PC data engine for TalqaPhone Mobile Hub.
@@ -1178,9 +1187,36 @@ public class TalqaHubData {
             String token = prefs.getString("token", "");
             for (String base : getPcCandidates(ctx)) {
                 if (base == null || base.isEmpty()) continue;
+                boolean isRem = base.startsWith("https://");
+                long total = -1;
+                boolean supportsRange = false;
+                java.net.HttpURLConnection hConn = null;
+                try {
+                    hConn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
+                    hConn.setRequestMethod("HEAD");
+                    hConn.setConnectTimeout(isRem ? 6000 : 1500);
+                    hConn.setReadTimeout(8000);
+                    if (!token.isEmpty()) hConn.setRequestProperty("X-Talqa-Token", token);
+                    if (hConn.getResponseCode() == 200) {
+                        String cl = hConn.getHeaderField("Content-Length");
+                        if (cl != null) total = Long.parseLong(cl.trim());
+                        String ar = hConn.getHeaderField("Accept-Ranges");
+                        supportsRange = (ar != null && ar.toLowerCase(Locale.US).contains("bytes"));
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (hConn != null) try { hConn.disconnect(); } catch (Exception ignored) {}
+                }
+
+                if (total >= 1024L * 1024L && supportsRange) {
+                    if (downloadPcFileParallel(ctx, base + q, token, isRem, total, dest)) {
+                        MediaScannerConnection.scanFile(ctx, new String[]{dest.getAbsolutePath()}, null, null);
+                        return dest;
+                    }
+                }
+
                 java.net.HttpURLConnection conn = null;
                 try {
-                    boolean isRem = base.startsWith("https://");
                     conn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(isRem ? 5000 : 1500);
@@ -1199,6 +1235,7 @@ public class TalqaHubData {
                             try { fos.close(); } catch (Exception ignored) {}
                             try { in.close(); } catch (Exception ignored) {}
                         }
+                        MediaScannerConnection.scanFile(ctx, new String[]{dest.getAbsolutePath()}, null, null);
                         return dest;
                     }
                 } catch (Exception ignored) {
@@ -1215,10 +1252,98 @@ public class TalqaHubData {
             } finally {
                 fos.close();
             }
+            MediaScannerConnection.scanFile(ctx, new String[]{dest.getAbsolutePath()}, null, null);
             return dest;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static boolean downloadPcFileParallel(Context ctx, final String fullUrl, final String token, final boolean isRem, final long total, File dest) {
+        final int blockSize = 1024 * 1024;
+        final int numBlocks = (int) ((total + blockSize - 1) / blockSize);
+        File part = new File(dest.getParentFile(), "." + dest.getName() + ".part");
+        if (part.exists()) part.delete();
+        RandomAccessFile raf = null;
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, numBlocks));
+        try {
+            raf = new RandomAccessFile(part, "rw");
+            final FileChannel ch = raf.getChannel();
+            final AtomicInteger nextBlock = new AtomicInteger(0);
+            final AtomicBoolean aborted = new AtomicBoolean(false);
+            List<Future<Boolean>> futures = new ArrayList<>();
+            int workers = Math.min(4, numBlocks);
+            for (int w = 0; w < workers; w++) {
+                futures.add(pool.submit(new java.util.concurrent.Callable<Boolean>() {
+                    @Override
+                    public Boolean call() {
+                        byte[] buf = new byte[65536];
+                        while (!aborted.get()) {
+                            int idx = nextBlock.getAndIncrement();
+                            if (idx >= numBlocks) return true;
+                            long start = (long) idx * blockSize;
+                            long end = Math.min(total - 1, start + blockSize - 1);
+                            long expected = (end - start) + 1;
+                            boolean ok = false;
+                            for (int attempt = 0; attempt < 5 && !aborted.get(); attempt++) {
+                                java.net.HttpURLConnection conn = null;
+                                try {
+                                    conn = (java.net.HttpURLConnection) new java.net.URL(fullUrl).openConnection();
+                                    conn.setRequestMethod("GET");
+                                    conn.setConnectTimeout(isRem ? 6000 : 2000);
+                                    conn.setReadTimeout(isRem ? 35000 : 30000);
+                                    conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
+                                    if (!token.isEmpty()) conn.setRequestProperty("X-Talqa-Token", token);
+                                    if (conn.getResponseCode() == 206) {
+                                        InputStream in = conn.getInputStream();
+                                        long pos = start;
+                                        long got = 0;
+                                        int n;
+                                        while ((n = in.read(buf)) != -1) {
+                                            ByteBuffer bb = ByteBuffer.wrap(buf, 0, n);
+                                            synchronized (ch) {
+                                                while (bb.hasRemaining()) pos += ch.write(bb, pos);
+                                            }
+                                            got += n;
+                                        }
+                                        try { in.close(); } catch (Exception ignored) {}
+                                        if (got == expected) {
+                                            ok = true;
+                                            break;
+                                        }
+                                    }
+                                } catch (Exception ignored) {
+                                } finally {
+                                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                                }
+                                try { Thread.sleep(300L * (attempt + 1)); } catch (InterruptedException ignored) { break; }
+                            }
+                            if (!ok) {
+                                aborted.set(true);
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+                }));
+            }
+            boolean allOk = true;
+            for (Future<Boolean> f : futures) {
+                if (!Boolean.TRUE.equals(f.get())) allOk = false;
+            }
+            try { raf.close(); } catch (Exception ignored) {}
+            raf = null;
+            if (allOk && part.exists() && part.length() == total) {
+                if (dest.exists()) dest.delete();
+                return part.renameTo(dest);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            pool.shutdownNow();
+            if (raf != null) try { raf.close(); } catch (Exception ignored) {}
+            if (part.exists()) try { part.delete(); } catch (Exception ignored) {}
+        }
+        return false;
     }
 
     public static boolean uploadFileToPc(Context ctx, File localFile, String targetPcDir) {
@@ -1230,10 +1355,9 @@ public class TalqaHubData {
         if (localFile == null || !localFile.exists() || !localFile.isFile()) return false;
         String finalName = (uploadName != null && !uploadName.isEmpty()) ? uploadName : localFile.getName();
         try {
-            String q = "/api/pc-files/upload?name=" + URLEncoder.encode(finalName, "UTF-8");
-            if (targetPcDir != null && !targetPcDir.isEmpty()) {
-                q += "&dir=" + URLEncoder.encode(targetPcDir, "UTF-8");
-            }
+            String encName = URLEncoder.encode(finalName, "UTF-8");
+            String dirQ = (targetPcDir != null && !targetPcDir.isEmpty()) ? ("&dir=" + URLEncoder.encode(targetPcDir, "UTF-8")) : "";
+            String q = "/api/pc-files/upload?name=" + encName + dirQ;
             SharedPreferences prefs = ctx.getSharedPreferences("talqa_phone", Context.MODE_PRIVATE);
             String token = prefs.getString("token", "");
             String[] cands = getPcCandidates(ctx);
@@ -1248,6 +1372,12 @@ public class TalqaHubData {
                         sendFile = (cloudCopy != null && cloudCopy.exists()) ? cloudCopy : localFile;
                     }
                     long len = sendFile.length();
+                    if (len >= 1024L * 1024L) {
+                        int chunkRes = uploadFileToPcChunked(base, token, isRem, sendFile, encName, dirQ, len);
+                        if (chunkRes == 1) return true;
+                        if (chunkRes == 0) continue; // Failed hard on this candidate, try next
+                        // chunkRes == -1 -> 404 unsupported on older PC server, fall through to legacy
+                    }
                     java.net.HttpURLConnection conn = null;
                     try {
                         conn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
@@ -1291,6 +1421,132 @@ public class TalqaHubData {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    // Returns 1 = ok, 0 = failed, -1 = 404 unsupported (fallback to legacy)
+    private static int uploadFileToPcChunked(final String base, final String token, final boolean isRem, File sendFile, String encName, final String dirQ, final long total) {
+        final String uploadId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        final int blockSize = 1024 * 1024;
+        final int numBlocks = (int) ((total + blockSize - 1) / blockSize);
+        RandomAccessFile raf = null;
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, numBlocks));
+        final AtomicBoolean unsupported = new AtomicBoolean(false);
+        try {
+            raf = new RandomAccessFile(sendFile, "r");
+            final FileChannel ch = raf.getChannel();
+            final AtomicInteger nextBlock = new AtomicInteger(0);
+            final AtomicBoolean aborted = new AtomicBoolean(false);
+            List<Future<Boolean>> futures = new ArrayList<>();
+            int workers = Math.min(4, numBlocks);
+            for (int w = 0; w < workers; w++) {
+                futures.add(pool.submit(new java.util.concurrent.Callable<Boolean>() {
+                    @Override
+                    public Boolean call() {
+                        while (!aborted.get()) {
+                            int idx = nextBlock.getAndIncrement();
+                            if (idx >= numBlocks) return true;
+                            long start = (long) idx * blockSize;
+                            int len = (int) Math.min(blockSize, total - start);
+                            byte[] slice = new byte[len];
+                            try {
+                                ByteBuffer bb = ByteBuffer.wrap(slice);
+                                long pos = start;
+                                synchronized (ch) {
+                                    while (bb.hasRemaining()) {
+                                        int rd = ch.read(bb, pos);
+                                        if (rd < 0) break;
+                                        pos += rd;
+                                    }
+                                }
+                            } catch (Exception e) {
+                                aborted.set(true);
+                                return false;
+                            }
+                            boolean ok = false;
+                            String chunkUrl = base + "/api/pc-files/upload-chunk?id=" + uploadId + "&offset=" + start + "&total=" + total + dirQ;
+                            for (int attempt = 0; attempt < 5 && !aborted.get(); attempt++) {
+                                java.net.HttpURLConnection conn = null;
+                                try {
+                                    conn = (java.net.HttpURLConnection) new java.net.URL(chunkUrl).openConnection();
+                                    conn.setRequestMethod("POST");
+                                    conn.setDoOutput(true);
+                                    conn.setConnectTimeout(isRem ? 6000 : 2000);
+                                    conn.setReadTimeout(isRem ? 35000 : 30000);
+                                    if (!token.isEmpty()) conn.setRequestProperty("X-Talqa-Token", token);
+                                    conn.setRequestProperty("Content-Type", "application/octet-stream");
+                                    conn.setFixedLengthStreamingMode(len);
+                                    java.io.OutputStream os = conn.getOutputStream();
+                                    os.write(slice);
+                                    os.flush();
+                                    os.close();
+                                    int code = conn.getResponseCode();
+                                    if (code == 404) {
+                                        unsupported.set(true);
+                                        aborted.set(true);
+                                        return false;
+                                    }
+                                    if (code >= 200 && code < 300) {
+                                        ok = true;
+                                        break;
+                                    }
+                                } catch (Exception ignored) {
+                                } finally {
+                                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                                }
+                                try { Thread.sleep(300L * (attempt + 1)); } catch (InterruptedException ignored) { break; }
+                            }
+                            if (!ok) {
+                                aborted.set(true);
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+                }));
+            }
+            boolean allOk = true;
+            for (Future<Boolean> f : futures) {
+                if (!Boolean.TRUE.equals(f.get())) allOk = false;
+            }
+            try { raf.close(); } catch (Exception ignored) {}
+            raf = null;
+            if (unsupported.get()) return -1;
+            if (allOk) {
+                String commitUrl = base + "/api/pc-files/upload-commit?id=" + uploadId + "&name=" + encName + "&total=" + total + dirQ;
+                for (int a = 0; a < 3; a++) {
+                    java.net.HttpURLConnection cConn = null;
+                    try {
+                        cConn = (java.net.HttpURLConnection) new java.net.URL(commitUrl).openConnection();
+                        cConn.setRequestMethod("POST");
+                        cConn.setDoOutput(true);
+                        cConn.setConnectTimeout(isRem ? 6000 : 2000);
+                        cConn.setReadTimeout(30000);
+                        if (!token.isEmpty()) cConn.setRequestProperty("X-Talqa-Token", token);
+                        cConn.setFixedLengthStreamingMode(0);
+                        cConn.getOutputStream().close();
+                        if (cConn.getResponseCode() == 200) return 1;
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (cConn != null) try { cConn.disconnect(); } catch (Exception ignored) {}
+                    }
+                    try { Thread.sleep(350); } catch (InterruptedException ignored) { break; }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            pool.shutdownNow();
+            if (raf != null) try { raf.close(); } catch (Exception ignored) {}
+        }
+        try {
+            java.net.HttpURLConnection aConn = (java.net.HttpURLConnection) new java.net.URL(base + "/api/pc-files/upload-abort?id=" + uploadId + dirQ).openConnection();
+            aConn.setRequestMethod("POST");
+            aConn.setConnectTimeout(3000);
+            aConn.setReadTimeout(5000);
+            if (!token.isEmpty()) aConn.setRequestProperty("X-Talqa-Token", token);
+            aConn.getResponseCode();
+            aConn.disconnect();
+        } catch (Exception ignored) {}
+        return 0;
     }
 
     public static boolean uploadBytesToPc(Context ctx, byte[] data, String fileName, String targetPcDir) {

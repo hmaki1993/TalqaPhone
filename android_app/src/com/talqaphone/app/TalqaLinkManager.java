@@ -56,7 +56,7 @@ public class TalqaLinkManager {
     private static final String TAG = "TalqaLink";
     private static final int UDP_PC_PORT = 8781;
     private static final int UDP_PHONE_PORT = 8782;
-    private static final int TUNNEL_WORKERS = 6;
+    private static final int TUNNEL_WORKERS = 8;
 
     public static final int STATE_UNPAIRED = 0;
     public static final int STATE_NO_WIFI = 1;
