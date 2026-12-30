@@ -1481,9 +1481,10 @@ public class RemotePcActivity extends Activity {
             float aspect = (h264VideoW > 0 && h264VideoH > 0)
                     ? ((float) h264VideoH / (float) h264VideoW)
                     : (900f / 1440f);
-            int targetH = Math.round(colW * aspect);
-            int maxH = Math.round(fullH * 0.56f);
-            targetH = Math.max(dp(160), Math.min(maxH, targetH));
+            int targetH = Math.round(colW * aspect * 1.32f);
+            int minH = Math.round(fullH * 0.56f);
+            int maxH = Math.round(fullH * 0.66f);
+            targetH = Math.max(dp(200), Math.min(maxH, Math.max(minH, targetH)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, targetH, 0f);
             lp.setMargins(0, 0, 0, 0);
@@ -1889,13 +1890,14 @@ public class RemotePcActivity extends Activity {
         orbLp.bottomMargin = dp(12);
         screenTabWrap.addView(radialOrbBtn, orbLp);
 
-        // Persistent Floating 3D Glass Mouse-Wheel Scroll Bar (stays open until user taps X)
+        // Persistent Floating 3D Glass Mouse-Wheel Scroll Bar (stays open until user taps X, slim & draggable)
         scrollWheelBar = new ScrollWheelBarView(this);
         scrollWheelBar.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) scrollWheelBar.setElevation(dp(17));
-        FrameLayout.LayoutParams swbLp = new FrameLayout.LayoutParams(dp(58), dp(236), Gravity.END | Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams swbLp = new FrameLayout.LayoutParams(dp(40), dp(216), Gravity.END | Gravity.CENTER_VERTICAL);
         swbLp.rightMargin = dp(8);
         screenTabWrap.addView(scrollWheelBar, swbLp);
+        scrollWheelBar.restoreSavedPosition();
 
         body.addView(screenTabWrap);
 
@@ -5347,6 +5349,10 @@ public class RemotePcActivity extends Activity {
         private final RectF thumbRect = new RectF();
 
         private boolean open = false;
+        private boolean draggingPos = false;
+        private boolean gestureDecided = false;
+        private float downX = 0f, downY = 0f, downRawX = 0f, downRawY = 0f;
+        private float startTx = 0f, startTy = 0f;
         private float lastY = 0f, accY = 0f, hapticAcc = 0f, wheelPhase = 0f, vel = 0f;
         private long lastSendTs = 0L;
 
@@ -5412,6 +5418,30 @@ public class RemotePcActivity extends Activity {
                     }).start();
         }
 
+        void restoreSavedPosition() {
+            SharedPreferences sp = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+            setTranslationX(sp.getFloat("scroll_bar_tx", 0f));
+            setTranslationY(sp.getFloat("scroll_bar_ty", 0f));
+        }
+
+        private void saveAndClampPosition() {
+            View parent = (View) getParent();
+            if (parent != null && parent.getWidth() > 0 && parent.getHeight() > 0 && getWidth() > 0 && getHeight() > 0) {
+                float minTx = -getLeft() + dp(4);
+                float maxTx = (parent.getWidth() - dp(4)) - getRight();
+                float minTy = -getTop() + dp(4);
+                float maxTy = (parent.getHeight() - dp(4)) - getBottom();
+                float cx = Math.max(minTx, Math.min(maxTx, getTranslationX()));
+                float cy = Math.max(minTy, Math.min(maxTy, getTranslationY()));
+                setTranslationX(cx);
+                setTranslationY(cy);
+            }
+            getSharedPreferences("talqa_phone", MODE_PRIVATE).edit()
+                    .putFloat("scroll_bar_tx", getTranslationX())
+                    .putFloat("scroll_bar_ty", getTranslationY())
+                    .apply();
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
             if (!open) return false;
@@ -5426,12 +5456,48 @@ public class RemotePcActivity extends Activity {
                     close();
                     return true;
                 }
+                downX = x;
+                downY = y;
+                downRawX = ev.getRawX();
+                downRawY = ev.getRawY();
+                startTx = getTranslationX();
+                startTy = getTranslationY();
+                draggingPos = (y >= getHeight() - dp(32));
+                gestureDecided = draggingPos;
                 lastY = y;
                 accY = 0f;
                 hapticAcc = 0f;
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
+                if (!gestureDecided) {
+                    float dx0 = Math.abs(ev.getRawX() - downRawX);
+                    float dy0 = Math.abs(ev.getRawY() - downRawY);
+                    if (dx0 > dp(8) && dx0 > dy0 * 1.15f) {
+                        draggingPos = true;
+                        gestureDecided = true;
+                        triggerTaptic(HAPTIC_TICK, this);
+                    } else if (dy0 > dp(8)) {
+                        draggingPos = false;
+                        gestureDecided = true;
+                    }
+                }
+                if (draggingPos) {
+                    float nx = startTx + (ev.getRawX() - downRawX);
+                    float ny = startTy + (ev.getRawY() - downRawY);
+                    View parent = (View) getParent();
+                    if (parent != null && parent.getWidth() > 0 && parent.getHeight() > 0 && getWidth() > 0 && getHeight() > 0) {
+                        float minTx = -getLeft() + dp(4);
+                        float maxTx = (parent.getWidth() - dp(4)) - getRight();
+                        float minTy = -getTop() + dp(4);
+                        float maxTy = (parent.getHeight() - dp(4)) - getBottom();
+                        nx = Math.max(minTx, Math.min(maxTx, nx));
+                        ny = Math.max(minTy, Math.min(maxTy, ny));
+                    }
+                    setTranslationX(nx);
+                    setTranslationY(ny);
+                    return true;
+                }
                 float dy = y - lastY;
                 lastY = y;
                 wheelPhase += dy * 0.65f;
@@ -5458,6 +5524,11 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (draggingPos) {
+                    draggingPos = false;
+                    saveAndClampPosition();
+                    return true;
+                }
                 if (Math.abs(vel) >= 18f) {
                     vel = Math.max(-110f, Math.min(110f, vel));
                     postDelayed(inertiaTask, 20L);
@@ -5472,46 +5543,46 @@ public class RemotePcActivity extends Activity {
             super.onDraw(canvas);
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float pad = dp(3);
+            float pad = dp(2);
             barRect.set(pad, pad, w - pad, h - pad);
-            closeRect.set(0f, 0f, w, dp(38));
+            closeRect.set(0f, 0f, w, dp(34));
 
             bgPaint.setShader(new android.graphics.LinearGradient(
                     0f, barRect.top, 0f, barRect.bottom,
-                    Color.parseColor("#EA1E2230"), Color.parseColor("#EE101219"),
+                    Color.parseColor("#88161922"), Color.parseColor("#960E1017"),
                     android.graphics.Shader.TileMode.CLAMP));
             canvas.drawRoundRect(barRect, barRect.width() * 0.5f, barRect.width() * 0.5f, bgPaint);
             bgPaint.setShader(null);
 
-            borderPaint.setColor(Color.parseColor("#44FFFFFF"));
+            borderPaint.setColor(Color.parseColor("#33FFFFFF"));
             canvas.drawRoundRect(barRect, barRect.width() * 0.5f, barRect.width() * 0.5f, borderPaint);
 
-            float step = dp(12);
+            float step = dp(11);
             float off = ((wheelPhase % step) + step) % step;
-            float trackTop = barRect.top + dp(38);
-            float trackBot = barRect.bottom - dp(24);
+            float trackTop = barRect.top + dp(34);
+            float trackBot = barRect.bottom - dp(26);
             for (float ry = trackTop + off; ry <= trackBot; ry += step) {
                 float distMid = Math.abs(ry - (trackTop + trackBot) * 0.5f) / Math.max(1f, (trackBot - trackTop) * 0.5f);
-                int alpha = Math.round((1f - 0.65f * distMid) * 155f);
+                int alpha = Math.round((1f - 0.65f * distMid) * 145f);
                 ridgePaint.setColor(Color.argb(alpha, 215, 220, 232));
-                canvas.drawLine(barRect.left + dp(12), ry, barRect.right - dp(12), ry, ridgePaint);
+                canvas.drawLine(barRect.left + dp(9), ry, barRect.right - dp(9), ry, ridgePaint);
             }
 
             float midY = (trackTop + trackBot) * 0.5f;
-            thumbRect.set(barRect.left + dp(8), midY - dp(3), barRect.right - dp(8), midY + dp(3));
+            thumbRect.set(barRect.left + dp(6), midY - dp(3), barRect.right - dp(6), midY + dp(3));
             canvas.drawRoundRect(thumbRect, dp(3), dp(3), thumbPaint);
 
-            Drawable closeIco = TalqaTheme.icon(RemotePcActivity.this, "close", 14, Color.WHITE);
-            int cx = Math.round(w * 0.5f), cyClose = Math.round(barRect.top + dp(18));
-            closeIco.setAlpha(215);
-            closeIco.setBounds(cx - dp(7), cyClose - dp(7), cx + dp(7), cyClose + dp(7));
+            Drawable closeIco = TalqaTheme.icon(RemotePcActivity.this, "close", 13, Color.WHITE);
+            int cx = Math.round(w * 0.5f), cyClose = Math.round(barRect.top + dp(16));
+            closeIco.setAlpha(205);
+            closeIco.setBounds(cx - dp(6), cyClose - dp(6), cx + dp(6), cyClose + dp(6));
             closeIco.draw(canvas);
 
-            Drawable downIco = TalqaTheme.icon(RemotePcActivity.this, "down", 13, Color.parseColor("#9CA3AF"));
+            Drawable moveIco = TalqaTheme.icon(RemotePcActivity.this, "down", 12, Color.parseColor("#9CA3AF"));
             int cyDown = Math.round(barRect.bottom - dp(13));
-            downIco.setAlpha(210);
-            downIco.setBounds(cx - dp(6), cyDown - dp(6), cx + dp(6), cyDown + dp(6));
-            downIco.draw(canvas);
+            moveIco.setAlpha(185);
+            moveIco.setBounds(cx - dp(6), cyDown - dp(6), cx + dp(6), cyDown + dp(6));
+            moveIco.draw(canvas);
         }
     }
 
@@ -6041,7 +6112,7 @@ public class RemotePcActivity extends Activity {
         }
 
         private int effectiveInputMode() {
-            return (!isLandscape && inputMode == INPUT_TOUCHPAD) ? INPUT_DIRECT : inputMode;
+            return (inputMode == INPUT_TOUCHPAD) ? INPUT_DIRECT : inputMode;
         }
 
         private void beginActiveDrag(float vx, float vy) {
@@ -6280,7 +6351,10 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
 
-            float scale = Math.min(vw / bw, vh / bh);
+            float baseFit = Math.min(vw / bw, vh / bh);
+            float scale = (!isLandscape && !kbFocused)
+                    ? Math.min(vh / bh, baseFit * 1.28f)
+                    : baseFit;
             float dw = bw * scale, dh = bh * scale;
             float l = (isLandscape && !kbFocused) ? 0f : (vw - dw) * 0.5f;
             float tTop = (vh - dh) * 0.5f;

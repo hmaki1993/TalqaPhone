@@ -6545,8 +6545,15 @@ server.on('upgrade', async (req, socket) => {
           const hasMf = encOut.includes('h264_mf');
           const hasX264 = encOut.includes('libx264');
           const hasDda = fltOut.includes('ddagrab');
+          let hasDdaDup = false;
+          if (hasDda) {
+            try {
+              const ddaHelp = execFileSync(exe, ['-hide_banner', '-h', 'filter=ddagrab'], { cwd, timeout: 2500, encoding: 'utf8', windowsHide: true });
+              hasDdaDup = ddaHelp.includes('dup_frames');
+            } catch (_) {}
+          }
           if (!hasNvenc && !hasMf && !hasX264) continue;
-          const info = { exe, cwd, hasNvenc, hasMf, hasX264, hasDda };
+          const info = { exe, cwd, hasNvenc, hasMf, hasX264, hasDda, hasDdaDup };
           if (hasDda && hasNvenc) {
             global.__cachedPcFfmpegInfo = info;
             return info;
@@ -6617,7 +6624,8 @@ server.on('upgrade', async (req, socket) => {
       const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 22));
       const maxKbps = Math.max(600, Math.min(12000, parseInt(cfg.maxKbps, 10) || 8500));
       const gop = Math.max(30, Math.min(600, parseInt(cfg.gop, 10) || Math.min(480, fps * 3)));
-      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
+      const reqW = parseInt(cfg.w, 10) || 0;
+      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${reqW}`;
       if (ffProc && ffKey === nextKey) return;
 
       const ffInfo = findFfmpegForPcStream();
@@ -6648,14 +6656,24 @@ server.on('upgrade', async (req, socket) => {
       } catch (_) {}
       if (closed || !streamCfg.active || !useH264 || myGen !== ffGen) return;
 
+      const useScale = (maxKbps <= 2400 && reqW >= 720 && reqW < sw);
+      const outW = useScale ? (reqW & ~1) : sw;
+      const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
+
+      const ddaSrc = ffInfo.hasDdaDup
+        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=0`
+        : `ddagrab=framerate=${fps}:draw_mouse=1`;
+      const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=fast_bilinear` : '';
+
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
         const qmax = Math.min(34, cq + 5);
         const bufKbps = Math.max(350, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
-          '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=0`,
+          '-f', 'lavfi', '-i', ddaSrc,
           '-fps_mode', 'vfr',
+          ...(outW < sw ? ['-vf', `scale_cuda=${outW}:${outH}`] : []),
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-dpb_size', '1', '-rc-lookahead', '0',
           '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
@@ -6666,23 +6684,46 @@ server.on('upgrade', async (req, socket) => {
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
+      } else if (ffInfo.hasDda && ffInfo.hasX264) {
+        const bufKbps = Math.max(320, Math.round(maxKbps / 4));
+        args = [
+          '-hide_banner', '-loglevel', 'warning',
+          '-f', 'lavfi', '-i', ddaSrc,
+          '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1',
+          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
+          '-g', String(gop), '-bf', '0',
+          '-flags', '+low_delay', '-fflags', 'nobuffer', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
+          '-f', 'flv', 'pipe:1'
+        ];
       } else if (ffInfo.hasX264) {
+        const bufKbps = Math.max(320, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
-          '-vf', 'format=yuv420p',
+          '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=fast_bilinear,` : ''}format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1',
-          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(400, Math.round(maxKbps / 3))}k`,
+          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(gop), '-bf', '0',
           '-flags', '+low_delay', '-fflags', 'nobuffer', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
+          '-f', 'flv', 'pipe:1'
+        ];
+      } else if (ffInfo.hasDda) {
+        args = [
+          '-hide_banner', '-loglevel', 'warning',
+          '-f', 'lavfi', '-i', ddaSrc,
+          '-vf', `hwdownload,format=bgra${scaleFilter},format=nv12`,
+          '-c:v', 'h264_mf', '-rate_control', 'cbr', '-b:v', `${maxKbps}k`, '-g', String(gop),
+          '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
       } else {
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
-          '-vf', 'format=nv12',
+          '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=fast_bilinear,` : ''}format=nv12`,
           '-c:v', 'h264_mf', '-rate_control', 'cbr', '-b:v', `${maxKbps}k`, '-g', String(gop),
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
@@ -6691,7 +6732,7 @@ server.on('upgrade', async (req, socket) => {
 
       ffKey = nextKey;
       h264WaitingIdr = true;
-      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: sw, h: sh, fps } }), 'utf8'));
+      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: outW, h: outH, fps } }), 'utf8'));
 
       const proc = spawn(ffInfo.exe, args, {
         cwd: ffInfo.cwd,
