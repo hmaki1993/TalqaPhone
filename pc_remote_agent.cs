@@ -130,6 +130,9 @@ class PcRemoteAgent
     const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
     const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     const uint MOUSEEVENTF_WHEEL = 0x0800;
+    const uint MOUSEEVENTF_HWHEEL = 0x01000;
+
+    private static readonly System.Collections.Generic.HashSet<byte> heldMods = new System.Collections.Generic.HashSet<byte>();
 
     const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     const uint LWA_ALPHA = 0x00000002;
@@ -309,6 +312,7 @@ class PcRemoteAgent
             if (cmd.Length == 0) continue;
             if (cmd == "EXIT")
             {
+                ReleaseAllHeldMods();
                 SetPrivacyMode(false);
                 break;
             }
@@ -323,6 +327,7 @@ class PcRemoteAgent
                 Console.Out.Flush();
             }
         }
+        ReleaseAllHeldMods();
         SetPrivacyMode(false);
     }
 
@@ -397,10 +402,70 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(8);
+                Thread.Sleep(4);
                 bool hasCaret = ibeamBefore || IsTextCursorActive() || HasTextCaret();
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
+            return "OK";
+        }
+        if (op == "DOWN_ABS" && parts.Length >= 4)
+        {
+            double nx, ny;
+            double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out nx);
+            double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ny);
+            int sw = Math.Max(1, GetSystemMetrics(0));
+            int sh = Math.Max(1, GetSystemMetrics(1));
+            int x = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, nx)) * (sw - 1));
+            int y = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, ny)) * (sh - 1));
+            SetCursorPos(x, y);
+            string kind = parts[3];
+            if (kind == "right") mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, UIntPtr.Zero);
+            else if (kind == "middle") mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, UIntPtr.Zero);
+            else mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+            return "OK";
+        }
+        if (op == "UP_ABS" && parts.Length >= 4)
+        {
+            double nx, ny;
+            double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out nx);
+            double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ny);
+            int sw = Math.Max(1, GetSystemMetrics(0));
+            int sh = Math.Max(1, GetSystemMetrics(1));
+            int x = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, nx)) * (sw - 1));
+            int y = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, ny)) * (sh - 1));
+            SetCursorPos(x, y);
+            string kind = parts[3];
+            if (kind == "right") mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, UIntPtr.Zero);
+            else if (kind == "middle") mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, UIntPtr.Zero);
+            else mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+            return "OK";
+        }
+        if (op == "SCROLL_H" && parts.Length >= 2)
+        {
+            int delta = 0;
+            int.TryParse(parts[1], out delta);
+            mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, delta, UIntPtr.Zero);
+            return "OK";
+        }
+        if ((op == "KEY_DOWN" || op == "KEY_UP") && parts.Length >= 2)
+        {
+            byte vk = ResolveModVk(parts[1]);
+            if (vk != 0)
+            {
+                bool up = (op == "KEY_UP");
+                uint ext = IsExtendedVk(vk) ? 0x0001u : 0u;
+                keybd_event(vk, 0, ext | (up ? KEYEVENTF_KEYUP : 0u), UIntPtr.Zero);
+                lock (heldMods)
+                {
+                    if (up) heldMods.Remove(vk);
+                    else heldMods.Add(vk);
+                }
+            }
+            return "OK";
+        }
+        if (op == "MOD_RESET")
+        {
+            ReleaseAllHeldMods();
             return "OK";
         }
         if (op == "MOVE_ABS" && parts.Length >= 3)
@@ -1355,10 +1420,37 @@ class PcRemoteAgent
         keybd_event(vk, 0, ext | KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 
+    static byte ResolveModVk(string name)
+    {
+        switch ((name ?? "").ToLowerInvariant())
+        {
+            case "ctrl": return 0x11;
+            case "alt": return 0x12;
+            case "shift": return 0x10;
+            case "win": return 0x5B;
+            default: return 0;
+        }
+    }
+
+    static void ReleaseAllHeldMods()
+    {
+        lock (heldMods)
+        {
+            if (heldMods.Count == 0) return;
+            foreach (byte vk in heldMods)
+            {
+                uint ext = IsExtendedVk(vk) ? 0x0001u : 0u;
+                keybd_event(vk, 0, ext | KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+            heldMods.Clear();
+        }
+    }
+
     static bool IsExtendedVk(byte vk)
     {
-        return vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28
-            || vk == 0x2E || vk == 0x5B || vk == 0x5C
+        return vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24
+            || vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28
+            || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C
             || (vk >= 0xAD && vk <= 0xB3);
     }
 
@@ -1387,7 +1479,24 @@ class PcRemoteAgent
             case "down": TapVk(0x28); break;
             case "left": TapVk(0x25); break;
             case "right": TapVk(0x27); break;
+            case "f1": TapVk(0x70); break;
+            case "f2": TapVk(0x71); break;
+            case "f3": TapVk(0x72); break;
+            case "f4": TapVk(0x73); break;
             case "f5": TapVk(0x74); break;
+            case "f6": TapVk(0x75); break;
+            case "f7": TapVk(0x76); break;
+            case "f8": TapVk(0x77); break;
+            case "f9": TapVk(0x78); break;
+            case "f10": TapVk(0x79); break;
+            case "f11": TapVk(0x7A); break;
+            case "f12": TapVk(0x7B); break;
+            case "home": TapVk(0x24); break;
+            case "end": TapVk(0x23); break;
+            case "pgup": TapVk(0x21); break;
+            case "pgdn": TapVk(0x22); break;
+            case "insert": TapVk(0x2D); break;
+            case "prtsc": TapVk(0x2C); break;
             case "vol_up": TapVk(0xAF); break;
             case "vol_down": TapVk(0xAE); break;
             case "vol_mute": TapVk(0xAD); break;
@@ -1398,9 +1507,25 @@ class PcRemoteAgent
             case "alt_tab": TapCombo(0x12, 0x09); break;
             case "copy": TapCombo(0x11, 0x43); break;
             case "paste": TapCombo(0x11, 0x56); break;
+            case "cut": TapCombo(0x11, 0x58); break;
             case "undo": TapCombo(0x11, 0x5A); break;
+            case "redo": TapCombo(0x11, 0x59); break;
+            case "find": TapCombo(0x11, 0x46); break;
+            case "save": TapCombo(0x11, 0x53); break;
+            case "close_tab": TapCombo(0x11, 0x57); break;
+            case "new_tab": TapCombo(0x11, 0x54); break;
             case "select_all": TapCombo(0x11, 0x41); break;
             case "desktop": TapCombo(0x5B, 0x44); break;
+            case "run_box": TapCombo(0x5B, 0x52); break;
+            case "win_e": TapCombo(0x5B, 0x45); break;
+            case "win_tab": TapCombo(0x5B, 0x09); break;
+            case "task_mgr":
+                keybd_event(0x11, 0, 0, UIntPtr.Zero);
+                keybd_event(0x10, 0, 0, UIntPtr.Zero);
+                TapVk(0x1B);
+                keybd_event(0x10, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                keybd_event(0x11, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                break;
             case "browser_back": TapVk(0xA6); break;
             case "alt_left": TapCombo(0x12, 0x25); break;
         }

@@ -532,7 +532,8 @@ function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
     const isMoveAbs = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_ABS|');
     const isMoveRel = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_REL|');
     const isScroll = typeof cmdLine === 'string' && cmdLine.startsWith('SCROLL|');
-    const effTimeout = (isMoveAbs || isMoveRel || isScroll) ? Math.min(timeoutMs, 900) : timeoutMs;
+    const isScrollH = typeof cmdLine === 'string' && cmdLine.startsWith('SCROLL_H|');
+    const effTimeout = (isMoveAbs || isMoveRel || isScroll || isScrollH) ? Math.min(timeoutMs, 900) : timeoutMs;
     const last = pcInputQueue.length ? pcInputQueue[pcInputQueue.length - 1] : null;
     if (last && typeof last.cmdLine === 'string') {
       if (isMoveAbs && last.cmdLine.startsWith('MOVE_ABS|')) {
@@ -563,6 +564,16 @@ function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
         last.timeoutMs = effTimeout;
         return;
       }
+      if (isScrollH && last.cmdLine.startsWith('SCROLL_H|')) {
+        const d1 = parseInt(last.cmdLine.slice(9), 10) || 0;
+        const d2 = parseInt(cmdLine.slice(9), 10) || 0;
+        const sum = Math.max(-360, Math.min(360, d1 + d2));
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = `SCROLL_H|${sum}`;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
     }
     pcInputQueue.push({ cmdLine, timeoutMs: effTimeout, resolve });
     drainPcInputQueue();
@@ -573,12 +584,18 @@ function sendPcRemoteCmd(cmdLine, timeoutMs = 4000) {
   const isInput = typeof cmdLine === 'string' && (
     cmdLine.startsWith('EDIT|') ||
     cmdLine.startsWith('KEY|') ||
+    cmdLine.startsWith('KEY_DOWN|') ||
+    cmdLine.startsWith('KEY_UP|') ||
+    cmdLine === 'MOD_RESET' ||
     cmdLine.startsWith('TEXT|') ||
     cmdLine.startsWith('CLICK|') ||
     cmdLine.startsWith('TAP_ABS|') ||
+    cmdLine.startsWith('DOWN_ABS|') ||
+    cmdLine.startsWith('UP_ABS|') ||
     cmdLine.startsWith('MOVE_ABS|') ||
     cmdLine.startsWith('MOVE_REL|') ||
-    cmdLine.startsWith('SCROLL|')
+    cmdLine.startsWith('SCROLL|') ||
+    cmdLine.startsWith('SCROLL_H|')
   );
   if (isInput) return sendPcInputCmd(cmdLine, timeoutMs);
   return new Promise((resolve) => {
@@ -607,6 +624,14 @@ async function execPcRemoteInputObj(body) {
       out = await sendPcRemoteCmd(`TAP_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}|CHECK`, 2500);
       if (out && out.includes('|CARET')) caret = true;
     }
+  } else if (type === 'down_abs') {
+    const nx = Number(body.x), ny = Number(body.y);
+    const btn = String(body.btn || 'left');
+    if (isFinite(nx) && isFinite(ny)) out = await sendPcRemoteCmd(`DOWN_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}`, 2500);
+  } else if (type === 'up_abs') {
+    const nx = Number(body.x), ny = Number(body.y);
+    const btn = String(body.btn || 'left');
+    if (isFinite(nx) && isFinite(ny)) out = await sendPcRemoteCmd(`UP_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}`, 2500);
   } else if (type === 'move_rel') {
     const dx = Math.round(Number(body.dx) || 0);
     const dy = Math.round(Number(body.dy) || 0);
@@ -617,6 +642,17 @@ async function execPcRemoteInputObj(body) {
   } else if (type === 'scroll') {
     const delta = Math.round(Number(body.delta) || 0);
     out = await sendPcRemoteCmd(`SCROLL|${delta}`, 2500);
+  } else if (type === 'scroll_h') {
+    const delta = Math.round(Number(body.delta) || 0);
+    out = await sendPcRemoteCmd(`SCROLL_H|${delta}`, 2500);
+  } else if (type === 'key_down') {
+    const key = String(body.key || '');
+    if (key) out = await sendPcRemoteCmd('KEY_DOWN|' + sanitizePipeArg(key), 2500);
+  } else if (type === 'key_up') {
+    const key = String(body.key || '');
+    if (key) out = await sendPcRemoteCmd('KEY_UP|' + sanitizePipeArg(key), 2500);
+  } else if (type === 'mod_reset') {
+    out = await sendPcRemoteCmd('MOD_RESET', 1500);
   } else if (type === 'edit') {
     const bs = Math.max(0, Math.min(64, Math.round(Number(body.bs) || 0)));
     const txt = String(body.text || '');
@@ -6295,6 +6331,12 @@ server.on('upgrade', async (req, socket) => {
         if (!ln || ln === 'PING') continue;
         try {
           const obj = JSON.parse(ln);
+          if (obj && obj.type === 'ping') {
+            if (!ws.destroyed && !ws._closed) {
+              try { ws.write(JSON.stringify({ event: 'pong', ts: obj.ts || Date.now() }) + '\n'); } catch (_) {}
+            }
+            continue;
+          }
           execPcRemoteInputObj(obj).then((resObj) => {
             notifyActivePcStreamInput();
             if (resObj && resObj.caret && !ws.destroyed && !ws._closed) {
@@ -6305,7 +6347,9 @@ server.on('upgrade', async (req, socket) => {
       }
       if (lineBuf.length > 65536) lineBuf = '';
     });
-    ws.on('error', () => {});
+    const resetModsOnClose = () => { sendPcRemoteCmd('MOD_RESET', 1000).catch(() => {}); };
+    ws.on('close', resetModsOnClose);
+    ws.on('error', resetModsOnClose);
     return;
   }
 
@@ -6507,11 +6551,14 @@ server.on('upgrade', async (req, socket) => {
     let ffGen = 0;
     let h264Failed = false;
     let h264WaitingIdr = true;
+    let h264FlushTimer = null;
 
     const stopH264Proc = () => {
       ffGen++;
       ffKey = '';
       h264WaitingIdr = true;
+      clearTimeout(h264FlushTimer);
+      h264FlushTimer = null;
       if (ffProc) {
         const p = ffProc;
         ffProc = null;
@@ -6542,9 +6589,9 @@ server.on('upgrade', async (req, socket) => {
 
     const startH264Stream = async (cfg) => {
       const fps = Math.max(24, Math.min(60, parseInt(cfg.fps, 10) || 60));
-      const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 24));
-      const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4000));
-      const gop = Math.max(24, Math.min(45, parseInt(cfg.gop, 10) || Math.min(45, fps)));
+      const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 23));
+      const maxKbps = Math.max(600, Math.min(8000, parseInt(cfg.maxKbps, 10) || 4200));
+      const gop = Math.max(20, Math.min(60, parseInt(cfg.gop, 10) || Math.min(45, fps)));
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}`;
       if (ffProc && ffKey === nextKey) return;
 
@@ -6581,10 +6628,11 @@ server.on('upgrade', async (req, socket) => {
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', `ddagrab=framerate=${fps}:draw_mouse=1`,
+          '-fps_mode', 'cfr',
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
           '-zerolatency', '1', '-rc', 'vbr', '-cq', String(cq), '-b:v', '0',
-          '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(400, Math.round(maxKbps / 4))}k`,
-          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
+          '-maxrate', `${maxKbps}k`, '-bufsize', `${Math.max(300, Math.round(maxKbps / 5))}k`,
+          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1', '-aud', '1',
           '-flags', '+low_delay', '-fflags', 'nobuffer', '-flush_packets', '1',
           '-f', 'h264', 'pipe:1'
         ];
@@ -6660,7 +6708,8 @@ server.on('upgrade', async (req, socket) => {
         }
         if (nalType === 1) {
           const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-          if (qBytes > 256 * 1024) {
+          const maxQ = (maxKbps && maxKbps <= 2000) ? 192 * 1024 : 384 * 1024;
+          if (qBytes > maxQ) {
             h264WaitingIdr = true;
             return;
           }
@@ -6672,6 +6721,8 @@ server.on('upgrade', async (req, socket) => {
 
       const drainAnnexB = () => {
         if (closed || myGen !== ffGen) return;
+        clearTimeout(h264FlushTimer);
+        h264FlushTimer = null;
         let first = findStartCode(acc, 0);
         if (!first) {
           if (acc.length > 512 * 1024) acc = Buffer.alloc(0);
@@ -6682,7 +6733,23 @@ server.on('upgrade', async (req, socket) => {
           const cur = findStartCode(acc, 0);
           if (!cur) break;
           const next = findStartCode(acc, cur.scLen);
-          if (!next) break;
+          if (!next) {
+            const remType = acc.length > cur.scLen ? (acc[cur.scLen] & 0x1f) : 0;
+            if (remType === 1 || remType === 5) {
+              h264FlushTimer = setTimeout(() => {
+                if (closed || myGen !== ffGen || acc.length <= 4) return;
+                const c2 = findStartCode(acc, 0);
+                if (!c2) return;
+                const n2 = findStartCode(acc, c2.scLen);
+                if (!n2) {
+                  const tail = acc;
+                  acc = Buffer.alloc(0);
+                  emitNalUnit(tail, c2.scLen);
+                }
+              }, 2);
+            }
+            break;
+          }
           const nal = acc.subarray(0, next.idx);
           acc = acc.subarray(next.idx);
           emitNalUnit(nal, cur.scLen);
@@ -6801,6 +6868,19 @@ server.on('upgrade', async (req, socket) => {
             }
             continue;
           }
+          if (obj.type === 'ping') {
+            sendPacket(0x01, Buffer.from(JSON.stringify({ event: 'pong', ts: obj.ts || 0 }), 'utf8'));
+            continue;
+          }
+          if (obj.type === 'keyframe') {
+            if (streamCfg.active && useH264 && !h264Failed) {
+              ffKey = '';
+              startH264Stream(streamCfg);
+            } else {
+              kickPusher(true);
+            }
+            continue;
+          }
           if (obj.type === 'stream') {
             const nw = Math.max(360, Math.min(1920, parseInt(obj.w, 10) || 720));
             const nq = Math.max(25, Math.min(92, parseInt(obj.q, 10) || 36));
@@ -6808,7 +6888,17 @@ server.on('upgrade', async (req, socket) => {
             const sq = obj.settleQ ? Math.max(25, Math.min(92, parseInt(obj.settleQ, 10) || 72)) : 0;
             const nfps = Math.max(4, Math.min(60, parseInt(obj.fps, 10) || 24));
             const changed = (nw !== streamCfg.w || nq !== streamCfg.q || sw !== streamCfg.settleW || !streamCfg.active);
-            streamCfg = { active: obj.active !== false, w: nw, q: nq, settleW: sw, settleQ: sq, fps: nfps };
+            streamCfg = {
+              active: obj.active !== false,
+              w: nw,
+              q: nq,
+              settleW: sw,
+              settleQ: sq,
+              fps: nfps,
+              cq: obj.cq,
+              maxKbps: obj.maxKbps,
+              gop: obj.gop
+            };
             if (!streamCfg.active) {
               stopH264Proc();
               useH264 = false;
