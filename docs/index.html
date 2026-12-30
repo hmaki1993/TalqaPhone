@@ -55,6 +55,20 @@
       font-display: swap;
       src: url('./fonts/plex_ar_semibold.ttf') format('truetype');
     }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('./fonts/brand_regular.ttf') format('truetype');
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      font-style: normal;
+      font-weight: 800;
+      font-display: swap;
+      src: url('./fonts/brand_extrabold.ttf') format('truetype');
+    }
 
     :root {
       --bg: #07070A;
@@ -119,12 +133,21 @@
       text-decoration: none;
     }
 
-    .nav__logo {
-      height: 26px;
-      width: auto;
-      max-width: 220px;
-      object-fit: contain;
-      display: block;
+    .nav__wordmark {
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.045em;
+      line-height: 1;
+      color: #FAFAFA;
+      white-space: nowrap;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    .nav__wordmark .brand-sub {
+      font-weight: 400;
+      color: #A1A1AA;
     }
 
     .nav__actions {
@@ -198,15 +221,31 @@
     }
 
     .hero__title {
-      font-size: clamp(2rem, 6.8vw, 2.55rem);
+      font-size: clamp(2.45rem, 8.6vw, 3.25rem);
       font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.22;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
       background: linear-gradient(180deg, #FFFFFF 0%, #D4D4DC 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
+    }
+
+    .hero__title.is-en {
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      letter-spacing: -0.045em;
+      background: none;
+      -webkit-background-clip: initial;
+      background-clip: initial;
+      color: #FAFAFA;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    .hero__title .brand-sub {
+      font-weight: 400;
+      color: #A1A1AA;
     }
 
     .hero__sub {
@@ -430,7 +469,7 @@
   <nav class="nav" id="topbar">
     <div class="nav__inner">
       <a href="#top" class="nav__brand" aria-label="TalqaPhone">
-        <img src="./logo_talqaphone.png?v=2" alt="TalqaPhone" class="nav__logo" />
+        <span class="nav__wordmark">Talqa<span class="brand-sub">Phone</span></span>
       </a>
       <div class="nav__actions">
         <button type="button" id="lang-toggle" class="nav__lang" aria-label="Switch language">
@@ -444,17 +483,17 @@
           </svg>
           <span id="lang-label">عربي</span>
         </button>
-        <a id="nav-cta" class="nav__mini-cta" href="https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.13/TalqaPhone_Release.zip">Get</a>
+        <a id="nav-cta" class="nav__mini-cta" href="https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.15/TalqaPhone_Release.zip">Get</a>
       </div>
     </div>
   </nav>
 
   <main class="wrap" id="top">
     <section class="hero">
-      <h1 class="hero__title" id="hero-title">TalqaPhone</h1>
+      <h1 class="hero__title is-en" id="hero-title">Talqa<span class="brand-sub">Phone</span></h1>
       <p class="hero__sub" id="hero-sub">Link your Android phone and Windows PC over Wi-Fi — instant file transfer, live clipboard sync, storage cleaner, and smart media compressor.</p>
 
-      <a id="pc-cta" class="cta-capsule" href="https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.13/TalqaPhone_Release.zip">
+      <a id="pc-cta" class="cta-capsule" href="https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.15/TalqaPhone_Release.zip">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
           <polyline points="7 10 12 15 17 10"></polyline>
@@ -463,7 +502,7 @@
         <span id="pc-cta-label">Download for Windows</span>
       </a>
 
-      <p class="hero__meta" id="hero-meta">Version 2.15.13 · 100% Free · Ad-Free</p>
+      <p class="hero__meta" id="hero-meta">Version 2.15.15 · 100% Free · Ad-Free</p>
       <p id="ig-notice" class="inline-note"></p>
       <p id="ios-notice" class="inline-note"></p>
     </section>
@@ -488,8 +527,8 @@
 
   <script>
     (function () {
-      const DEFAULT_VER = '2.15.13';
-      const DEFAULT_PC_URL = 'https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.13/TalqaPhone_Release.zip';
+      const DEFAULT_VER = '2.15.15';
+      const DEFAULT_PC_URL = 'https://github.com/hmaki1993/TalqaPhone/releases/download/v2.15.15/TalqaPhone_Release.zip';
 
       let lang = 'en';
       let remoteManifest = null;
@@ -612,7 +651,14 @@
 
         document.getElementById('lang-label').textContent = c.toggle;
         document.getElementById('nav-cta').textContent = c.miniCta;
-        document.getElementById('hero-title').textContent = c.title;
+        const heroTitleEl = document.getElementById('hero-title');
+        if (lang === 'en') {
+          heroTitleEl.classList.add('is-en');
+          heroTitleEl.innerHTML = 'Talqa<span class="brand-sub">Phone</span>';
+        } else {
+          heroTitleEl.classList.remove('is-en');
+          heroTitleEl.textContent = c.title;
+        }
         document.getElementById('hero-sub').textContent = c.sub;
         document.getElementById('pc-cta-label').textContent = c.pcCta;
         document.getElementById('features-title').textContent = c.featuresTitle;
