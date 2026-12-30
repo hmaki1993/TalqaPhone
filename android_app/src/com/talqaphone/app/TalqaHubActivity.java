@@ -789,24 +789,15 @@ public class TalqaHubActivity extends Activity {
 
         // ─── Top Apple Obsidian Navigation Bar with 1-Tap Phone ⇄ PC Switcher ───
         topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.VERTICAL);
-        topBar.setPadding(dp(16), dp(10), dp(16), dp(8));
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(18), dp(12), dp(14), dp(10));
 
-        FrameLayout brandWrap = new FrameLayout(this);
-        ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 34);
-        brandLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams blLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(34), Gravity.CENTER);
-        brandWrap.addView(brandLogo, blLp);
-        LinearLayout.LayoutParams bwLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bwLp.bottomMargin = dp(8);
-        topBar.addView(brandWrap, bwLp);
-
-        LinearLayout topActionsRow = new LinearLayout(this);
-        topActionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        topActionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brandTv = new TextView(this);
+        TalqaTheme.applyBrandWordmark(this, brandTv, pal, 22f);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btLp.setMarginEnd(dp(8));
+        topBar.addView(brandTv, btLp);
 
         // Live Interactive Wi-Fi Status Pill (replaces static red dot, matches PC #connPill)
         wifiPill = new FrameLayout(this);
@@ -830,18 +821,17 @@ public class TalqaHubActivity extends Activity {
                 Toast.makeText(TalqaHubActivity.this, t("Refreshing connection...", "\u062c\u0627\u0631\u064a \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0627\u062a\u0635\u0627\u0644..."), Toast.LENGTH_SHORT).show();
             }
         });
-        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        topActionsRow.addView(wifiPill, wpLp);
+        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        wpLp.setMarginEnd(dp(8));
+        topBar.addView(wifiPill, wpLp);
         updateConnectionDot();
-
-        topActionsRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
         // Unified Top iOS Pull-Down Menu Pill (Phone | PC | Theme | Language)
         topMenuBtn = new LinearLayout(this);
         topMenuBtn.setOrientation(LinearLayout.HORIZONTAL);
         topMenuBtn.setGravity(Gravity.CENTER_VERTICAL);
-        topMenuBtn.setMinimumHeight(dp(36));
-        topMenuBtn.setPadding(dp(14), dp(7), dp(12), dp(7));
+        topMenuBtn.setMinimumHeight(dp(34));
+        topMenuBtn.setPadding(dp(12), dp(7), dp(10), dp(7));
         topMenuBtn.setBackground(TalqaTheme.ripple(TalqaTheme.surfacePill(this, pal, 99), pal.ripple));
 
         topMenuIco = new ImageView(this);
@@ -866,7 +856,7 @@ public class TalqaHubActivity extends Activity {
         });
         LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mpLp.setMarginEnd(dp(8));
-        topActionsRow.addView(topMenuBtn, mpLp);
+        topBar.addView(topMenuBtn, mpLp);
 
         ImageView settingsBtn = new ImageView(this);
         settingsBtn.setImageDrawable(TalqaTheme.icon(this, "settings", 18, pal.textStrong));
@@ -880,9 +870,8 @@ public class TalqaHubActivity extends Activity {
             }
         });
         settingsBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
-        topActionsRow.addView(settingsBtn);
+        topBar.addView(settingsBtn);
 
-        topBar.addView(topActionsRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         rootLayout.addView(topBar);
 
         // In-App Instant Update Card

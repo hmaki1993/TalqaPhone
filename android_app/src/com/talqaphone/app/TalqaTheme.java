@@ -418,12 +418,16 @@ public final class TalqaTheme {
         ss.setSpan(new BrandTypefaceSpan(sBrandBold), 0, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         ss.setSpan(new ForegroundColorSpan(pal.textStrong), 0, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         ss.setSpan(new BrandTypefaceSpan(sBrandReg), 5, 10, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ss.setSpan(new ForegroundColorSpan(pal.dark ? Color.parseColor("#A1A1AA") : Color.parseColor("#6B7280")),
+        ss.setSpan(new ForegroundColorSpan(pal.dark ? Color.parseColor("#A1A1AA") : Color.parseColor("#52525B")),
                 5, 10, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        tv.setTypeface(sBrandBold);
         tv.setText(ss);
         tv.setTextSize(sizeSp);
         tv.setIncludeFontPadding(false);
         tv.setSingleLine(true);
+        if (Build.VERSION.SDK_INT >= 17) {
+            tv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        }
         if (Build.VERSION.SDK_INT >= 21) {
             tv.setLetterSpacing(-0.045f);
         }

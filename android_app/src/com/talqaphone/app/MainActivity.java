@@ -395,8 +395,8 @@ public class MainActivity extends Activity {
 
         // Clean borderless header bar
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(asSettings ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        if (asSettings) header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hdrLp.bottomMargin = dp(18);
 
@@ -424,17 +424,11 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             header.addView(brand, bp);
         } else {
-            FrameLayout brandWrap = new FrameLayout(this);
-            ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 34);
-            brandLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            FrameLayout.LayoutParams blLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(34), Gravity.CENTER);
-            brandWrap.addView(brandLogo, blLp);
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bp.bottomMargin = dp(10);
-            header.addView(brandWrap, bp);
+            TextView brandTv = new TextView(this);
+            TalqaTheme.applyBrandWordmark(this, brandTv, pal, 23f);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            bp.setMarginEnd(dp(10));
+            header.addView(brandTv, bp);
         }
 
         statusPill = new LinearLayout(this);
@@ -458,14 +452,7 @@ public class MainActivity extends Activity {
         statusTxt.setTypeface(TalqaTheme.fontBold(MainActivity.this));
         statusPill.addView(statusTxt);
 
-        if (asSettings) {
-            header.addView(statusPill);
-        } else {
-            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            spLp.gravity = Gravity.END;
-            header.addView(statusPill, spLp);
-        }
+        header.addView(statusPill);
         root.addView(header, hdrLp);
 
         // Software Update Card (Borderless)
