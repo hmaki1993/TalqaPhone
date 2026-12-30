@@ -1481,10 +1481,9 @@ public class RemotePcActivity extends Activity {
             float aspect = (h264VideoW > 0 && h264VideoH > 0)
                     ? ((float) h264VideoH / (float) h264VideoW)
                     : (900f / 1440f);
-            int targetH = Math.round(colW * aspect * 1.32f);
-            int minH = Math.round(fullH * 0.56f);
-            int maxH = Math.round(fullH * 0.66f);
-            targetH = Math.max(dp(200), Math.min(maxH, Math.max(minH, targetH)));
+            int targetH = Math.max(Math.round(colW * aspect * 1.35f), Math.round(fullH * 0.54f));
+            int maxH = Math.round(fullH * 0.60f);
+            targetH = Math.max(dp(200), Math.min(maxH, targetH));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, targetH, 0f);
             lp.setMargins(0, 0, 0, 0);
@@ -1557,6 +1556,11 @@ public class RemotePcActivity extends Activity {
                     wlp.rightMargin = wantRm;
                     scrollWheelBar.setLayoutParams(wlp);
                 }
+                scrollWheelBar.post(new Runnable() {
+                    @Override public void run() {
+                        if (scrollWheelBar != null) scrollWheelBar.clampCurrentPosition();
+                    }
+                });
             }
         }
         if (openAppsOverlay != null && openAppsOverlay.isOpen() && (activeTab != TAB_SCREEN || (keyboardOpen && isLandscape))) {
@@ -5398,6 +5402,9 @@ public class RemotePcActivity extends Activity {
             accY = 0f;
             hapticAcc = 0f;
             setVisibility(View.VISIBLE);
+            post(new Runnable() {
+                @Override public void run() { clampCurrentPosition(); }
+            });
             setAlpha(0f);
             setScaleX(0.85f);
             setScaleY(0.85f);
@@ -5424,7 +5431,7 @@ public class RemotePcActivity extends Activity {
             setTranslationY(sp.getFloat("scroll_bar_ty", 0f));
         }
 
-        private void saveAndClampPosition() {
+        void clampCurrentPosition() {
             View parent = (View) getParent();
             if (parent != null && parent.getWidth() > 0 && parent.getHeight() > 0 && getWidth() > 0 && getHeight() > 0) {
                 float minTx = -getLeft() + dp(4);
@@ -5436,6 +5443,10 @@ public class RemotePcActivity extends Activity {
                 setTranslationX(cx);
                 setTranslationY(cy);
             }
+        }
+
+        private void saveAndClampPosition() {
+            clampCurrentPosition();
             getSharedPreferences("talqa_phone", MODE_PRIVATE).edit()
                     .putFloat("scroll_bar_tx", getTranslationX())
                     .putFloat("scroll_bar_ty", getTranslationY())
@@ -6278,13 +6289,29 @@ public class RemotePcActivity extends Activity {
                 panY = Math.max(-maxY, Math.min(maxY, panY));
                 return;
             }
+            if (zoom <= 1.01f) { panX = 0f; panY = 0f; return; }
             float scaledW = baseRect.width() * zoom;
             float scaledH = baseRect.height() * zoom;
-            float maxX = Math.max(0f, (scaledW - vw) * 0.5f + Math.max(0f, baseRect.left));
-            float maxY = Math.max(0f, (scaledH - vh) * 0.5f + Math.max(0f, baseRect.top));
-            if (zoom <= 1.01f) { panX = 0f; panY = 0f; return; }
-            panX = Math.max(-maxX, Math.min(maxX, panX));
-            panY = Math.max(-maxY, Math.min(maxY, panY));
+            float cx0 = baseRect.centerX();
+            float cy0 = baseRect.centerY();
+            if (scaledW <= vw) {
+                panX = (vw * 0.5f) - cx0;
+            } else {
+                float minPx = vw - scaledW * 0.5f - cx0;
+                float maxPx = scaledW * 0.5f - cx0;
+                panX = Math.max(minPx, Math.min(maxPx, panX));
+            }
+            if (scaledH <= vh) {
+                if (!isLandscape && !kbFocused) {
+                    panY = scaledH * 0.5f - cy0;
+                } else {
+                    panY = (vh * 0.5f) - cy0;
+                }
+            } else {
+                float minPy = vh - scaledH * 0.5f - cy0;
+                float maxPy = scaledH * 0.5f - cy0;
+                panY = Math.max(minPy, Math.min(maxPy, panY));
+            }
         }
 
         private float[] viewToNormalized(float vx, float vy) {
@@ -6351,13 +6378,20 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
 
-            float baseFit = Math.min(vw / bw, vh / bh);
-            float scale = (!isLandscape && !kbFocused)
-                    ? Math.min(vh / bh, baseFit * 1.28f)
-                    : baseFit;
-            float dw = bw * scale, dh = bh * scale;
-            float l = (isLandscape && !kbFocused) ? 0f : (vw - dw) * 0.5f;
-            float tTop = (vh - dh) * 0.5f;
+            float dw, dh, l, tTop;
+            if (!isLandscape && !kbFocused) {
+                dw = vw;
+                float natDh = vw * (bh / bw);
+                dh = Math.min(vh, natDh * 1.24f);
+                l = 0f;
+                tTop = 0f;
+            } else {
+                float baseFit = Math.min(vw / bw, vh / bh);
+                dw = bw * baseFit;
+                dh = bh * baseFit;
+                l = (isLandscape && !kbFocused) ? 0f : (vw - dw) * 0.5f;
+                tTop = (vh - dh) * 0.5f;
+            }
             baseRect.set(l, tTop, l + dw, tTop + dh);
 
             if (kbFocused) {

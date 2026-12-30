@@ -1237,17 +1237,19 @@ public class TalqaHubData {
             SharedPreferences prefs = ctx.getSharedPreferences("talqa_phone", Context.MODE_PRIVATE);
             String token = prefs.getString("token", "");
             String[] cands = getPcCandidates(ctx);
-            boolean likelyCloud = cands.length > 0 && cands[0] != null && cands[0].startsWith("https://");
-            File sendFile = likelyCloud ? SmartMediaCompressor.prepareFastCloudCopy(ctx, localFile) : localFile;
-            boolean isTempCloudCopy = (sendFile != null && sendFile != localFile);
-            if (sendFile == null || !sendFile.exists()) sendFile = localFile;
-            long len = sendFile.length();
+            File cloudCopy = null;
             try {
                 for (String base : cands) {
                     if (base == null || base.isEmpty()) continue;
+                    boolean isRem = base.startsWith("https://");
+                    File sendFile = localFile;
+                    if (isRem) {
+                        if (cloudCopy == null) cloudCopy = SmartMediaCompressor.prepareFastCloudCopy(ctx, localFile);
+                        sendFile = (cloudCopy != null && cloudCopy.exists()) ? cloudCopy : localFile;
+                    }
+                    long len = sendFile.length();
                     java.net.HttpURLConnection conn = null;
                     try {
-                        boolean isRem = base.startsWith("https://");
                         conn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
                         conn.setRequestMethod("POST");
                         conn.setDoOutput(true);
@@ -1275,14 +1277,15 @@ public class TalqaHubData {
                         if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
                     }
                 }
-                if (len <= 16L * 1024L * 1024L) {
-                    byte[] data = readFileBytes(sendFile);
+                File fallbackFile = (cloudCopy != null && cloudCopy.exists()) ? cloudCopy : localFile;
+                if (fallbackFile.length() <= 16L * 1024L * 1024L) {
+                    byte[] data = readFileBytes(fallbackFile);
                     return uploadBytesToPc(ctx, data, finalName, targetPcDir);
                 }
                 return false;
             } finally {
-                if (isTempCloudCopy) {
-                    try { sendFile.delete(); } catch (Exception ignored) {}
+                if (cloudCopy != null && cloudCopy != localFile) {
+                    try { cloudCopy.delete(); } catch (Exception ignored) {}
                 }
             }
         } catch (Exception e) {

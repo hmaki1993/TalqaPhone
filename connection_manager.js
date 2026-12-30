@@ -816,7 +816,8 @@ function createConnectionManager(opts) {
   async function companionDownloadParallel(remotePath, localDst, onProgress, skipTunnel, streams = 3) {
     const fastFlag = (!skipTunnel && activeChannel === 'remote-cloud' && /\.(jpe?g|png|webp|mp4)$/i.test(remotePath)) ? '&fast=1' : '';
     const encodedPath = `/file?path=${encodeURIComponent(remotePath)}${fastFlag}`;
-    const headInfo = makePhoneHttpOptions(encodedPath, 'HEAD', {}, 8000, skipTunnel);
+    const headTimeout = fastFlag ? (/\.mp4$/i.test(remotePath) ? 120000 : 25000) : 8000;
+    const headInfo = makePhoneHttpOptions(encodedPath, 'HEAD', {}, headTimeout, skipTunnel);
     const headRes = await rawHttpReq(headInfo.opts);
     if (!headRes.ok || !headRes.headers) return { supported: false, ok: false };
     const total = parseInt(headRes.headers['content-length'] || '0', 10) || 0;

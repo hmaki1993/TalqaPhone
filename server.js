@@ -6673,7 +6673,6 @@ server.on('upgrade', async (req, socket) => {
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', ddaSrc,
           '-fps_mode', 'vfr',
-          ...(outW < sw ? ['-vf', `scale_cuda=${outW}:${outH}`] : []),
           '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-dpb_size', '1', '-rc-lookahead', '0',
           '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
@@ -6732,7 +6731,9 @@ server.on('upgrade', async (req, socket) => {
 
       ffKey = nextKey;
       h264WaitingIdr = true;
-      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: outW, h: outH, fps } }), 'utf8'));
+      const pktW = (ffInfo.hasDda && ffInfo.hasNvenc) ? sw : outW;
+      const pktH = (ffInfo.hasDda && ffInfo.hasNvenc) ? sh : outH;
+      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: pktW, h: pktH, fps } }), 'utf8'));
 
       const proc = spawn(ffInfo.exe, args, {
         cwd: ffInfo.cwd,

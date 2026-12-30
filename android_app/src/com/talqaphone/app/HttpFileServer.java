@@ -2470,6 +2470,15 @@ public class HttpFileServer {
             boolean isPhoto = (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) && sz > 450L * 1024L;
             boolean isMp4 = low.endsWith(".mp4") && sz > 3L * 1024L * 1024L;
             if (!isPhoto && !isMp4) return orig;
+            long now = System.currentTimeMillis();
+            File[] stale = ctx.getCacheDir().listFiles();
+            if (stale != null) {
+                for (File sf : stale) {
+                    if (sf != null && sf.getName().startsWith("cloud_pull_") && (now - sf.lastModified()) >= 900_000L) {
+                        try { sf.delete(); } catch (Exception ignored) {}
+                    }
+                }
+            }
             String ext = isMp4 ? ".mp4" : ".jpg";
             File cacheFile = new File(ctx.getCacheDir(), "cloud_pull_" + hashThumbKey(orig.getAbsolutePath() + "|" + orig.lastModified()) + ext);
             if (cacheFile.exists() && cacheFile.length() > 8192L && (System.currentTimeMillis() - cacheFile.lastModified()) < 900_000L) {
