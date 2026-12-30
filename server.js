@@ -2055,16 +2055,21 @@ async function handleHttpRequest(req, res) {
     const local = isLocalRequest(req);
     const verInfo = getVersionInfo();
     let apkVer = 2;
+    let remoteApkUrl = 'https://github.com/hmaki1993/TalqaPhone/releases/latest/download/TalqaPhone.apk';
     try {
       const vj = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8').replace(/^\uFEFF/, ''));
       apkVer = Number(vj.versionCode || vj.apkVersion || 2);
+      if (vj && typeof vj.downloadUrl === 'string' && vj.downloadUrl.startsWith('https://')) {
+        remoteApkUrl = vj.downloadUrl;
+      }
     } catch (_) {}
     const out = {
       ok: true,
       pcIp,
       pcName: pcDisplayName,
       port: PORT,
-      apkUrl: `http://${pcIp}:${PORT}/download/TalqaPhone.apk`,
+      apkUrl: remoteApkUrl,
+      lanApkUrl: `http://${pcIp}:${PORT}/download/TalqaPhone.apk`,
       apkVersion: apkVer,
       appVersion: verInfo.version,
       paired: !!conn.isCompanionAlive(),

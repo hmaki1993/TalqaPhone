@@ -6750,7 +6750,7 @@
       </div>
 
       <div class="qr-card-wrap" id="qrCardWrap">
-        <div id="qrBox" style="width:152px;height:152px;display:flex;align-items:center;justify-content:center;"></div>
+        <div id="qrBox" style="width:172px;height:172px;display:flex;align-items:center;justify-content:center;"></div>
       </div>
 
       <div id="pairStatusPill" style="display:inline-flex;align-items:center;gap:7px;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.10);">
@@ -6758,6 +6758,7 @@
         <span id="qrStatusText" style="font-size:12px;font-weight:600;color:var(--subtle);"></span>
       </div>
 
+      <button class="icon-btn" id="btnToggleDlQrSource" style="display:none;padding:5px 12px;font-size:11.5px;border-radius:999px;" onclick="toggleDownloadQrSource()"></button>
       <button class="pair-outline-cta" id="btnNextStepConnect" style="display:none;" onclick="setQrTab('connect')"></button>
       <button class="icon-btn" id="btnInstallUsb" style="display:none;width:100%;justify-content:center;padding:8px 14px;font-size:12px;background:var(--pill-bg);border-radius:12px;" onclick="installPhoneAppUsb()" data-i18n="installUsbBtn">تثبيت تلقائي بكابل USB</button>
 
@@ -14004,8 +14005,14 @@
         qr.make();
         qrBox.innerHTML = qr.createSvgTag({ scalable: true, margin: 0 });
         const svg = qrBox.querySelector('svg');
-        if (svg) { svg.style.width = '148px'; svg.style.height = '148px'; svg.style.display = 'block'; }
+        if (svg) { svg.style.width = '168px'; svg.style.height = '168px'; svg.style.display = 'block'; }
       }
+    }
+
+    let downloadQrMode = 'https';
+    function toggleDownloadQrSource() {
+      downloadQrMode = downloadQrMode === 'https' ? 'lan' : 'https';
+      setQrTab('download', true);
     }
 
     let _qrSwapTimer = null;
@@ -14032,6 +14039,7 @@
       const desc = document.getElementById('pairDescBox');
       const st = document.getElementById('qrStatusText');
       const usbBtn = document.getElementById('btnInstallUsb');
+      const dlToggleBtn = document.getElementById('btnToggleDlQrSource');
       const nextBtn = document.getElementById('btnNextStepConnect');
       const qrWrap = document.getElementById('qrCardWrap');
       tConn.classList.toggle('filter-active', tab === 'connect');
@@ -14041,20 +14049,30 @@
 
       const applyTabContent = () => {
         if (tab === 'download') {
-          desc.textContent = L('وجّه كاميرا موبايلك على الكود لتحميل تطبيق TalqaPhone فوراً عبر الواي فاي', 'Point your phone camera at the code to download TalqaPhone over Wi-Fi');
-          renderQrIntoBox(cachedQrInfo.apkUrl);
-          st.textContent = L('جاهز للتحميل على نفس شبكة الواي فاي', 'Ready on local Wi-Fi · No cable needed');
+          desc.textContent = L('صوّر الكود بكاميرا موبايلك لتحميل وتثبيت تطبيق TalqaPhone (APK) مباشرة', 'Scan with your phone camera to download & install the TalqaPhone Android app');
+          const dlUrl = (downloadQrMode === 'lan' && cachedQrInfo.lanApkUrl) ? cachedQrInfo.lanApkUrl : cachedQrInfo.apkUrl;
+          renderQrIntoBox(dlUrl);
+          st.textContent = downloadQrMode === 'lan'
+            ? L('تحميل محلي سريع على نفس شبكة الواي فاي', 'Fast local Wi-Fi download · No internet needed')
+            : L('تحميل مباشر آمن (يعمل على الواي فاي أو بيانات الهاتف)', 'Direct HTTPS download · Works on Wi-Fi or 4G/5G');
+          if (dlToggleBtn) {
+            dlToggleBtn.style.display = cachedQrInfo.lanApkUrl ? 'inline-flex' : 'none';
+            dlToggleBtn.textContent = downloadQrMode === 'lan'
+              ? L('التبديل للتحميل المباشر (HTTPS)', 'Switch to Direct HTTPS Download')
+              : L('بدون نت؟ استخدم رابط الواي فاي المحلي', 'Offline? Use Local Wi-Fi Link');
+          }
           if (nextBtn) {
             nextBtn.style.display = 'block';
-            nextBtn.textContent = L('ثبّت التطبيق؟ انتقل للخطوة 2 ←', 'Installed? Go to Step 2 →');
+            nextBtn.textContent = L('حمّلت وثبّت التطبيق؟ ← الخطوة 2: ربط الموبايل', 'Installed the app? → Step 2: Connect Phone');
           }
           usbBtn.style.display = 'inline-flex';
         } else {
-          desc.textContent = L('افتح تطبيق TalqaPhone على موبايلك واضغط Scan QR Code وامسح الكود', 'Open TalqaPhone on your phone, tap Scan QR Code, and scan below');
+          desc.textContent = L('افتح تطبيق TalqaPhone على موبايلك واضغط Scan QR Code وامسح الكود للربط المباشر', 'Open TalqaPhone on your phone, tap Scan QR Code, and scan below to connect directly');
           renderQrIntoBox(cachedQrInfo.qrText);
           st.textContent = cachedQrInfo.paired
             ? L(`متصل حالياً: ${cachedQrInfo.phoneName}`, `Connected: ${cachedQrInfo.phoneName}`)
             : L('في انتظار مسح الكود من الموبايل...', 'Waiting for phone scan...');
+          if (dlToggleBtn) dlToggleBtn.style.display = 'none';
           if (nextBtn) nextBtn.style.display = 'none';
           usbBtn.style.display = 'none';
         }
@@ -14121,6 +14139,7 @@
     }
 
     async function openPairModal(startTab, locked) {
+      const wasConnectedOnOpen = isPhoneConnectedNow;
       pairModalLocked = !!locked;
       const closeBtn = document.getElementById('pairCloseBtn');
       if (closeBtn) closeBtn.style.display = pairModalLocked ? 'none' : 'inline-flex';
@@ -14151,7 +14170,7 @@
           try {
             const st = await (await fetch('/api/status')).json();
             const newlyPaired = st.connected && st.mode === 'companion' && activeQrTab === 'connect' && (st.pairCount || 0) > startPairCount;
-            const autoReconnected = st.connected && pairModalLocked;
+            const autoReconnected = st.connected && !wasConnectedOnOpen;
             if (newlyPaired || autoReconnected) {
               clearInterval(qrPollTimer);
               pairModalLocked = false;
@@ -18405,9 +18424,19 @@
     }
 
     refreshStatus().then(() => {
-      // First-run LOCKED Welcome & QR Onboarding ONLY if no phone is paired yet
       const hasSavedIp = !!(document.getElementById('ipInput') && document.getElementById('ipInput').value.trim());
-      if (!isPhoneConnectedNow && !hasSavedIp) openPairModal('download', true);
+      const alreadyOnboarded = localStorage.getItem('talqaOnboarded') === '1';
+      if (!isPhoneConnectedNow && !hasSavedIp && !alreadyOnboarded) {
+        // First-time launch with no phone paired: immediately show Step 1 (Download APK QR) -> Step 2 (Connect QR)
+        openPairModal('download', false);
+      } else if (!isPhoneConnectedNow) {
+        // Give returning user's phone 1.5s to auto-reconnect before showing Step 2 (Connect QR)
+        setTimeout(() => {
+          if (!isPhoneConnectedNow && !document.getElementById('pairModal').classList.contains('show')) {
+            openPairModal('connect', false);
+          }
+        }, 1500);
+      }
     }).catch(() => {});
     let _liveSyncInFlight = false;
     let _lastTickSig = '';
