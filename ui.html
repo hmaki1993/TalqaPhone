@@ -127,28 +127,31 @@
     /* Crisp Light Mode Framing & High-Contrast Icons across the entire PC app */
     html[data-theme="light"] .ico { stroke-width: 2.1; }
     html[data-theme="light"] .sidebar {
-      background: #fbfcfe;
-      border-inline-end: 1px solid rgba(15, 23, 42, 0.14);
-      box-shadow: 2px 0 12px rgba(15, 23, 42, 0.04);
+      background: rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(24px) saturate(125%);
+      -webkit-backdrop-filter: blur(24px) saturate(125%);
+      border: none;
+      box-shadow: none;
     }
     html[data-theme="light"] .topbar {
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(16px);
-      border-bottom: 1px solid rgba(15, 23, 42, 0.14);
+      background: rgba(255, 255, 255, 0.24);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.06);
     }
     html[data-theme="light"] .pref-btn,
     html[data-theme="light"] .action-btn.btn-usb,
     html[data-theme="light"] .dev-ctrl-btn {
-      background: #edf0f6;
-      border: 1px solid rgba(15, 23, 42, 0.17);
+      background: rgba(255, 255, 255, 0.26);
+      border: 1px solid rgba(15, 23, 42, 0.07);
       color: #0f172a;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
     }
     html[data-theme="light"] .pref-btn:hover,
     html[data-theme="light"] .action-btn.btn-usb:hover,
     html[data-theme="light"] .dev-ctrl-btn:hover {
-      background: #e1e6f0;
-      border-color: rgba(15, 23, 42, 0.28);
+      background: rgba(255, 255, 255, 0.52);
+      border-color: rgba(15, 23, 42, 0.14);
       color: #020617;
     }
     html[data-theme="light"] .nav-item { color: #27272a; }
@@ -156,15 +159,17 @@
     html[data-theme="light"] .nav-item:hover { color: #09090b; }
     html[data-theme="light"] .nav-item:hover .ico { color: #09090b; }
     html[data-theme="light"] .nav-active-pill {
-      background: rgba(217, 4, 22, 0.09);
-      border: 1px solid rgba(217, 4, 22, 0.18);
-      box-shadow: none;
+      background: rgba(15, 23, 42, 0.055);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.40);
     }
-    html[data-theme="light"] .nav-active-pill::before { background: #d90416; opacity: 1; }
+    html[data-theme="light"] .nav-active-pill::before { background: #18181b; opacity: 0.85; }
     html[data-theme="light"] .device-card {
-      background: #f8fafc;
-      border: 1px solid rgba(15, 23, 42, 0.11);
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(15, 23, 42, 0.065);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.50);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
     }
     html[data-theme="light"] .pill {
       background: #ebeff5;
@@ -337,6 +342,9 @@
       font-size: 13px;
       font-weight: 500;
     }
+    html[data-theme="light"] body {
+      background: var(--bg);
+    }
     .ico {
       width: 16px;
       height: 16px;
@@ -352,13 +360,19 @@
     .ico-sm { width: 14px; height: 14px; }
     .ico-lg { width: 18px; height: 18px; }
 
-    /* Sidebar — Seamless, Borderless, Bold Typography */
+    /* Sidebar — Seamless Borderless Transparent Glass Panel */
     .sidebar {
       width: 248px;
       flex-shrink: 0;
       min-height: 0;
       overflow-y: auto;
-      background: var(--sidebar-bg);
+      margin: 0;
+      border-radius: 0;
+      background: rgba(255, 255, 255, 0.010);
+      backdrop-filter: blur(24px) saturate(125%);
+      -webkit-backdrop-filter: blur(24px) saturate(125%);
+      border: none;
+      box-shadow: none;
       padding: 16px 14px 16px;
       display: flex;
       flex-direction: column;
@@ -425,8 +439,9 @@
       gap: 6px;
     }
     .pref-btn {
-      background: var(--pill-bg);
-      border: none;
+      background: rgba(255, 255, 255, 0.022);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
       color: var(--subtle);
       padding: 7px 10px;
       border-radius: 10px;
@@ -437,10 +452,11 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: background 0.14s, color 0.14s;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
     }
     .pref-btn:hover {
-      background: var(--hover-bg);
+      background: rgba(255, 255, 255, 0.09);
+      border-color: rgba(255, 255, 255, 0.13);
       color: var(--text-strong);
     }
     .pill {
@@ -566,11 +582,14 @@
       opacity: 0.88;
     }
     .btn-usb {
-      background: var(--pill-bg);
+      background: rgba(255, 255, 255, 0.022);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
       color: var(--text);
     }
     .btn-usb:hover {
-      background: var(--hover-bg);
+      background: rgba(255, 255, 255, 0.09);
+      border-color: rgba(255, 255, 255, 0.13);
       color: var(--text-strong);
     }
 
@@ -593,15 +612,16 @@
     }
     .nav-hover-pill {
       z-index: 0;
-      background: var(--hover-bg);
+      background: rgba(255, 255, 255, 0.045);
       opacity: 0;
       transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
     }
     .nav-hover-pill.show { opacity: 1; }
     .nav-active-pill {
       z-index: 1;
-      background: var(--accent-bg);
-      box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
       opacity: 0;
       transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
     }
@@ -645,16 +665,20 @@
     }
     .nav-item.active .ico { color: var(--accent); stroke-width: 2.1; transform: scale(1.06); }
 
-    /* Sleek iOS Device & Storage Card in Sidebar */
+    /* Sleek Plain Glass Device & Storage Card in Sidebar */
     .device-card {
       margin-top: 12px;
       padding: 12px 13px;
-      border-radius: 14px;
-      background: var(--card-bg);
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.016);
+      border: 1px solid rgba(255, 255, 255, 0.055);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       display: none;
       flex-direction: column;
       gap: 8px;
-      transition: background 0.16s ease;
+      transition: background 0.16s ease, border-color 0.16s ease;
     }
     .device-card.show { display: flex; }
     .device-top {
@@ -3287,7 +3311,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 14px;
-      background: var(--bg);
+      background: transparent;
       flex-shrink: 0;
     }
     .path-wrap {
@@ -5750,15 +5774,16 @@
     .dev-ctrl-btn {
       height: 29px;
       border-radius: 9px;
-      border: none;
-      background: var(--pill-bg);
+      border: 1px solid rgba(255, 255, 255, 0.045);
+      background: rgba(255, 255, 255, 0.022);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
       color: var(--text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       position: relative;
-      transition: background 0.14s, color 0.14s, transform 0.14s;
+      transition: background 0.14s, color 0.14s, transform 0.14s, border-color 0.14s;
     }
     .dev-ctrl-btn:hover { background: var(--hover-bg); color: var(--text-strong); transform: translateY(-1px); }
     .dev-ctrl-btn:active { transform: scale(0.93); }
