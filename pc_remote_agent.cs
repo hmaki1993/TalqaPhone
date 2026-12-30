@@ -402,7 +402,7 @@ class PcRemoteAgent
             if (checkCaret && kind == "left")
             {
                 Thread.Sleep(45);
-                bool hasCaret = CheckEditableCaretAfterClick();
+                bool hasCaret = CheckEditableCaretAfterClick(x, y);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
             return "OK";
@@ -535,7 +535,10 @@ class PcRemoteAgent
             if (checkCaret && kind == "left")
             {
                 Thread.Sleep(45);
-                bool hasCaret = CheckEditableCaretAfterClick();
+                POINT curPt;
+                int cx = -1, cy = -1;
+                if (GetCursorPos(out curPt)) { cx = curPt.X; cy = curPt.Y; }
+                bool hasCaret = CheckEditableCaretAfterClick(cx, cy);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
             return "OK";
@@ -1360,24 +1363,34 @@ class PcRemoteAgent
         return false;
     }
 
-    static bool HasTextCaret()
+    static bool HasTextCaretAt(int clickX, int clickY)
     {
         try
         {
             GUITHREADINFO gti = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
             if (GetGUIThreadInfo(0, ref gti))
             {
-                if (gti.hwndCaret != IntPtr.Zero && ((gti.rcCaret.Right - gti.rcCaret.Left) > 0 || (gti.rcCaret.Bottom - gti.rcCaret.Top) > 0)) return true;
-                if (gti.hwndCaret != IntPtr.Zero && (gti.flags & 0x00000001) != 0) return true;
+                bool hasCaret = (gti.hwndCaret != IntPtr.Zero && ((gti.rcCaret.Right - gti.rcCaret.Left) > 0 || (gti.rcCaret.Bottom - gti.rcCaret.Top) > 0))
+                    || (gti.hwndCaret != IntPtr.Zero && (gti.flags & 0x00000001) != 0);
+                if (!hasCaret) return false;
+                if (clickX >= 0 && clickY >= 0)
+                {
+                    RECT cr;
+                    if (GetWindowRect(gti.hwndCaret, out cr))
+                    {
+                        if (clickX < cr.Left - 24 || clickX > cr.Right + 24 || clickY < cr.Top - 24 || clickY > cr.Bottom + 24)
+                            return false;
+                    }
+                }
+                return true;
             }
         }
         catch { }
         return false;
     }
 
-    static bool CheckEditableCaretAfterClick()
+    static bool CheckEditableCaretAfterClick(int clickX, int clickY)
     {
-        if (HasTextCaret()) return true;
         int uiaResult = 0; // 1 = editable, -1 = definitely not editable, 0 = unknown
         try
         {
@@ -1389,6 +1402,18 @@ class PcRemoteAgent
                     var el = System.Windows.Automation.AutomationElement.FocusedElement;
                     if (el != null)
                     {
+                        if (clickX >= 0 && clickY >= 0)
+                        {
+                            var rect = el.Current.BoundingRectangle;
+                            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0)
+                            {
+                                if (clickX < rect.Left - 18 || clickX > rect.Right + 18 || clickY < rect.Top - 18 || clickY > rect.Bottom + 18)
+                                {
+                                    uiaResult = -1;
+                                    return;
+                                }
+                            }
+                        }
                         var ct = el.Current.ControlType;
                         if (ct == System.Windows.Automation.ControlType.Edit)
                         {
@@ -1483,7 +1508,7 @@ class PcRemoteAgent
         catch { }
         if (uiaResult == 1) return true;
         if (uiaResult == -1) return false;
-        return IsTextCursorActive();
+        return IsTextCursorActive() && HasTextCaretAt(clickX, clickY);
     }
 
     static void SendUnicodeText(string text)

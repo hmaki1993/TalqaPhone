@@ -6911,7 +6911,7 @@ server.on('upgrade', async (req, socket) => {
       } catch (_) {}
       if (closed || !streamCfg.active || !useH264 || myGen !== ffGen) return;
 
-      const useScale = (maxKbps <= 2400 && reqW >= 720 && reqW < sw);
+      const useScale = (maxKbps <= 1200 && reqW >= 720 && reqW < Math.round(sw * 0.85));
       const outW = useScale ? (reqW & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
 
@@ -6923,7 +6923,7 @@ server.on('upgrade', async (req, socket) => {
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
         const qmax = Math.min(34, cq + 5);
-        const bufKbps = Math.max(350, Math.round(maxKbps / 4));
+        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(350, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', ddaSrc,
@@ -6939,7 +6939,7 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = Math.max(320, Math.round(maxKbps / 4));
+        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(320, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'lavfi', '-i', ddaSrc,
@@ -6952,7 +6952,7 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
-        const bufKbps = Math.max(320, Math.round(maxKbps / 4));
+        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(320, Math.round(maxKbps / 4));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
@@ -7089,7 +7089,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 1500) ? 160 * 1024 : 320 * 1024;
+            const maxQ = (maxKbps && maxKbps <= 3000) ? 40 * 1024 : 260 * 1024;
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
