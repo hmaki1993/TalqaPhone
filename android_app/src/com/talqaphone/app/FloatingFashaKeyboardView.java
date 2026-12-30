@@ -155,7 +155,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         cardRoot = new LinearLayout(ctx);
         cardRoot.setOrientation(LinearLayout.VERTICAL);
-        cardRoot.setPadding(dp(6), dp(6), dp(6), dp(8));
+        cardRoot.setPadding(dp(6), dp(6), dp(6), dp(10));
+        cardRoot.setClickable(true);
         cardRoot.setClipChildren(false);
         cardRoot.setClipToPadding(false);
         if (Build.VERSION.SDK_INT >= 21) cardRoot.setElevation(dp(22));
@@ -312,7 +313,27 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (mouseGhosted) return false;
-        return super.dispatchTouchEvent(ev);
+        super.dispatchTouchEvent(ev);
+        return true;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        return !mouseGhosted;
+    }
+
+    public boolean isMouseGhosted() {
+        return mouseGhosted;
+    }
+
+    public boolean isPointNearKeyboard(float rawX, float rawY, float marginDp) {
+        if (getVisibility() != VISIBLE) return false;
+        int[] loc = new int[2];
+        getLocationOnScreen(loc);
+        float m = dpF(marginDp);
+        float botExtra = dpF(marginDp + 8f);
+        return rawX >= loc[0] - m && rawX <= loc[0] + getWidth() + m
+                && rawY >= loc[1] - m && rawY <= loc[1] + getHeight() + botExtra;
     }
 
     public void beginMouseGhost() {
@@ -1198,7 +1219,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             int rowCount = rows.length;
             boolean hasNum = rowCount == 5 && ("1".equals(rows[0][0]) || "١".equals(rows[0][0]));
-            float topM = 3f * d, botM = 3f * d;
+            float topM = 3f * d, botM = 9f * d;
             float availH = Math.max(60f, h - topM - botM - (rowCount - 1) * gapY);
             float numWeight = hasNum ? 0.94f : 1.0f;
             float totWeight = hasNum ? (rowCount - 1) + numWeight : rowCount;
@@ -1741,10 +1762,29 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         }
 
         private KeyCell findCell(float x, float y) {
+            float d = getResources().getDisplayMetrics().density;
             for (KeyCell c : cells) {
                 if (c.rect.contains(x, y)) return c;
             }
-            return null;
+            if (spaceCell != null
+                    && x >= spaceCell.rect.left - 6f * d && x <= spaceCell.rect.right + 6f * d
+                    && y >= spaceCell.rect.top - 4f * d && y <= spaceCell.rect.bottom + 14f * d) {
+                return spaceCell;
+            }
+            KeyCell nearest = null;
+            float bestDistSq = (9f * d) * (9f * d);
+            for (KeyCell c : cells) {
+                float cx = Math.max(c.rect.left, Math.min(x, c.rect.right));
+                float cy = Math.max(c.rect.top, Math.min(y, c.rect.bottom));
+                float dx = x - cx;
+                float dy = y - cy;
+                float distSq = dx * dx + dy * dy;
+                if (distSq < bestDistSq) {
+                    bestDistSq = distSq;
+                    nearest = c;
+                }
+            }
+            return nearest;
         }
     }
 

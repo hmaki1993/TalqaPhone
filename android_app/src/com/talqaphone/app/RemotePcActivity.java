@@ -2563,7 +2563,9 @@ public class RemotePcActivity extends Activity {
                 int act = e.getActionMasked();
                 int ptrs = e.getPointerCount();
                 if (act == MotionEvent.ACTION_DOWN) {
-                    if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
+                    if (keyboardOpen && floatingKb != null && (floatingKb.isMouseGhosted() || !floatingKb.isPointNearKeyboard(e.getRawX(), e.getRawY(), 14f))) {
+                        floatingKb.beginMouseGhost();
+                    }
                     padView.removeCallbacks(inertiaTask);
                     padView.removeCallbacks(dtHoldTask);
                     padView.removeCallbacks(longPressRightTask);
@@ -2707,6 +2709,7 @@ public class RemotePcActivity extends Activity {
                     lastY = cy;
                     float moveDist = (float) Math.hypot(cx - downX, cy - downY);
                     if (moveDist > dp(6)) {
+                        if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
                         padView.removeCallbacks(longPressRightTask);
                     }
                     if (moveDist > dp(4)) {
@@ -6650,7 +6653,9 @@ public class RemotePcActivity extends Activity {
             if (e.getPointerCount() >= 2) scaleDet.onTouchEvent(e);
 
             if (act == MotionEvent.ACTION_DOWN) {
-                if (keyboardOpen && floatingKb != null) floatingKb.beginMouseGhost();
+                if (keyboardOpen && floatingKb != null && (floatingKb.isMouseGhosted() || !floatingKb.isPointNearKeyboard(e.getRawX(), e.getRawY(), 14f))) {
+                    floatingKb.beginMouseGhost();
+                }
                 removeCallbacks(scrollInertiaTask);
                 removeCallbacks(doubleTapHoldTask);
                 twoLastVel = 0f;
@@ -6822,6 +6827,9 @@ public class RemotePcActivity extends Activity {
                 float dx = cx - lastX;
                 float dy = cy - lastY;
                 if (Math.hypot(cx - downX, cy - downY) > dp(4)) {
+                    if (keyboardOpen && floatingKb != null && Math.hypot(cx - downX, cy - downY) > dp(6)) {
+                        floatingKb.beginMouseGhost();
+                    }
                     moved = true;
                     removeCallbacks(longPressTask);
                     lpRingActive = false;
