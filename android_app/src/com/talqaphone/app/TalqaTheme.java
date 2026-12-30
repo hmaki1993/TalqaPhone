@@ -267,7 +267,7 @@ public final class TalqaTheme {
             iv.setScaleType(ImageView.ScaleType.FIT_START);
             iv.setAdjustViewBounds(true);
             int hPx = dp(ctx, heightDp);
-            int wPx = Math.round(hPx * (360f / 66f));
+            int wPx = Math.round(hPx * (bmp.getWidth() / (float) Math.max(1, bmp.getHeight())));
             iv.setLayoutParams(new LinearLayout.LayoutParams(wPx, hPx));
         }
         return iv;
