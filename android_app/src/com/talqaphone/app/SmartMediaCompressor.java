@@ -1064,6 +1064,110 @@ public class SmartMediaCompressor {
         try { return s != null ? Integer.parseInt(s.trim()) : 0; } catch (Exception e) { return 0; }
     }
 
+    /**
+     * Creates a temporary fast-compressed copy in cache for instant 4G/Cloud transfer
+     * without touching the original file. Returns `src` if already small/optimized.
+     */
+    public static File prepareFastCloudCopy(Context ctx, File src) {
+        if (ctx == null || src == null || !src.exists() || !src.isFile()) return src;
+        String low = src.getName().toLowerCase(Locale.US);
+        long origSize = src.length();
+        boolean isPhoto = low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp");
+        boolean isMp4 = low.endsWith(".mp4");
+
+        if (isPhoto && origSize > 450L * 1024L) {
+            File tmp = null;
+            try {
+                int exifOrient = ExifInterface.ORIENTATION_NORMAL;
+                if (low.endsWith(".jpg") || low.endsWith(".jpeg")) {
+                    try {
+                        ExifInterface ex = new ExifInterface(src.getAbsolutePath());
+                        String sw = ex.getAttribute(ExifInterface.TAG_SOFTWARE);
+                        if (sw != null && sw.contains("TalqaSmart") && origSize < 900L * 1024L) return src;
+                        exifOrient = ex.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                    } catch (Exception ignored) {}
+                }
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(src.getAbsolutePath(), bounds);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return src;
+                int maxEdge = 2048;
+                int longest = Math.max(bounds.outWidth, bounds.outHeight);
+                int sample = 1;
+                while (longest / (sample * 2) >= maxEdge) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                Bitmap bmp = BitmapFactory.decodeFile(src.getAbsolutePath(), opts);
+                if (bmp == null) return src;
+                bmp = applyExifRotation(bmp, exifOrient);
+                int curW = bmp.getWidth(), curH = bmp.getHeight();
+                int curMax = Math.max(curW, curH);
+                if (curMax > maxEdge) {
+                    float sc = (float) maxEdge / (float) curMax;
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, Math.max(2, Math.round(curW * sc)), Math.max(2, Math.round(curH * sc)), true);
+                    if (scaled != bmp) { bmp.recycle(); bmp = scaled; }
+                }
+                tmp = new File(ctx.getCacheDir(), "cloud_opt_" + System.currentTimeMillis() + ".jpg");
+                FileOutputStream fos = new FileOutputStream(tmp);
+                boolean ok = bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+                fos.flush();
+                fos.close();
+                bmp.recycle();
+                if (ok && tmp.exists() && tmp.length() > 8192L && tmp.length() < (long) (origSize * 0.85)) {
+                    return tmp;
+                }
+                safeDelete(tmp);
+            } catch (Throwable t) {
+                safeDelete(tmp);
+            }
+            return src;
+        }
+
+        if (isMp4 && origSize > 3L * 1024L * 1024L) {
+            File tmp = null;
+            try {
+                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                int srcW = 0, srcH = 0, rotation = 0;
+                long durationMs = 0L;
+                try {
+                    mmr.setDataSource(src.getAbsolutePath());
+                    srcW = parseIntSafe(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                    srcH = parseIntSafe(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                    rotation = parseIntSafe(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+                    durationMs = parseLongSafe(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                } finally {
+                    try { mmr.release(); } catch (Exception ignored) {}
+                }
+                if (srcW <= 0 || srcH <= 0 || durationMs < 1500L) return src;
+                int maxDim = 1280;
+                int longest = Math.max(srcW, srcH);
+                int outW = srcW, outH = srcH;
+                if (longest > maxDim) {
+                    float sc = (float) maxDim / (float) longest;
+                    outW = Math.round(srcW * sc);
+                    outH = Math.round(srcH * sc);
+                }
+                outW = Math.max(160, (outW / 16) * 16);
+                outH = Math.max(160, (outH / 16) * 16);
+                int outMax = Math.max(outW, outH);
+                int targetBitrate = outMax >= 1200 ? 1_650_000 : (outMax >= 800 ? 1_150_000 : 850_000);
+                long currentBps = (origSize * 8L * 1000L) / Math.max(1000L, durationMs);
+                if (currentBps <= (long) (targetBitrate * 1.25) && longest <= maxDim) return src;
+
+                tmp = new File(ctx.getCacheDir(), "cloud_opt_" + System.currentTimeMillis() + ".mp4");
+                boolean transcoded = transcodeVideoHardware(src.getAbsolutePath(), tmp.getAbsolutePath(), outW, outH, targetBitrate, rotation);
+                if (transcoded && tmp.exists() && tmp.length() > 32768L && tmp.length() < (long) (origSize * 0.82)) {
+                    return tmp;
+                }
+                safeDelete(tmp);
+            } catch (Throwable t) {
+                safeDelete(tmp);
+            }
+            return src;
+        }
+        return src;
+    }
+
     private static long parseLongSafe(String s) {
         try { return s != null ? Long.parseLong(s.trim()) : 0L; } catch (Exception e) { return 0L; }
     }

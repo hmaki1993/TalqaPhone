@@ -556,7 +556,7 @@ function createRemoteTunnelManager(opts) {
           (async () => {
             const host = new URL(foundUrl).host;
             for (let attempt = 0; attempt < 6; attempt++) {
-              await new Promise(r => setTimeout(r, attempt === 0 ? 2500 : 2500));
+              await new Promise(r => setTimeout(r, 2500));
               if (!alive || remoteUrl !== foundUrl) return;
               try {
                 const ip = await resolveViaDoH(host);
@@ -569,6 +569,24 @@ function createRemoteTunnelManager(opts) {
             if (!alive || remoteUrl !== foundUrl) return;
             publishEncryptedEndpoint(true);
             try { onUrlChanged(remoteUrl); } catch (_) {}
+
+            // If Cloudflare took >15s to propagate DNS, keep polling DoH in background
+            // and re-publish as soon as remoteEdgeIp is available so mobile bypasses stale NXDOMAIN!
+            if (!remoteEdgeIp) {
+              for (let late = 0; late < 24; late++) {
+                await new Promise(r => setTimeout(r, 10000));
+                if (!alive || remoteUrl !== foundUrl || remoteEdgeIp) return;
+                try {
+                  const ip = await resolveViaDoH(host);
+                  if (ip) {
+                    remoteEdgeIp = ip;
+                    publishEncryptedEndpoint(true);
+                    try { onUrlChanged(remoteUrl); } catch (_) {}
+                    return;
+                  }
+                } catch (_) {}
+              }
+            }
           })();
         }
       };

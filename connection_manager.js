@@ -751,7 +751,8 @@ function createConnectionManager(opts) {
         return resolve({ ok: false, retryDirect: false });
       }
       const partDst = `${localDst}.part_${crypto.randomBytes(4).toString('hex')}`;
-      const { opts, usedTunnel } = makePhoneHttpOptions(`/file?path=${encodeURIComponent(remotePath)}`, 'GET', {}, 300000, skipTunnel);
+      const fastFlag = (!skipTunnel && activeChannel === 'remote-cloud' && /\.(jpe?g|png|webp|mp4)$/i.test(remotePath)) ? '&fast=1' : '';
+      const { opts, usedTunnel } = makePhoneHttpOptions(`/file?path=${encodeURIComponent(remotePath)}${fastFlag}`, 'GET', {}, 300000, skipTunnel);
       let settled = false;
       let ws = null;
       let gotHeaders = false;
@@ -768,7 +769,7 @@ function createConnectionManager(opts) {
         lastCompanionRxAt = Date.now();
         const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
         let received = 0;
-        ws = fs.createWriteStream(partDst, { highWaterMark: 2 * 1024 * 1024 });
+        ws = fs.createWriteStream(partDst, { highWaterMark: 4 * 1024 * 1024 });
         res.on('data', (chunk) => {
           received += chunk.length;
           if (onProgress) {
@@ -813,19 +814,20 @@ function createConnectionManager(opts) {
   }
 
   async function companionDownloadParallel(remotePath, localDst, onProgress, skipTunnel, streams = 3) {
-    const encodedPath = `/file?path=${encodeURIComponent(remotePath)}`;
+    const fastFlag = (!skipTunnel && activeChannel === 'remote-cloud' && /\.(jpe?g|png|webp|mp4)$/i.test(remotePath)) ? '&fast=1' : '';
+    const encodedPath = `/file?path=${encodeURIComponent(remotePath)}${fastFlag}`;
     const headInfo = makePhoneHttpOptions(encodedPath, 'HEAD', {}, 8000, skipTunnel);
     const headRes = await rawHttpReq(headInfo.opts);
     if (!headRes.ok || !headRes.headers) return { supported: false, ok: false };
     const total = parseInt(headRes.headers['content-length'] || '0', 10) || 0;
     const acceptRanges = String(headRes.headers['accept-ranges'] || '').toLowerCase();
-    // Only engage 3-stream parallel Range mode for files >= 6 MB when server confirms byte ranges
-    if (total < 6 * 1024 * 1024 || !acceptRanges.includes('bytes')) {
+    // Only engage multi-stream parallel Range mode for files >= 1 MB when server confirms byte ranges
+    if (total < 1024 * 1024 || !acceptRanges.includes('bytes')) {
       return { supported: false, ok: false };
     }
 
     const partDst = `${localDst}.part_${crypto.randomBytes(4).toString('hex')}`;
-    const numStreams = Math.max(2, Math.min(4, streams));
+    const numStreams = Math.max(2, Math.min(6, streams));
     const chunkSize = Math.ceil(total / numStreams);
     let fd = null;
     let totalReceived = 0;
@@ -959,7 +961,7 @@ function createConnectionManager(opts) {
       const par = await companionDownloadParallel(remotePath, localDst, onProgress, preferDirect, streams);
       if (par.ok) return true;
     } else if (getLiveTunnelCount() >= 2) {
-      const streams = Math.min(3, getLiveTunnelCount());
+      const streams = Math.min(6, getLiveTunnelCount());
       const par = await companionDownloadParallel(remotePath, localDst, onProgress, false, streams);
       if (par.ok) return true;
     }

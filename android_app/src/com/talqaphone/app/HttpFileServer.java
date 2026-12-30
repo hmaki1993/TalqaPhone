@@ -348,9 +348,10 @@ public class HttpFileServer {
                         handleAdbRawBridge(sock, in, out, query);
                         keepAlive = false;
                     } else if (("GET".equals(method) || "HEAD".equals(method)) && "/file".equals(path)) {
-                        try { sock.setSoTimeout(120000); } catch (Exception ignored) {}
+                        try { sock.setSoTimeout(180000); } catch (Exception ignored) {}
                         boolean headOnly = "HEAD".equals(method);
-                        keepAlive = handleFile(query.get("path"), headers.get("range"), headOnly, out, keepAlive);
+                        boolean fastCloud = "1".equals(query.get("fast"));
+                        keepAlive = handleFile(query.get("path"), headers.get("range"), headOnly, fastCloud, out, keepAlive);
                     } else if ("POST".equals(method) && "/upload".equals(path)) {
                         try { sock.setSoTimeout(120000); } catch (Exception ignored) {}
                         long contentLen = parseContentLength(headers.get("content-length"));
@@ -2371,9 +2372,16 @@ public class HttpFileServer {
     }
 
     private boolean handleFile(String pathParam, String rangeHdr, boolean headOnly, OutputStream out, boolean keepAlive) throws Exception {
+        return handleFile(pathParam, rangeHdr, headOnly, false, out, keepAlive);
+    }
+
+    private boolean handleFile(String pathParam, String rangeHdr, boolean headOnly, boolean fastCloud, OutputStream out, boolean keepAlive) throws Exception {
         if (pathParam == null) { sendSimple(out, 404, "text/plain", new byte[0], keepAlive); return keepAlive; }
         File f = resolveSdFile(pathParam);
         if (f == null || !f.exists() || !f.isFile()) { sendSimple(out, 404, "text/plain", new byte[0], keepAlive); return keepAlive; }
+        if (fastCloud) {
+            f = resolveFastCloudCachedFile(f);
+        }
         long total = f.length();
         String mime = guessMime(f.getName());
 
@@ -2453,6 +2461,35 @@ public class HttpFileServer {
             if (sent < len) return false;
         }
         return keepAlive;
+    }
+
+    private File resolveFastCloudCachedFile(File orig) {
+        try {
+            String low = orig.getName().toLowerCase(Locale.US);
+            long sz = orig.length();
+            boolean isPhoto = (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) && sz > 450L * 1024L;
+            boolean isMp4 = low.endsWith(".mp4") && sz > 3L * 1024L * 1024L;
+            if (!isPhoto && !isMp4) return orig;
+            String ext = isMp4 ? ".mp4" : ".jpg";
+            File cacheFile = new File(ctx.getCacheDir(), "cloud_pull_" + hashThumbKey(orig.getAbsolutePath() + "|" + orig.lastModified()) + ext);
+            if (cacheFile.exists() && cacheFile.length() > 8192L && (System.currentTimeMillis() - cacheFile.lastModified()) < 900_000L) {
+                return cacheFile;
+            }
+            synchronized (("cloud_opt_" + cacheFile.getName()).intern()) {
+                if (cacheFile.exists() && cacheFile.length() > 8192L && (System.currentTimeMillis() - cacheFile.lastModified()) < 900_000L) {
+                    return cacheFile;
+                }
+                File opt = SmartMediaCompressor.prepareFastCloudCopy(ctx, orig);
+                if (opt != null && opt != orig && opt.exists() && opt.length() > 8192L) {
+                    if (cacheFile.exists()) cacheFile.delete();
+                    if (!opt.renameTo(cacheFile)) {
+                        return opt;
+                    }
+                    return cacheFile;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return orig;
     }
 
     private void sendRangeNotSatisfiable(OutputStream out, long total, boolean keepAlive) throws IOException {

@@ -1236,44 +1236,55 @@ public class TalqaHubData {
             }
             SharedPreferences prefs = ctx.getSharedPreferences("talqa_phone", Context.MODE_PRIVATE);
             String token = prefs.getString("token", "");
-            long len = localFile.length();
-            for (String base : getPcCandidates(ctx)) {
-                if (base == null || base.isEmpty()) continue;
-                java.net.HttpURLConnection conn = null;
-                try {
-                    boolean isRem = base.startsWith("https://");
-                    conn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setDoOutput(true);
-                    conn.setConnectTimeout(isRem ? 5000 : 1500);
-                    conn.setReadTimeout(60000);
-                    if (!token.isEmpty()) conn.setRequestProperty("X-Talqa-Token", token);
-                    conn.setRequestProperty("Content-Type", "application/octet-stream");
-                    if (len >= 0 && len <= Integer.MAX_VALUE) conn.setFixedLengthStreamingMode((int) len);
-                    else conn.setChunkedStreamingMode(65536);
-                    java.io.OutputStream os = conn.getOutputStream();
-                    java.io.FileInputStream fis = new java.io.FileInputStream(localFile);
+            String[] cands = getPcCandidates(ctx);
+            boolean likelyCloud = cands.length > 0 && cands[0] != null && cands[0].startsWith("https://");
+            File sendFile = likelyCloud ? SmartMediaCompressor.prepareFastCloudCopy(ctx, localFile) : localFile;
+            boolean isTempCloudCopy = (sendFile != null && sendFile != localFile);
+            if (sendFile == null || !sendFile.exists()) sendFile = localFile;
+            long len = sendFile.length();
+            try {
+                for (String base : cands) {
+                    if (base == null || base.isEmpty()) continue;
+                    java.net.HttpURLConnection conn = null;
                     try {
-                        byte[] buf = new byte[65536];
-                        int n;
-                        while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
-                        os.flush();
+                        boolean isRem = base.startsWith("https://");
+                        conn = (java.net.HttpURLConnection) new java.net.URL(base + q).openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setConnectTimeout(isRem ? 7000 : 1500);
+                        conn.setReadTimeout(isRem ? 300000 : 120000);
+                        if (!token.isEmpty()) conn.setRequestProperty("X-Talqa-Token", token);
+                        conn.setRequestProperty("Content-Type", "application/octet-stream");
+                        if (len >= 0 && len <= Integer.MAX_VALUE) conn.setFixedLengthStreamingMode((int) len);
+                        else conn.setChunkedStreamingMode(262144);
+                        java.io.OutputStream os = conn.getOutputStream();
+                        java.io.FileInputStream fis = new java.io.FileInputStream(sendFile);
+                        try {
+                            byte[] buf = new byte[262144];
+                            int n;
+                            while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
+                            os.flush();
+                        } finally {
+                            try { fis.close(); } catch (Exception ignored) {}
+                            try { os.close(); } catch (Exception ignored) {}
+                        }
+                        int code = conn.getResponseCode();
+                        if (code == 200) return true;
+                    } catch (Exception ignored) {
                     } finally {
-                        try { fis.close(); } catch (Exception ignored) {}
-                        try { os.close(); } catch (Exception ignored) {}
+                        if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
                     }
-                    int code = conn.getResponseCode();
-                    if (code == 200) return true;
-                } catch (Exception ignored) {
-                } finally {
-                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+                if (len <= 16L * 1024L * 1024L) {
+                    byte[] data = readFileBytes(sendFile);
+                    return uploadBytesToPc(ctx, data, finalName, targetPcDir);
+                }
+                return false;
+            } finally {
+                if (isTempCloudCopy) {
+                    try { sendFile.delete(); } catch (Exception ignored) {}
                 }
             }
-            if (len <= 16L * 1024L * 1024L) {
-                byte[] data = readFileBytes(localFile);
-                return uploadBytesToPc(ctx, data, localFile.getName(), targetPcDir);
-            }
-            return false;
         } catch (Exception e) {
             return false;
         }

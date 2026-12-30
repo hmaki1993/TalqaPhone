@@ -4647,14 +4647,30 @@ public class TalqaHubActivity extends Activity {
                         if (c != null) try { c.close(); } catch (Exception ignored) {}
                     }
                     boolean ok = false;
+                    File tmpPick = null;
                     try {
                         InputStream is = getContentResolver().openInputStream(uri);
                         if (is != null) {
-                            byte[] bytes = TalqaHubData.readStreamBytes(is);
-                            is.close();
-                            ok = TalqaHubData.uploadBytesToPc(TalqaHubActivity.this, bytes, name, targetDir);
+                            String safeExt = "";
+                            int dot = name.lastIndexOf('.');
+                            if (dot >= 0 && dot < name.length() - 1) safeExt = name.substring(dot);
+                            tmpPick = new File(getCacheDir(), "pick_" + System.currentTimeMillis() + safeExt);
+                            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmpPick);
+                            try {
+                                byte[] buf = new byte[65536];
+                                int n;
+                                while ((n = is.read(buf)) != -1) fos.write(buf, 0, n);
+                                fos.flush();
+                            } finally {
+                                try { fos.close(); } catch (Exception ignored) {}
+                                try { is.close(); } catch (Exception ignored) {}
+                            }
+                            ok = TalqaHubData.uploadFileToPc(TalqaHubActivity.this, tmpPick, name, targetDir);
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (tmpPick != null) try { tmpPick.delete(); } catch (Exception ignored) {}
+                    }
                     final boolean done = ok;
                     final String fn = name;
                     mainHandler.post(new Runnable() {

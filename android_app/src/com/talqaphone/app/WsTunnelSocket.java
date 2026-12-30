@@ -69,6 +69,8 @@ public class WsTunnelSocket extends Socket {
             ssl.setTcpNoDelay(true);
             ssl.setKeepAlive(true);
             ssl.setSoTimeout(8000);
+            try { ssl.setSendBufferSize(1024 * 1024); } catch (Exception ignored) {}
+            try { ssl.setReceiveBufferSize(1024 * 1024); } catch (Exception ignored) {}
             ssl.startHandshake();
             if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
                 try { ssl.close(); } catch (Exception ignored) {}
