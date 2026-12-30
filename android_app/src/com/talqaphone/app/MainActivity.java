@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    private LinearLayout statusPill;
     private LiveWifiView liveWifiView;
     private TextView statusTxt;
     private TextView infoPc;
@@ -280,17 +281,31 @@ public class MainActivity extends Activity {
         if (activeInstance == this) activeInstance = null;
     }
 
+    private void updateStatusPillBg(boolean connected) {
+        if (statusPill == null || pal == null) return;
+        boolean activeLight = !pal.dark && connected;
+        statusPill.setBackground(activeLight
+                ? TalqaTheme.calmActivePill(this, pal, 99)
+                : TalqaTheme.surfacePill(this, pal, 99));
+        if (statusTxt != null) {
+            statusTxt.setTextColor(activeLight ? pal.accentText : pal.text);
+        }
+    }
+
     private void applyLiveStatusUi(int state) {
         if (!isPaired() || !hasAllRequiredPermissions()) return;
         if (state == TalqaLinkManager.STATE_CONNECTED) {
             statusTxt.setText(t("Connected", "متصل"));
             if (liveWifiView != null) liveWifiView.setState(true, false, TalqaTheme.readWifiSignalLevel(this));
+            updateStatusPillBg(true);
         } else if (state == TalqaLinkManager.STATE_NO_WIFI) {
             statusTxt.setText(t("Offline \u00b7 No Signal", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644 \u00b7 \u0644\u0627 \u062a\u0648\u062c\u062f \u0625\u0634\u0627\u0631\u0629"));
             if (liveWifiView != null) liveWifiView.setState(false, false, 1);
+            updateStatusPillBg(false);
         } else {
             statusTxt.setText(t("Offline", "\u063a\u064a\u0631 \u0645\u062a\u0635\u0644"));
             if (liveWifiView != null) liveWifiView.setState(false, false, 1);
+            updateStatusPillBg(false);
         }
     }
 
@@ -380,8 +395,8 @@ public class MainActivity extends Activity {
 
         // Clean borderless header bar
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(asSettings ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (asSettings) header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hdrLp.bottomMargin = dp(18);
 
@@ -399,9 +414,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
             blp.setMarginEnd(dp(12));
             header.addView(backBtn, blp);
-        }
 
-        if (asSettings) {
             TextView brand = new TextView(this);
             brand.setText(t("Settings", "\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a"));
             brand.setTextColor(pal.textStrong);
@@ -412,37 +425,47 @@ public class MainActivity extends Activity {
             header.addView(brand, bp);
         } else {
             FrameLayout brandWrap = new FrameLayout(this);
-            ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 26);
+            ImageView brandLogo = TalqaTheme.createBrandLogoView(this, pal, 34);
+            brandLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
             FrameLayout.LayoutParams blLp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(28), Gravity.START | Gravity.CENTER_VERTICAL);
-            blLp.setMarginEnd(dp(10));
+                    dp(34), Gravity.CENTER);
             brandWrap.addView(brandLogo, blLp);
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.bottomMargin = dp(10);
             header.addView(brandWrap, bp);
         }
 
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(12), dp(6), dp(12), dp(6));
-        pill.setBackground(TalqaTheme.surfacePill(this, pal, 99));
+        statusPill = new LinearLayout(this);
+        statusPill.setOrientation(LinearLayout.HORIZONTAL);
+        statusPill.setGravity(Gravity.CENTER_VERTICAL);
+        statusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        statusPill.setBackground(TalqaTheme.surfacePill(this, pal, 99));
 
         liveWifiView = new LiveWifiView(this);
+        liveWifiView.setLightMode(!pal.dark);
         liveWifiView.setColors(pal.accentBg, pal.warn, pal.muted);
         liveWifiView.setState(false, true, 3);
         LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(dp(17), dp(17));
         dpLp.setMarginEnd(dp(7));
-        pill.addView(liveWifiView, dpLp);
+        statusPill.addView(liveWifiView, dpLp);
 
         statusTxt = new TextView(this);
         statusTxt.setText("Wi-Fi");
         statusTxt.setTextColor(pal.text);
         statusTxt.setTextSize(12.5f);
         statusTxt.setTypeface(TalqaTheme.fontBold(MainActivity.this));
-        pill.addView(statusTxt);
+        statusPill.addView(statusTxt);
 
-        header.addView(pill);
+        if (asSettings) {
+            header.addView(statusPill);
+        } else {
+            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            spLp.gravity = Gravity.END;
+            header.addView(statusPill, spLp);
+        }
         root.addView(header, hdrLp);
 
         // Software Update Card (Borderless)
@@ -1070,6 +1093,7 @@ public class MainActivity extends Activity {
             infoPc.setText(t("Grant required permissions above first", "يرجى تفعيل الأذونات المطلوبة أعلاه أولاً"));
             statusTxt.setText(t("Setup", "إعداد"));
             if (liveWifiView != null) liveWifiView.setState(false, true, 3);
+            updateStatusPillBg(false);
             scanBtn.setVisibility(View.VISIBLE);
             scanBtn.setText(t("Complete Permissions First", "أكمل الأذونات أولاً"));
             scanBtn.setAlpha(0.38f);
@@ -1095,6 +1119,7 @@ public class MainActivity extends Activity {
             infoPc.setText(t("Not paired yet — scan QR code on PC", "غير مقترن — امسح رمز QR على الكمبيوتر"));
             statusTxt.setText(t("Ready", "جاهز"));
             if (liveWifiView != null) liveWifiView.setState(false, true, 3);
+            updateStatusPillBg(false);
             scanBtn.setVisibility(View.VISIBLE);
             scanBtn.setAlpha(1.0f);
             scanBtn.setText(t("Scan QR Code on PC", "امسح رمز QR من الكمبيوتر"));

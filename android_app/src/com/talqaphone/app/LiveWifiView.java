@@ -16,6 +16,7 @@ import android.view.animation.LinearInterpolator;
 public class LiveWifiView extends View {
     private boolean connected = false;
     private boolean searching = false;
+    private boolean lightMode = false;
     private int signalLevel = 3; // 1..3
     private int activeColor = Color.parseColor("#E50914");
     private int warnColor = Color.parseColor("#F59E0B");
@@ -40,6 +41,13 @@ public class LiveWifiView extends View {
         this.warnColor = warnColor;
         this.mutedColor = mutedColor;
         invalidate();
+    }
+
+    public void setLightMode(boolean lightMode) {
+        if (this.lightMode != lightMode) {
+            this.lightMode = lightMode;
+            invalidate();
+        }
     }
 
     public void setState(boolean connected, boolean searching, int signalLevel) {
@@ -110,7 +118,8 @@ public class LiveWifiView extends View {
 
     private float waveAlpha(float delay) {
         float local = (phase - delay + 1f) % 1f;
-        return 0.28f + 0.72f * (float) Math.pow(Math.sin(local * Math.PI), 1.4);
+        float minA = lightMode ? 0.56f : 0.28f;
+        return minA + (1f - minA) * (float) Math.pow(Math.sin(local * Math.PI), 1.4);
     }
 
     @Override
@@ -127,7 +136,7 @@ public class LiveWifiView extends View {
         c.save();
         c.translate(ox, oy);
         c.scale(s, s);
-        strokePaint.setStrokeWidth(2.0f);
+        strokePaint.setStrokeWidth(lightMode ? 2.3f : 2.0f);
 
         if (!connected && !searching) {
             // Crossed-out offline Wi-Fi matching PC ICO_OFF
@@ -153,10 +162,10 @@ public class LiveWifiView extends View {
         float a3 = waveAlpha(0.33f);
 
         if (connected) {
-            if (signalLevel <= 2) a3 = 0.20f;
+            if (signalLevel <= 2) a3 = lightMode ? 0.36f : 0.20f;
             if (signalLevel <= 1) {
-                a2 = 0.18f;
-                a3 = 0.18f;
+                a2 = lightMode ? 0.34f : 0.18f;
+                a3 = lightMode ? 0.34f : 0.18f;
             }
         }
 

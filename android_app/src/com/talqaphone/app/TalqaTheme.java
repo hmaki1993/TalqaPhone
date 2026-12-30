@@ -142,29 +142,29 @@ public final class TalqaTheme {
                 okBg = Color.parseColor("#1F22C55E");
             } else {
                 bg = Color.parseColor("#EEF1F6");
-                sidebarBg = Color.parseColor("#F3F5F8");
+                sidebarBg = Color.parseColor("#F8FAFC");
                 card = Color.parseColor("#FFFFFF");
-                surface2 = Color.parseColor("#EEF1F6");
-                cardHover = Color.parseColor("#FBFCFD");
-                thumbBg = Color.parseColor("#E2E6EE");
-                dialogBg = Color.parseColor("#F8F9FB");
-                accentBg = Color.parseColor("#D90416");
+                surface2 = Color.parseColor("#E6EAF2");
+                cardHover = Color.parseColor("#F4F6FA");
+                thumbBg = Color.parseColor("#DCE2EC");
+                dialogBg = Color.parseColor("#FFFFFF");
+                accentBg = Color.parseColor("#C80414");
                 accentInk = Color.parseColor("#FFFFFF");
-                accentText = Color.parseColor("#D90416");
-                accentSoft = Color.parseColor("#17D90416");
-                accentBorder = Color.parseColor("#42D90416");
-                textStrong = Color.parseColor("#111827");
-                text = Color.parseColor("#1F2937");
-                textSoft = Color.parseColor("#374151");
-                subtle = Color.parseColor("#3F3F46");
+                accentText = Color.parseColor("#C80414");
+                accentSoft = Color.parseColor("#18D90416");
+                accentBorder = Color.parseColor("#4DD90416");
+                textStrong = Color.parseColor("#09090B");
+                text = Color.parseColor("#0F172A");
+                textSoft = Color.parseColor("#1E293B");
+                subtle = Color.parseColor("#27272A");
                 meta = Color.parseColor("#475569");
-                muted = Color.parseColor("#52525B");
-                line = Color.parseColor("#1F0F172A");
-                pillBg = Color.parseColor("#E3E7EE");
-                ripple = Color.parseColor("#12000000");
+                muted = Color.parseColor("#475569");
+                line = Color.parseColor("#2E0F172A");
+                pillBg = Color.parseColor("#E6EAF2");
+                ripple = Color.parseColor("#14000000");
                 rippleOnAccent = Color.parseColor("#24000000");
-                danger = Color.parseColor("#D90416");
-                dangerBg = Color.parseColor("#1AD90416");
+                danger = Color.parseColor("#C80414");
+                dangerBg = Color.parseColor("#1CD90416");
                 warn = Color.parseColor("#D97706");
                 ok = Color.parseColor("#16A34A");
                 okBg = Color.parseColor("#1A16A34A");
@@ -244,6 +244,9 @@ public final class TalqaTheme {
     }
 
     public static GradientDrawable surfacePill(Context ctx, Palette pal, int radiusDp) {
+        if (pal != null && !pal.dark) {
+            return strokeCard(ctx, Color.parseColor("#F5F7FB"), Color.parseColor("#330F172A"), radiusDp);
+        }
         return strokeCard(ctx, pal.card, pal.line, radiusDp);
     }
 
@@ -465,6 +468,7 @@ public final class TalqaTheme {
 
     public static SfIconDrawable icon(Context ctx, String name, int sizeDp, int color) {
         float d = ctx != null ? ctx.getResources().getDisplayMetrics().density : 3f;
-        return new SfIconDrawable(name, Math.round(sizeDp * d), color, 1.75f, d);
+        float stroke = isDark(ctx) ? 1.75f : 2.05f;
+        return new SfIconDrawable(name, Math.round(sizeDp * d), color, stroke, d);
     }
 }
