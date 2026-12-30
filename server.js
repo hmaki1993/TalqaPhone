@@ -1806,11 +1806,11 @@ function getVersionInfo() {
       const v = JSON.parse(raw);
       return {
         version: String(v.version || '1.0.0').replace(/^v/i, ''),
-        repo: String(v.repo || 'hmaki1993/TalqaPhone-Releases')
+        repo: String(v.repo || 'hmaki1993/TalqaPhone')
       };
     }
   } catch (_) {}
-  return { version: '1.0.0', repo: 'hmaki1993/TalqaPhone-Releases' };
+  return { version: '1.0.0', repo: 'hmaki1993/TalqaPhone' };
 }
 
 function compareSemver(a, b) {
@@ -1893,6 +1893,7 @@ function httpsDownloadFile(urlStr, dstPath, onProgress, redirects = 0) {
 
 const LAN_PHONE_ROUTES = new Set([
   '/download/TalqaPhone.apk',
+  '/api/install-phone-app',
   '/api/qr-info',
   '/api/companion-pair',
   '/api/companion-unpair',
@@ -2030,16 +2031,21 @@ async function handleHttpRequest(req, res) {
   }
 
   if (p === '/api/install-phone-app' && req.method === 'POST') {
+    const tok = req.headers['x-talqa-token'] || '';
+    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+      return json(res, { ok: false, error: 'Unauthorized' }, 401);
+    }
     const apkPath = path.join(__dirname, 'TalqaPhone.apk');
     if (!fs.existsSync(apkPath)) return json(res, { ok: false, error: 'TalqaPhone.apk not found' });
     const serial = await getActiveSerial(true);
-    if (!serial) return json(res, { ok: false, error: 'Connect phone via USB first (or scan Download QR)' });
+    if (!serial) return json(res, { ok: false, error: 'Connect phone via USB/Wi-Fi ADB first' });
     const r = await runAdb(['-s', serial, 'install', '-r', apkPath], 45000);
     if (r.ok || (r.out && r.out.includes('Success'))) {
       await runAdb(['-s', serial, 'shell', 'appops set com.talqaphone.app MANAGE_EXTERNAL_STORAGE allow'], 5000);
       await runAdb(['-s', serial, 'shell', 'pm grant com.talqaphone.app android.permission.CAMERA'], 5000);
+      await runAdb(['-s', serial, 'shell', 'pm grant com.talqaphone.app android.permission.POST_NOTIFICATIONS'], 5000);
       await runAdb(['-s', serial, 'shell', 'am start -n com.talqaphone.app/.MainActivity'], 5000);
-      return json(res, { ok: true });
+      return json(res, { ok: true, mode: 'adb', serial });
     }
     return json(res, { ok: false, error: r.err || 'Install failed' });
   }
@@ -2049,7 +2055,10 @@ async function handleHttpRequest(req, res) {
     const local = isLocalRequest(req);
     const verInfo = getVersionInfo();
     let apkVer = 2;
-    try { apkVer = Number(JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8').replace(/^\uFEFF/, '')).apkVersion || 2); } catch (_) {}
+    try {
+      const vj = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8').replace(/^\uFEFF/, ''));
+      apkVer = Number(vj.versionCode || vj.apkVersion || 2);
+    } catch (_) {}
     const out = {
       ok: true,
       pcIp,
@@ -3236,21 +3245,11 @@ async function handleHttpRequest(req, res) {
 
   if (p === '/api/install-apk' && req.method === 'POST') {
     const ct = String(req.headers['content-type'] || '');
-    const comp = await getCompanion();
     if (ct.includes('application/json')) {
-      const body = await readJsonBody(req);
-      const rPath = normalizeSdPath(body.path || '');
-      if (!rPath) return json(res, { ok: false, error: 'Invalid APK path' });
-      if (!comp) return json(res, { ok: false, error: 'الموبايل غير متصل' });
-      const r = await companionJson('POST', '/install-apk', { path: rPath }, 30000);
-      return json(res, r || { ok: false });
+      return json(res, { ok: false, error: 'تم استبدال التثبيت عن بُعد بالتثبيت المباشر عبر الكمبيوتر (ADB)' }, 410);
     }
     const buf = await readBody(req, 350 * 1024 * 1024);
     if (!buf || buf.length < 1024) return json(res, { ok: false, error: 'ملف APK فارغ أو غير صالح' });
-    if (comp) {
-      const r = await companionReq('POST', '/install-apk-upload', buf, { 'Content-Type': 'application/vnd.android.package-archive' }, 180000);
-      if (r && r.ok) return json(res, { ok: true, mode: 'companion', size: buf.length });
-    }
     const serial = await getActiveSerial();
     if (serial) {
       const tmpApk = path.join(CACHE_DIR, 'inst_' + Date.now() + '.apk');
@@ -3259,7 +3258,7 @@ async function handleHttpRequest(req, res) {
       try { await fsp.unlink(tmpApk); } catch (_) {}
       return json(res, { ok: !!(ir.ok || (ir.out && ir.out.includes('Success'))), mode: 'adb', error: ir.err || '' });
     }
-    return json(res, { ok: false, error: 'الموبايل غير متصل' });
+    return json(res, { ok: false, error: 'وصّل الموبايل بـ USB أو Wi-Fi ADB أولاً' });
   }
 
   if (p === '/api/phone-screenshot' && req.method === 'POST') {

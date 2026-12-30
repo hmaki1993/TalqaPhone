@@ -5,6 +5,7 @@ clip_history.json
 archive_prefs.json
 autobackup_prefs.json
 .env
+.signing.json
 *.log
 *.key
 *.keystore

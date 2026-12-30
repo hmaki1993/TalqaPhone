@@ -2,6 +2,7 @@ package com.talqaphone.app;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -38,12 +39,31 @@ public class ApkFileProvider extends ContentProvider {
         }
     }
 
+    public static Uri getUpdateUriForFile(Context ctx, File file) {
+        if (ctx == null || file == null) return null;
+        try {
+            File updDir = new File(ctx.getCacheDir(), "updates");
+            String dirCanon = updDir.getCanonicalPath();
+            String fileCanon = file.getCanonicalPath();
+            if (fileCanon.startsWith(dirCanon + File.separator)) {
+                String rel = fileCanon.substring(dirCanon.length() + 1);
+                return new Uri.Builder()
+                        .scheme("content")
+                        .authority(AUTHORITY)
+                        .appendPath("upd")
+                        .appendEncodedPath(Uri.encode(rel, "/"))
+                        .build();
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     public static String guessMimeType(String name) {
         if (name == null) return "*/*";
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot >= name.length() - 1) return "*/*";
         String ext = name.substring(dot + 1).toLowerCase(Locale.US);
-        if ("apk".equals(ext)) return "application/vnd.android.package-archive";
+        if ("apk".equals(ext)) return "application/octet-stream";
         if ("pdf".equals(ext)) return "application/pdf";
         if ("mp4".equals(ext) || "mkv".equals(ext) || "mov".equals(ext)) return "video/*";
         if ("mp3".equals(ext) || "m4a".equals(ext) || "wav".equals(ext) || "ogg".equals(ext)) return "audio/*";
@@ -53,8 +73,23 @@ public class ApkFileProvider extends ContentProvider {
     }
 
     private File resolveFile(Uri uri) {
-        if (uri == null) return new File(getContext().getCacheDir(), "TalqaPhone_update.apk");
+        if (uri == null) return null;
         String path = uri.getPath();
+        if (path != null && path.startsWith("/upd/")) {
+            try {
+                Context ctx = getContext();
+                if (ctx == null) return null;
+                String rel = path.substring(5);
+                File updDir = new File(ctx.getCacheDir(), "updates");
+                String dirCanon = updDir.getCanonicalPath();
+                File target = new File(updDir, rel);
+                String canon = target.getCanonicalPath();
+                if (canon.startsWith(dirCanon + File.separator)) {
+                    return target;
+                }
+            } catch (Exception ignored) {}
+            return null;
+        }
         if (path != null && path.startsWith("/ext/")) {
             try {
                 String rel = path.substring(5);
@@ -66,13 +101,8 @@ public class ApkFileProvider extends ContentProvider {
                     return target;
                 }
             } catch (Exception ignored) {}
-            return new File(getContext().getCacheDir(), "TalqaPhone_update.apk");
         }
-        String seg = uri.getLastPathSegment();
-        if ("TalqaPhone_install.apk".equals(seg)) {
-            return new File(getContext().getCacheDir(), "TalqaPhone_install.apk");
-        }
-        return new File(getContext().getCacheDir(), "TalqaPhone_update.apk");
+        return null;
     }
 
     @Override
@@ -81,14 +111,17 @@ public class ApkFileProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         File f = resolveFile(uri);
-        if (!f.exists()) throw new FileNotFoundException("File not found: " + f);
+        if (f == null || !f.exists()) throw new FileNotFoundException("File not found");
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
     public String getType(Uri uri) {
+        if (uri != null && uri.getPath() != null && uri.getPath().startsWith("/upd/")) {
+            return "application/vnd.android.package-archive";
+        }
         File f = resolveFile(uri);
-        return guessMimeType(f.getName());
+        return f != null ? guessMimeType(f.getName()) : "*/*";
     }
 
     @Override
@@ -98,8 +131,8 @@ public class ApkFileProvider extends ContentProvider {
         MatrixCursor mc = new MatrixCursor(cols, 1);
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
-            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = f.getName();
-            else if (OpenableColumns.SIZE.equals(cols[i])) row[i] = f.exists() ? f.length() : 0L;
+            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = f != null ? f.getName() : "";
+            else if (OpenableColumns.SIZE.equals(cols[i])) row[i] = (f != null && f.exists()) ? f.length() : 0L;
         }
         mc.addRow(row);
         return mc;

@@ -240,18 +240,7 @@ public class MainActivity extends Activity {
             });
             TalqaServerService.triggerFastReconnect();
         }
-        if (pendingInstallPermRetry || prefs.getBoolean("pending_install_retry", false)) {
-            pendingInstallPermRetry = false;
-            String savedUrl = prefs.getString("pending_update_url", "");
-            String savedVer = prefs.getString("pending_update_ver", "");
-            prefs.edit().remove("pending_install_retry").apply();
-            if (pendingUpdateUrl.isEmpty() && isTrustedPcApkUrl(savedUrl)) {
-                showInAppUpdateCard(savedVer, savedUrl);
-            }
-            if ((Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) && isTrustedPcApkUrl(pendingUpdateUrl)) {
-                startInAppApkDownload();
-            }
-        } else if (isPaired() && updateCard.getVisibility() != View.VISIBLE) {
+        if (isPaired() && updateCard.getVisibility() != View.VISIBLE) {
             checkPcUpdateInForeground();
         }
         if (isPaired() && prefs.getString("pc_mac", "").isEmpty()) {
@@ -486,7 +475,7 @@ public class MainActivity extends Activity {
         updateCard.addView(updHead);
 
         updDesc = new TextView(this);
-        updDesc.setText(t("A newer version of TalqaPhone is ready to download and install.", "يتوفر إصدار أحدث من TalqaPhone جاهز للتنزيل والتثبيت."));
+        updDesc.setText(t("A newer version of TalqaPhone is ready to install from your PC via ADB.", "يتوفر إصدار أحدث من TalqaPhone جاهز للتثبيت من الكمبيوتر عبر ADB."));
         updDesc.setTextColor(pal.muted);
         updDesc.setTextSize(12.5f);
         LinearLayout.LayoutParams udp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -512,7 +501,7 @@ public class MainActivity extends Activity {
         updActions.setGravity(Gravity.CENTER_VERTICAL);
 
         updInstallBtn = new TextView(this);
-        updInstallBtn.setText(t("Download & Install", "تنزيل وتثبيت"));
+        updInstallBtn.setText(t("Update via PC (ADB)", "تحديث عبر الكمبيوتر"));
         updInstallBtn.setTextColor(pal.accentText);
         updInstallBtn.setTextSize(13.5f);
         updInstallBtn.setTypeface(TalqaTheme.fontBold(MainActivity.this));
@@ -1354,8 +1343,8 @@ public class MainActivity extends Activity {
         pendingUpdateVer = ver != null ? ver : "";
         pendingUpdateUrl = url;
         updVersionBadge.setText(pendingUpdateVer.isEmpty() ? t("New", "جديد") : ("v" + pendingUpdateVer));
-        updDesc.setText(t("A newer version of TalqaPhone is ready to download and install.", "يتوفر إصدار أحدث من TalqaPhone جاهز للتنزيل والتثبيت."));
-        updInstallBtn.setText(t("Download & Install", "تنزيل وتثبيت"));
+        updDesc.setText(t("A newer version of TalqaPhone is ready to install from your PC via ADB.", "يتوفر إصدار أحدث من TalqaPhone جاهز للتثبيت من الكمبيوتر عبر ADB."));
+        updInstallBtn.setText(t("Update via PC (ADB)", "تحديث عبر الكمبيوتر"));
         updInstallBtn.setAlpha(1.0f);
         View pw = updateCard.findViewWithTag("updProgWrap");
         if (pw != null) pw.setVisibility(View.GONE);
@@ -1410,105 +1399,70 @@ public class MainActivity extends Activity {
 
     private void startInAppApkDownload() {
         if (updateDownloading || !isTrustedPcApkUrl(pendingUpdateUrl)) return;
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            launchingChild = true;
-            pendingInstallPermRetry = true;
-            getSharedPreferences("talqa_phone", MODE_PRIVATE).edit()
-                    .putBoolean("pending_install_retry", true)
-                    .putString("pending_update_url", pendingUpdateUrl)
-                    .putString("pending_update_ver", pendingUpdateVer)
-                    .apply();
-            Toast.makeText(this, t("Allow TalqaPhone to install updates once", "اسمح لـ TalqaPhone بتثبيت التحديثات مرة واحدة"), Toast.LENGTH_LONG).show();
-            try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
-                i.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } catch (Exception ignored) {}
-            return;
-        }
+        SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+        final String pcHost = prefs.getString("pc_host", "");
+        final int pcPort = prefs.getInt("pc_port", 8780);
+        final String token = prefs.getString("token", "");
+        if (pcHost.isEmpty() || token.isEmpty()) return;
+
         updateDownloading = true;
-        updInstallBtn.setText(t("Downloading...", "جاري التنزيل..."));
+        updInstallBtn.setText(t("Updating via PC...", "جاري التحديث عبر الكمبيوتر..."));
         updInstallBtn.setAlpha(0.55f);
-        updDesc.setText(t("Downloading TalqaPhone ", "جاري تنزيل TalqaPhone ") + (pendingUpdateVer.isEmpty() ? t("update", "التحديث") : ("v" + pendingUpdateVer)) + "...");
+        updDesc.setText(t("Triggering PC ADB update for TalqaPhone ", "جاري إرسال أمر التحديث عبر الكمبيوتر لإصدار ") + (pendingUpdateVer.isEmpty() ? "" : ("v" + pendingUpdateVer)) + "...");
         final View pw = updateCard.findViewWithTag("updProgWrap");
-        if (pw != null) pw.setVisibility(View.VISIBLE);
+        if (pw != null) pw.setVisibility(View.GONE);
 
         new Thread(new Runnable() {
             @Override
             public void run() {
                 boolean ok = false;
+                String errMsg = "";
                 HttpURLConnection conn = null;
-                InputStream is = null;
-                FileOutputStream fos = null;
-                File outFile = new File(getCacheDir(), "TalqaPhone_update.apk");
                 try {
-                    URL url = new URL(pendingUpdateUrl);
+                    URL url = new URL("http://" + pcHost + ":" + pcPort + "/api/install-phone-app");
                     conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(20000);
-                    if (conn.getResponseCode() == 200) {
-                        final long total = conn.getContentLengthLong();
-                        is = conn.getInputStream();
-                        fos = new FileOutputStream(outFile);
-                        byte[] buf = new byte[65536];
-                        long done = 0;
-                        long lastUiTs = 0;
-                        int rd;
-                        while ((rd = is.read(buf)) > 0) {
-                            fos.write(buf, 0, rd);
-                            done += rd;
-                            long now = System.currentTimeMillis();
-                            if (now - lastUiTs >= 100 || (total > 0 && done >= total)) {
-                                lastUiTs = now;
-                                final int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 50;
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (isFinishing() || isDestroyed()) return;
-                                        updInstallBtn.setText(t("Downloading ", "جاري التنزيل ") + pct + "%");
-                                        if (pw != null && pw.getWidth() > 0) {
-                                            ViewGroup.LayoutParams lp = updProgFill.getLayoutParams();
-                                            lp.width = Math.max(dp(6), (pw.getWidth() * pct) / 100);
-                                            updProgFill.setLayoutParams(lp);
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                        fos.flush();
-                        ok = outFile.exists() && outFile.length() > 10000 && (total <= 0 || done == total);
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(45000);
+                    conn.setRequestProperty("X-Talqa-Token", token);
+                    conn.setDoOutput(true);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(new byte[0]);
                     }
-                } catch (Exception ignored) {
+                    int code = conn.getResponseCode();
+                    InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                    if (is != null) {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[2048];
+                        int rd;
+                        while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                        try { is.close(); } catch (Exception ignored) {}
+                        JSONObject resp = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                        ok = resp.optBoolean("ok", false);
+                        errMsg = resp.optString("error", "");
+                    }
+                } catch (Exception e) {
+                    errMsg = e.getMessage() != null ? e.getMessage() : "";
                 } finally {
-                    if (fos != null) try { fos.close(); } catch (Exception ignored) {}
-                    if (is != null) try { is.close(); } catch (Exception ignored) {}
                     if (conn != null) conn.disconnect();
                 }
 
                 final boolean finalOk = ok;
+                final String finalErr = errMsg;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         updateDownloading = false;
                         if (isFinishing() || isDestroyed()) return;
                         if (finalOk) {
-                            updInstallBtn.setText(t("Installing...", "جاري التثبيت..."));
-                            updDesc.setText(t("Ready! Confirm Update in the installer.", "جاهز! أكد التحديث في شاشة التثبيت."));
-                            launchingChild = true;
-                            try {
-                                Uri apkUri = Uri.parse("content://" + ApkFileProvider.AUTHORITY + "/update.apk");
-                                Intent inst = new Intent(Intent.ACTION_VIEW);
-                                inst.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                                inst.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(inst);
-                            } catch (Exception e) {
-                                launchingChild = false;
-                                Toast.makeText(MainActivity.this, "Installer failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                            }
+                            updInstallBtn.setText(t("Updating via PC ADB...", "جاري التحديث عبر الكمبيوتر (ADB)..."));
+                            updDesc.setText(t("PC is installing the update via ADB. App will restart shortly.", "يقوم الكمبيوتر بتثبيت التحديث عبر ADB وسيتم إعادة تشغيل التطبيق."));
                         } else {
-                            updInstallBtn.setText(t("Retry Download", "إعادة المحاولة"));
+                            updInstallBtn.setText(t("Retry Update", "إعادة المحاولة"));
                             updInstallBtn.setAlpha(1.0f);
-                            updDesc.setText(t("Download failed — make sure PC & phone are on the same Wi-Fi.", "فشل التنزيل — تأكد أن الهاتف والكمبيوتر على نفس الواي فاي."));
+                            updDesc.setText(finalErr.isEmpty()
+                                    ? t("Connect USB/Wi-Fi ADB or run build_android.ps1 on PC.", "وصّل USB/Wi-Fi ADB أو شغّل build_android.ps1 من الكمبيوتر.")
+                                    : finalErr);
                         }
                     }
                 });

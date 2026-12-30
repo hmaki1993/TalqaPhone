@@ -8,6 +8,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -51,10 +52,17 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -149,6 +157,20 @@ public class TalqaHubActivity extends Activity {
     private ImageView topMenuIco;
     private TextView topMenuTxt;
     private ImageView topMenuChev;
+    private LinearLayout hubUpdateCard;
+    private TextView hubUpdBadge;
+    private TextView hubUpdDesc;
+    private FrameLayout hubUpdProgWrap;
+    private View hubUpdProgFill;
+    private TextView hubUpdBtn;
+    private String hubUpdVer = "";
+    private String hubUpdUrl = "";
+    private long lastGithubCheckAt = 0L;
+    private int hubUpdCode = 0;
+    private int dismissedUpdCode = -1;
+    private volatile boolean hubUpdateChecking = false;
+    private volatile boolean hubUpdateInstalling = false;
+    private boolean pendingInstallPermRetry = false;
     private FrameLayout contentArea;
 
     // Phone Home & PC Home containers
@@ -299,6 +321,13 @@ public class TalqaHubActivity extends Activity {
         }
         pcOnline = (TalqaServerService.getLiveLinkState() == TalqaLinkManager.STATE_CONNECTED);
         updateConnectionDot();
+        if (pendingInstallPermRetry) {
+            pendingInstallPermRetry = false;
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                triggerHubPcUpdate();
+            }
+        }
+        checkPcUpdateInHubAsync();
         SharedPreferences sp = getSharedPreferences("talqa_phone", MODE_PRIVATE);
         if (sp.getBoolean("paired_ok", false)) {
             try {
@@ -316,6 +345,7 @@ public class TalqaHubActivity extends Activity {
                             if (state == TalqaLinkManager.STATE_CONNECTED) {
                                 pcOnline = true;
                                 updateConnectionDot();
+                                checkPcUpdateInHubAsync();
                                 if (!prev && currentMode == MODE_PHONE && SEC_HOME.equals(currentSection)) {
                                     renderPhoneHome();
                                 }
@@ -336,6 +366,12 @@ public class TalqaHubActivity extends Activity {
                 }
             });
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
     }
 
     @Override
@@ -421,6 +457,310 @@ public class TalqaHubActivity extends Activity {
         }
     }
 
+    private void checkPcUpdateInHubAsync() {
+        if (hubUpdateChecking || hubUpdateInstalling || hubUpdateCard == null) return;
+        SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+        final String pcHost = prefs.getString("pc_host", "");
+        final int pcPort = prefs.getInt("pc_port", 8780);
+        hubUpdateChecking = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    final int myVerCode = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                    int bestCode = 0;
+                    String bestVer = "";
+                    String bestUrl = "";
+
+                    if (!pcHost.isEmpty()) {
+                        try {
+                            URL url = new URL("http://" + pcHost + ":" + pcPort + "/api/qr-info");
+                            conn = (HttpURLConnection) url.openConnection();
+                            conn.setConnectTimeout(2500);
+                            conn.setReadTimeout(2500);
+                            if (conn.getResponseCode() == 200) {
+                                InputStream is = conn.getInputStream();
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                try {
+                                    byte[] buf = new byte[4096];
+                                    int rd;
+                                    while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                                } finally {
+                                    try { is.close(); } catch (Exception ignored) {}
+                                }
+                                JSONObject obj = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                                int pcApkVer = obj.optInt("apkVersion", 0);
+                                String pcAppVer = obj.optString("appVersion", "");
+                                if (pcApkVer > bestCode) {
+                                    bestCode = pcApkVer;
+                                    bestVer = pcAppVer;
+                                    bestUrl = "http://" + pcHost + ":" + pcPort + "/download/TalqaPhone.apk";
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (conn != null) {
+                                conn.disconnect();
+                                conn = null;
+                            }
+                        }
+                    }
+
+                    long nowMs = System.currentTimeMillis();
+                    if (bestCode <= myVerCode && (nowMs - lastGithubCheckAt >= 300000L || lastGithubCheckAt == 0L)) {
+                        lastGithubCheckAt = nowMs;
+                        try {
+                            URL ghUrl = new URL("https://raw.githubusercontent.com/hmaki1993/TalqaPhone/main/version.json?t=" + nowMs);
+                            conn = (HttpURLConnection) ghUrl.openConnection();
+                            conn.setConnectTimeout(5000);
+                            conn.setReadTimeout(5000);
+                            conn.setRequestProperty("User-Agent", "TalqaPhone/2.15");
+                            if (conn.getResponseCode() == 200) {
+                                InputStream is = conn.getInputStream();
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                try {
+                                    byte[] buf = new byte[4096];
+                                    int rd;
+                                    while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                                } finally {
+                                    try { is.close(); } catch (Exception ignored) {}
+                                }
+                                JSONObject ghObj = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                                int ghCode = ghObj.optInt("versionCode", 0);
+                                String ghVer = ghObj.optString("version", "");
+                                String ghApkUrl = ghObj.optString("downloadUrl", "");
+                                if (ghCode > bestCode && ghApkUrl.startsWith("https://github.com/hmaki1993/TalqaPhone/")) {
+                                    bestCode = ghCode;
+                                    bestVer = ghVer;
+                                    bestUrl = ghApkUrl;
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (conn != null) {
+                                conn.disconnect();
+                                conn = null;
+                            }
+                        }
+                    }
+
+                    final int foundCode = bestCode;
+                    final String foundVer = bestVer;
+                    final String foundUrl = bestUrl;
+                    if (foundCode > 0) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isAlive() || hubUpdateCard == null) return;
+                                if (foundCode > myVerCode && foundCode != dismissedUpdCode) {
+                                    hubUpdCode = foundCode;
+                                    hubUpdVer = foundVer;
+                                    hubUpdUrl = foundUrl;
+                                    hubUpdBadge.setText(foundVer.isEmpty() ? t("New", "جديد") : ("v" + foundVer));
+                                    if (!hubUpdateInstalling) {
+                                        hubUpdDesc.setText(t("New version is ready to install right away.", "إصدار أحدث جاهز للتثبيت فوراً."));
+                                        hubUpdBtn.setText(t("Update Now", "تحديث الآن"));
+                                        hubUpdBtn.setAlpha(1.0f);
+                                    }
+                                    hubUpdateCard.setVisibility(View.VISIBLE);
+                                } else if (foundCode <= myVerCode) {
+                                    hubUpdateCard.setVisibility(View.GONE);
+                                }
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                    hubUpdateChecking = false;
+                }
+            }
+        }).start();
+    }
+
+    private void triggerHubPcUpdate() {
+        if (hubUpdateInstalling) return;
+        SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+        final String pcHost = prefs.getString("pc_host", "");
+        final int pcPort = prefs.getInt("pc_port", 8780);
+        final String downloadUrl = !hubUpdUrl.isEmpty()
+                ? hubUpdUrl
+                : (!pcHost.isEmpty() ? ("http://" + pcHost + ":" + pcPort + "/download/TalqaPhone.apk") : "");
+        if (downloadUrl.isEmpty()) {
+            Toast.makeText(this, t("Connect to PC or internet first", "اتصل بالكمبيوتر أو الإنترنت أولاً"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPermRetry = true;
+            Toast.makeText(this, t("Allow TalqaPhone to install updates once", "اسمح لـ TalqaPhone بتثبيت التحديثات مرة واحدة"), Toast.LENGTH_LONG).show();
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception ignored) {}
+            return;
+        }
+
+        hubUpdateInstalling = true;
+        if (hubUpdProgWrap != null) hubUpdProgWrap.setVisibility(View.VISIBLE);
+        if (hubUpdProgFill != null) {
+            ViewGroup.LayoutParams lp = hubUpdProgFill.getLayoutParams();
+            lp.width = dp(6);
+            hubUpdProgFill.setLayoutParams(lp);
+        }
+        hubUpdBtn.setText(t("Downloading 0%", "جاري التحميل 0%"));
+        hubUpdBtn.setAlpha(0.75f);
+        hubUpdDesc.setText(t("Downloading TalqaPhone...", "جاري تحميل التحديث..."));
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                InputStream is = null;
+                FileOutputStream out = null;
+                boolean launched = false;
+                String errMsg = "";
+                File updDir = new File(getCacheDir(), "updates");
+                if (!updDir.exists()) //noinspection ResultOfMethodCallIgnored
+                    updDir.mkdirs();
+                File tmpFile = new File(updDir, "talqa-update.apk.tmp");
+                File targetFile = new File(updDir, "talqa-update.apk");
+                try {
+                    if (tmpFile.exists()) //noinspection ResultOfMethodCallIgnored
+                        tmpFile.delete();
+                    if (targetFile.exists()) //noinspection ResultOfMethodCallIgnored
+                        targetFile.delete();
+
+                    String currentUrl = downloadUrl;
+                    for (int redirects = 0; redirects < 6; redirects++) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(10000);
+                        conn.setReadTimeout(30000);
+                        conn.setRequestProperty("User-Agent", "TalqaPhone/2.15");
+                        int code = conn.getResponseCode();
+                        if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                                || code == HttpURLConnection.HTTP_MOVED_PERM
+                                || code == HttpURLConnection.HTTP_SEE_OTHER
+                                || code == 307
+                                || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (loc == null || loc.isEmpty()) {
+                                throw new Exception("Invalid redirect location");
+                            }
+                            currentUrl = new URL(url, loc).toString();
+                            continue;
+                        }
+                        if (code != 200) {
+                            throw new Exception("HTTP " + code);
+                        }
+                        break;
+                    }
+                    if (conn == null) {
+                        throw new Exception("Too many redirects");
+                    }
+                    final long total = conn.getContentLengthLong();
+                    is = conn.getInputStream();
+                    out = new FileOutputStream(tmpFile);
+
+                    byte[] buf = new byte[65536];
+                    long done = 0;
+                    long lastUiTs = 0;
+                    int rd;
+                    while ((rd = is.read(buf)) > 0) {
+                        out.write(buf, 0, rd);
+                        done += rd;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiTs >= 60 || (total > 0 && done >= total)) {
+                            lastUiTs = now;
+                            final int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 50;
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!isAlive() || hubUpdBtn == null) return;
+                                    hubUpdBtn.setText(t("Downloading ", "جاري التحميل ") + pct + "%");
+                                    if (hubUpdProgWrap != null && hubUpdProgFill != null && hubUpdProgWrap.getWidth() > 0) {
+                                        ViewGroup.LayoutParams lp = hubUpdProgFill.getLayoutParams();
+                                        lp.width = Math.max(dp(6), (hubUpdProgWrap.getWidth() * pct) / 100);
+                                        hubUpdProgFill.setLayoutParams(lp);
+                                    }
+                                }
+                            });
+                        }
+                    }
+
+                    if (done <= 10000 || (total > 0 && done != total)) {
+                        throw new Exception("Incomplete download");
+                    }
+
+                    out.flush();
+                    out.close();
+                    out = null;
+
+                    if (!tmpFile.renameTo(targetFile)) {
+                        throw new Exception("Failed to prepare update file");
+                    }
+
+                    final Uri apkUri = ApkFileProvider.getUpdateUriForFile(TalqaHubActivity.this, targetFile);
+                    if (apkUri == null) {
+                        throw new Exception("Failed to create install URI");
+                    }
+                    launched = true;
+
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            hubUpdateInstalling = false;
+                            if (!isAlive() || hubUpdateCard == null) return;
+                            hubUpdBtn.setText(t("Install Now", "تثبيت الآن"));
+                            hubUpdBtn.setAlpha(1.0f);
+                            hubUpdDesc.setText(t("Tap Update in the system prompt to finish.", "اضغط تحديث في النافذة الظاهرة لإتمام التثبيت."));
+                            try {
+                                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(installIntent);
+                            } catch (Exception e) {
+                                hubUpdDesc.setText(e.getMessage() != null ? e.getMessage() : "Install prompt failed");
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    errMsg = e.getMessage() != null ? e.getMessage() : "Download failed";
+                } finally {
+                    if (out != null) try { out.close(); } catch (Exception ignored) {}
+                    if (is != null) try { is.close(); } catch (Exception ignored) {}
+                    if (conn != null) conn.disconnect();
+                    if (!launched && tmpFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpFile.delete();
+                    }
+                }
+
+                if (!launched) {
+                    final String finalErr = errMsg;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            hubUpdateInstalling = false;
+                            if (!isAlive() || hubUpdateCard == null) return;
+                            if (hubUpdProgWrap != null) hubUpdProgWrap.setVisibility(View.GONE);
+                            hubUpdBtn.setText(t("Retry Update", "إعادة المحاولة"));
+                            hubUpdBtn.setAlpha(1.0f);
+                            hubUpdDesc.setText(finalErr.isEmpty()
+                                    ? t("Download failed — make sure PC & phone are on the same Wi-Fi.", "فشل التحميل — تأكد أن الهاتف والكمبيوتر على نفس الواي فاي.")
+                                    : finalErr);
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
     // ==================== BUILD UI ====================
 
     private void buildUi() {
@@ -472,6 +812,7 @@ public class TalqaHubActivity extends Activity {
                 updateConnectionDot();
                 refreshPhoneHomeAsync();
                 refreshPcRootsAsync();
+                checkPcUpdateInHubAsync();
                 Toast.makeText(TalqaHubActivity.this, t("Refreshing connection...", "\u062c\u0627\u0631\u064a \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0627\u062a\u0635\u0627\u0644..."), Toast.LENGTH_SHORT).show();
             }
         });
@@ -526,6 +867,84 @@ public class TalqaHubActivity extends Activity {
         topBar.addView(settingsBtn);
 
         rootLayout.addView(topBar);
+
+        // In-App Instant Update Card
+        hubUpdateCard = new LinearLayout(this);
+        hubUpdateCard.setOrientation(LinearLayout.VERTICAL);
+        hubUpdateCard.setBackground(TalqaTheme.card(this, pal.card, 16));
+        hubUpdateCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        hubUpdateCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hucLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hucLp.setMargins(dp(16), dp(2), dp(16), dp(10));
+
+        LinearLayout hucHead = new LinearLayout(this);
+        hucHead.setOrientation(LinearLayout.HORIZONTAL);
+        hucHead.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hucTitle = new TextView(this);
+        hucTitle.setText(t("Update Available", "تحديث جديد متاح"));
+        hucTitle.setTextColor(pal.textStrong);
+        hucTitle.setTextSize(14.5f);
+        hucTitle.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        hucHead.addView(hucTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        hubUpdBadge = new TextView(this);
+        hubUpdBadge.setText("v1.0");
+        hubUpdBadge.setTextColor(pal.textStrong);
+        hubUpdBadge.setTextSize(11f);
+        hubUpdBadge.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        hubUpdBadge.setPadding(dp(9), dp(3), dp(9), dp(3));
+        hubUpdBadge.setBackground(TalqaTheme.surfacePill(this, pal, 99));
+        hucHead.addView(hubUpdBadge);
+
+        TextView hucDismiss = new TextView(this);
+        hucDismiss.setText("✕");
+        hucDismiss.setTextColor(pal.muted);
+        hucDismiss.setTextSize(13f);
+        hucDismiss.setPadding(dp(8), dp(2), dp(4), dp(2));
+        hucDismiss.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissedUpdCode = hubUpdCode;
+                hubUpdateCard.setVisibility(View.GONE);
+            }
+        });
+        hucHead.addView(hucDismiss);
+        hubUpdateCard.addView(hucHead);
+
+        hubUpdDesc = new TextView(this);
+        hubUpdDesc.setText(t("New version is ready to install right away.", "إصدار أحدث جاهز للتثبيت فوراً."));
+        hubUpdDesc.setTextColor(pal.muted);
+        hubUpdDesc.setTextSize(12f);
+        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hudLp.topMargin = dp(4);
+        hudLp.bottomMargin = dp(10);
+        hubUpdateCard.addView(hubUpdDesc, hudLp);
+
+        hubUpdProgWrap = new FrameLayout(this);
+        View hubUpdProgTrack = new View(this);
+        hubUpdProgTrack.setBackground(TalqaTheme.card(this, pal.surface2, 99));
+        hubUpdProgWrap.addView(hubUpdProgTrack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
+        hubUpdProgFill = new View(this);
+        hubUpdProgFill.setBackground(TalqaTheme.card(this, pal.accentBg, 99));
+        hubUpdProgWrap.addView(hubUpdProgFill, new FrameLayout.LayoutParams(0, dp(6)));
+        hubUpdProgWrap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        hupLp.bottomMargin = dp(10);
+        hubUpdateCard.addView(hubUpdProgWrap, hupLp);
+
+        hubUpdBtn = new TextView(this);
+        hubUpdBtn.setText(t("Update Now", "تحديث الآن"));
+        hubUpdBtn.setTextColor(pal.accentText);
+        hubUpdBtn.setTextSize(13f);
+        hubUpdBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        hubUpdBtn.setGravity(Gravity.CENTER);
+        hubUpdBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        hubUpdBtn.setBackground(TalqaTheme.ripple(TalqaTheme.calmActivePill(this, pal, 12), pal.ripple));
+        hubUpdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { triggerHubPcUpdate(); }
+        });
+        hubUpdateCard.addView(hubUpdBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rootLayout.addView(hubUpdateCard, hucLp);
 
         // Main Content Frame
         contentArea = new FrameLayout(this);

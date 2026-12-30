@@ -13,6 +13,7 @@ import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -71,6 +72,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -359,10 +361,9 @@ public class HttpFileServer {
                         long contentLen = parseContentLength(headers.get("content-length"));
                         handleClipImage(in, contentLen, headers.get("content-type"), out, keepAlive);
                     } else if ("POST".equals(method) && "/install-apk-upload".equals(path)) {
-                        try { sock.setSoTimeout(120000); } catch (Exception ignored) {}
-                        long contentLen = parseContentLength(headers.get("content-length"));
-                        boolean chunked = isChunked(headers.get("transfer-encoding"));
-                        keepAlive = handleInstallApkUpload(in, contentLen, chunked, out, keepAlive);
+                        sendJson(out, 410, "{\"ok\":false,\"error\":\"Use PC ADB installer\"}", false);
+                        keepAlive = false;
+                        break;
                     } else if ("POST".equals(method)) {
                         try { sock.setSoTimeout(30000); } catch (Exception ignored) {}
                         boolean postChunked = isChunked(headers.get("transfer-encoding"));
@@ -404,7 +405,7 @@ public class HttpFileServer {
                         else if ("/notif-dismiss".equals(path)) handleNotifDismiss(json, out, keepAlive);
                         else if ("/notif-clear-all".equals(path)) handleNotifClearAll(out, keepAlive);
                         else if ("/notif-open-settings".equals(path)) handleNotifOpenSettings(out, keepAlive);
-                        else if ("/install-apk".equals(path)) handleInstallApkPath(json, out, keepAlive);
+                        else if ("/install-apk".equals(path)) sendJson(out, 410, "{\"ok\":false,\"error\":\"Use PC ADB installer\"}", keepAlive);
                         else if ("/screen-input".equals(path)) handleScreenInput(json, out, keepAlive);
                         else if ("/screen-stop".equals(path)) {
                             ScreenMirrorService.pauseActiveStream();
@@ -636,34 +637,13 @@ public class HttpFileServer {
             } catch (Exception ignored) {}
             populateMediaStateJson(obj);
             obj.put("ringing", isRinging);
-            obj.put("notifEnabled", TalqaNotifListenerService.isEnabled(ctx));
+            obj.put("notifEnabled", false);
         }
         sendJson(out, 200, obj.toString(), keepAlive);
     }
 
     private MediaController getActiveMediaController() {
-        try {
-            if (!TalqaNotifListenerService.isEnabled(ctx)) return null;
-            MediaSessionManager msm = (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            if (msm == null) return null;
-            List<MediaController> ctrls = msm.getActiveSessions(new ComponentName(ctx, TalqaNotifListenerService.class));
-            if (ctrls == null || ctrls.isEmpty()) return null;
-            MediaController fallback = null;
-            for (MediaController mc : ctrls) {
-                if (mc == null) continue;
-                PlaybackState ps = mc.getPlaybackState();
-                int st = ps != null ? ps.getState() : PlaybackState.STATE_NONE;
-                if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
-                    return mc;
-                }
-                if (fallback == null && (mc.getMetadata() != null || st == PlaybackState.STATE_PAUSED)) {
-                    fallback = mc;
-                }
-            }
-            if (fallback != null) return fallback;
-            if (!ctrls.isEmpty()) return ctrls.get(0);
-        } catch (Exception ignored) {}
-        return TalqaNotifListenerService.findMediaControllerFromNotifs(ctx);
+        return null;
     }
 
     private void populateMediaStateJson(JSONObject obj) {
@@ -700,14 +680,6 @@ public class HttpFileServer {
             } else if (!TalqaServerService.isKeepAliveAudioActive()) {
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
                 if (am != null) playing = am.isMusicActive();
-            }
-            if (title.isEmpty()) {
-                String[] nm = TalqaNotifListenerService.findMediaNotifMeta(ctx);
-                if (nm != null && nm.length >= 3) {
-                    title = nm[0];
-                    if (artist.isEmpty()) artist = nm[1];
-                    if (appName.isEmpty()) appName = nm[2];
-                }
             }
         } catch (Exception ignored) {}
         try {
@@ -903,45 +875,32 @@ public class HttpFileServer {
     private void handleNotifications(OutputStream out, boolean keepAlive) throws Exception {
         JSONObject resp = new JSONObject();
         resp.put("ok", true);
-        resp.put("enabled", TalqaNotifListenerService.isEnabled(ctx));
-        resp.put("items", TalqaNotifListenerService.getActiveNotificationsJson(ctx));
+        resp.put("enabled", false);
+        resp.put("items", new JSONArray());
         sendJson(out, 200, resp.toString(), keepAlive);
     }
 
     private void handleNotifReply(JSONObject json, OutputStream out, boolean keepAlive) throws Exception {
-        String key = json.optString("key", "");
-        String text = json.optString("text", "");
-        boolean ok = TalqaNotifListenerService.sendReply(ctx, key, text);
         JSONObject resp = new JSONObject();
-        resp.put("ok", ok);
-        if (!ok) resp.put("error", "Reply unavailable for this notification");
-        sendJson(out, ok ? 200 : 400, resp.toString(), keepAlive);
+        resp.put("ok", false);
+        resp.put("error", "Notifications listener disabled");
+        sendJson(out, 400, resp.toString(), keepAlive);
     }
 
     private void handleNotifDismiss(JSONObject json, OutputStream out, boolean keepAlive) throws Exception {
-        String key = json.optString("key", "");
-        boolean ok = TalqaNotifListenerService.dismiss(key);
         JSONObject resp = new JSONObject();
-        resp.put("ok", ok);
+        resp.put("ok", false);
         sendJson(out, 200, resp.toString(), keepAlive);
     }
 
     private void handleNotifClearAll(OutputStream out, boolean keepAlive) throws Exception {
-        boolean ok = TalqaNotifListenerService.dismissAll();
         JSONObject resp = new JSONObject();
-        resp.put("ok", ok);
+        resp.put("ok", false);
         sendJson(out, 200, resp.toString(), keepAlive);
     }
 
     private void handleNotifOpenSettings(OutputStream out, boolean keepAlive) throws Exception {
-        try {
-            Intent it = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(it);
-            sendJson(out, 200, "{\"ok\":true}", keepAlive);
-        } catch (Exception e) {
-            sendJson(out, 500, "{\"ok\":false,\"error\":\"Cannot open notification settings\"}", keepAlive);
-        }
+        sendJson(out, 200, "{\"ok\":false,\"error\":\"Notifications listener disabled\"}", keepAlive);
     }
 
     // ==================== PHONE CONTROLS & RING MY PHONE ====================
@@ -1086,10 +1045,21 @@ public class HttpFileServer {
     // ==================== APPS / APK MANAGER ====================
     private void handleAppsList(boolean includeSystem, OutputStream out, boolean keepAlive) throws Exception {
         PackageManager pm = ctx.getPackageManager();
-        List<PackageInfo> pkgs = pm.getInstalledPackages(0);
+        Intent launchIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved = pm.queryIntentActivities(launchIntent, 0);
+        HashSet<String> seen = new HashSet<String>();
         ArrayList<JSONObject> list = new ArrayList<JSONObject>();
-        if (pkgs != null) {
-            for (PackageInfo pi : pkgs) {
+        if (resolved != null) {
+            for (ResolveInfo ri : resolved) {
+                if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                String pkgName = ri.activityInfo.packageName;
+                if (!seen.add(pkgName)) continue;
+                PackageInfo pi;
+                try {
+                    pi = pm.getPackageInfo(pkgName, 0);
+                } catch (Exception ignored) {
+                    continue;
+                }
                 if (pi == null || pi.applicationInfo == null) continue;
                 ApplicationInfo ai = pi.applicationInfo;
                 boolean isSys = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
@@ -1204,81 +1174,6 @@ public class HttpFileServer {
             sendSimple(out, 404, "text/plain", new byte[0], keepAlive);
             return keepAlive;
         }
-    }
-
-    private void launchApkInstaller(File apkFile) {
-        Uri uri = Uri.parse("content://" + ApkFileProvider.AUTHORITY + "/TalqaPhone_install.apk");
-        Intent it = new Intent(Intent.ACTION_VIEW);
-        it.setDataAndType(uri, "application/vnd.android.package-archive");
-        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        ctx.startActivity(it);
-    }
-
-    private void handleInstallApkPath(JSONObject json, OutputStream out, boolean keepAlive) throws Exception {
-        String p = json.optString("path", "");
-        File src = resolveSdFile(p);
-        if (src == null || !src.exists() || !src.isFile()) {
-            sendJson(out, 404, "{\"ok\":false,\"error\":\"APK not found\"}", keepAlive);
-            return;
-        }
-        File dst = new File(ctx.getCacheDir(), "TalqaPhone_install.apk");
-        copyFileStream(src, dst);
-        launchApkInstaller(dst);
-        sendJson(out, 200, "{\"ok\":true}", keepAlive);
-    }
-
-    private boolean handleInstallApkUpload(InputStream in, long contentLen, boolean chunked, OutputStream out, boolean keepAlive) throws Exception {
-        File dst = new File(ctx.getCacheDir(), "TalqaPhone_install.apk");
-        boolean complete = false;
-        FileOutputStream fos = new FileOutputStream(dst);
-        try {
-            byte[] buf = new byte[65536];
-            if (chunked) {
-                while (true) {
-                    String line = readLine(in);
-                    if (line == null) break;
-                    int semi = line.indexOf(';');
-                    String hex = (semi >= 0 ? line.substring(0, semi) : line).trim();
-                    int cLen = hex.isEmpty() ? 0 : Integer.parseInt(hex, 16);
-                    if (cLen < 0) break;
-                    if (cLen == 0) {
-                        String tr;
-                        while ((tr = readLine(in)) != null && !tr.isEmpty()) {}
-                        complete = true;
-                        break;
-                    }
-                    int rem = cLen;
-                    while (rem > 0) {
-                        int n = in.read(buf, 0, Math.min(buf.length, rem));
-                        if (n <= 0) break;
-                        fos.write(buf, 0, n);
-                        rem -= n;
-                    }
-                    if (rem > 0) break;
-                    readLine(in);
-                }
-            } else if (contentLen > 0) {
-                long rem = contentLen;
-                while (rem > 0) {
-                    int n = in.read(buf, 0, (int) Math.min(buf.length, rem));
-                    if (n <= 0) break;
-                    fos.write(buf, 0, n);
-                    rem -= n;
-                }
-                complete = (rem == 0);
-            }
-            fos.flush();
-        } finally {
-            try { fos.close(); } catch (Exception ignored) {}
-        }
-        if (!complete || dst.length() < 1024) {
-            try { dst.delete(); } catch (Exception ignored) {}
-            sendJson(out, 400, "{\"ok\":false,\"error\":\"Incomplete APK upload\"}", false);
-            return false;
-        }
-        launchApkInstaller(dst);
-        sendJson(out, 200, "{\"ok\":true,\"size\":" + dst.length() + "}", keepAlive);
-        return keepAlive;
     }
 
     private File resolveSdFile(String p) {

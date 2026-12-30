@@ -11216,34 +11216,15 @@
         }
         frag.appendChild(span);
       });
-      const cntBadge = document.createElement('span');
-      cntBadge.className = 'crumb-cnt';
-      cntBadge.id = 'pathCountBadge';
-      cntBadge.style.display = 'none';
-      frag.appendChild(cntBadge);
       box.replaceChildren(frag);
-      if (typeof _lastTopPathCount === 'number') updateTopPathCount(_lastTopPathCount);
       requestAnimationFrame(() => { box.scrollLeft = box.scrollWidth; });
     }
 
     let _lastTopPathCount = null;
     function updateTopPathCount(count) {
       _lastTopPathCount = typeof count === 'number' ? count : null;
-      const box = document.getElementById('pathText');
-      if (!box) return;
-      let badge = document.getElementById('pathCountBadge');
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'crumb-cnt';
-        badge.id = 'pathCountBadge';
-        box.appendChild(badge);
-      }
-      if (typeof count === 'number' && count >= 0 && currentDir !== '__cleaner__') {
-        badge.textContent = count.toLocaleString();
-        badge.style.display = 'inline-flex';
-      } else {
-        badge.style.display = 'none';
-      }
+      const badge = document.getElementById('pathCountBadge');
+      if (badge) badge.style.display = 'none';
     }
 
     async function loadDir(dir, forceFresh = false) {

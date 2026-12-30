@@ -2,10 +2,12 @@ package com.talqaphone.app;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -336,10 +338,17 @@ public class TalqaHubData {
 
         try {
             PackageManager pm = ctx.getPackageManager();
-            List<ApplicationInfo> apps = pm.getInstalledApplications(0);
+            Intent launchIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(launchIntent, 0);
+            HashSet<String> seen = new HashSet<>();
             int u = 0;
-            for (ApplicationInfo ai : apps) {
-                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0) u++;
+            if (resolved != null) {
+                for (ResolveInfo ri : resolved) {
+                    if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                    if (!seen.add(ri.activityInfo.packageName)) continue;
+                    ApplicationInfo ai = ri.activityInfo.applicationInfo;
+                    if (ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0) u++;
+                }
             }
             s.appCount = u;
         } catch (Exception ignored) {}
@@ -769,23 +778,36 @@ public class TalqaHubData {
         List<FileItem> out = new ArrayList<>();
         try {
             PackageManager pm = ctx.getPackageManager();
-            List<PackageInfo> pkgs = pm.getInstalledPackages(0);
-            for (PackageInfo pi : pkgs) {
-                ApplicationInfo ai = pi.applicationInfo;
-                if (ai == null) continue;
-                boolean isSys = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                if (userOnly && isSys) continue;
-                FileItem it = new FileItem();
-                CharSequence lbl = pm.getApplicationLabel(ai);
-                it.name = lbl != null ? lbl.toString() : pi.packageName;
-                it.pkgName = pi.packageName;
-                it.appVersion = pi.versionName != null ? ("v" + pi.versionName) : "";
-                it.path = ai.sourceDir != null ? ai.sourceDir : "";
-                it.size = (!it.path.isEmpty()) ? new File(it.path).length() : 0L;
-                it.mtime = pi.lastUpdateTime > 0 ? pi.lastUpdateTime : pi.firstInstallTime;
-                it.isSystemApp = isSys;
-                it.ext = ".apk";
-                out.add(it);
+            Intent launchIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(launchIntent, 0);
+            HashSet<String> seen = new HashSet<>();
+            if (resolved != null) {
+                for (ResolveInfo ri : resolved) {
+                    if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    if (!seen.add(pkg)) continue;
+                    PackageInfo pi;
+                    try {
+                        pi = pm.getPackageInfo(pkg, 0);
+                    } catch (Exception ignored) {
+                        continue;
+                    }
+                    ApplicationInfo ai = pi.applicationInfo;
+                    if (ai == null) continue;
+                    boolean isSys = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                    if (userOnly && isSys) continue;
+                    FileItem it = new FileItem();
+                    CharSequence lbl = pm.getApplicationLabel(ai);
+                    it.name = lbl != null ? lbl.toString() : pi.packageName;
+                    it.pkgName = pi.packageName;
+                    it.appVersion = pi.versionName != null ? ("v" + pi.versionName) : "";
+                    it.path = ai.sourceDir != null ? ai.sourceDir : "";
+                    it.size = (!it.path.isEmpty()) ? new File(it.path).length() : 0L;
+                    it.mtime = pi.lastUpdateTime > 0 ? pi.lastUpdateTime : pi.firstInstallTime;
+                    it.isSystemApp = isSys;
+                    it.ext = ".apk";
+                    out.add(it);
+                }
             }
         } catch (Exception ignored) {}
         return out;
