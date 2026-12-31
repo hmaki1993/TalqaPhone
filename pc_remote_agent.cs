@@ -33,6 +33,7 @@ class PcRemoteAgent
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -1102,18 +1103,21 @@ class PcRemoteAgent
         }
         if (a == "max")
         {
-            ShowWindow(hWnd, 3);
+            ShowWindow(hWnd, IsZoomed(hWnd) ? 9 : 3);
             return "OK";
         }
         if (a == "focus")
         {
             if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
             else ShowWindow(hWnd, 5);
+            TapVk(0x12); // Unlock Windows foreground lock
             IntPtr fg = GetForegroundWindow();
             uint dummy = 0;
             uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
+            uint targetTid = GetWindowThreadProcessId(hWnd, out dummy);
             uint curTid = GetCurrentThreadId();
             if (fgTid != 0 && fgTid != curTid) AttachThreadInput(curTid, fgTid, true);
+            if (targetTid != 0 && targetTid != curTid) AttachThreadInput(curTid, targetTid, true);
             try
             {
                 BringWindowToTop(hWnd);
@@ -1121,6 +1125,7 @@ class PcRemoteAgent
             }
             finally
             {
+                if (targetTid != 0 && targetTid != curTid) AttachThreadInput(curTid, targetTid, false);
                 if (fgTid != 0 && fgTid != curTid) AttachThreadInput(curTid, fgTid, false);
             }
             return "OK";
@@ -1639,6 +1644,7 @@ class PcRemoteAgent
             case "media_prev": TapVk(0xB1); break;
             case "alt_f4": TapCombo(0x12, 0x73); break;
             case "alt_tab": TapCombo(0x12, 0x09); break;
+            case "shift_tab": TapCombo(0x10, 0x09); break;
             case "copy": TapCombo(0x11, 0x43); break;
             case "paste": TapCombo(0x11, 0x56); break;
             case "cut": TapCombo(0x11, 0x58); break;
