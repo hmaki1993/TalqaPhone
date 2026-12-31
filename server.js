@@ -694,7 +694,8 @@ async function execPcRemoteInputObj(body) {
     const nx = Number(body.x), ny = Number(body.y);
     const btn = String(body.btn || 'left');
     if (isFinite(nx) && isFinite(ny)) {
-      out = await sendPcRemoteCmd(`TAP_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}|CHECK`, 2500);
+      const checkFlag = (btn === 'left' && !body.noCaret) ? '|CHECK' : '';
+      out = await sendPcRemoteCmd(`TAP_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}${checkFlag}`, 2500);
       if (out && out.includes('|CARET')) caret = true;
     }
   } else if (type === 'down_abs') {
@@ -711,7 +712,7 @@ async function execPcRemoteInputObj(body) {
     out = await sendPcRemoteCmd(`MOVE_REL|${dx}|${dy}`, 2500);
   } else if (type === 'click') {
     const btn = String(body.btn || 'left');
-    if (btn === 'left') {
+    if (btn === 'left' && !body.noCaret) {
       out = await sendPcRemoteCmd('CLICK|left|CHECK', 2500);
       if (out && out.includes('|CARET')) caret = true;
     } else {
@@ -6838,14 +6839,12 @@ server.on('upgrade', async (req, socket) => {
     let ffGen = 0;
     let h264Failed = false;
     let h264WaitingIdr = true;
-    let h264FlushTimer = null;
+    let lastKfRestartAt = 0;
 
     const stopH264Proc = () => {
       ffGen++;
       ffKey = '';
       h264WaitingIdr = true;
-      clearTimeout(h264FlushTimer);
-      h264FlushTimer = null;
       if (ffProc) {
         const p = ffProc;
         ffProc = null;
@@ -6915,26 +6914,30 @@ server.on('upgrade', async (req, socket) => {
       const outW = useScale ? (reqW & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
 
+      const isLowBw = (maxKbps <= 3000);
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=0`
+        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=${isLowBw ? 0 : 1}`
         : `ddagrab=framerate=${fps}:draw_mouse=1`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=fast_bilinear` : '';
 
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
-        const qmax = Math.min(34, cq + 5);
-        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(350, Math.round(maxKbps / 4));
+        const bufKbps = isLowBw ? Math.max(350, Math.round(maxKbps / 4)) : Math.max(1200, Math.round(maxKbps / 2));
+        const prof = isLowBw ? 'high' : 'baseline';
         args = [
           '-hide_banner', '-loglevel', 'warning',
+          '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
-          '-fps_mode', 'vfr',
-          '-c:v', 'h264_nvenc', '-profile:v', 'baseline', '-preset', 'p1', '-tune', 'ull',
-          '-zerolatency', '1', '-delay', '0', '-surfaces', '4', '-dpb_size', '1', '-rc-lookahead', '0',
-          '-spatial-aq', '0', '-temporal-aq', '0', '-b_adapt', '0',
-          '-rc', 'vbr', '-cq', String(cq), '-qmin', '19', '-qmax', String(qmax), '-b:v', '0',
-          '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
+          ...(isLowBw ? ['-fps_mode', 'vfr'] : []),
+          '-c:v', 'h264_nvenc', '-profile:v', prof, '-preset', 'p1', '-tune', 'ull',
+          '-zerolatency', '1', '-delay', '0', '-surfaces', '2', '-dpb_size', '1', '-rc-lookahead', '0',
+          ...(isLowBw ? ['-spatial-aq', '1', '-aq-strength', '8'] : []), '-temporal-aq', '0', '-b_adapt', '0',
+          ...(isLowBw
+            ? ['-rc', 'cbr', '-b:v', `${maxKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`]
+            : ['-rc', 'vbr', '-cq', String(cq), '-b:v', '0', '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`]),
           '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
-          '-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0',
+          '-flags', '+low_delay',
+          ...(isLowBw ? ['-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0'] : []),
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
@@ -7089,7 +7092,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 3000) ? 40 * 1024 : 260 * 1024;
+            const maxQ = (maxKbps && maxKbps <= 3000) ? 96 * 1024 : 512 * 1024;
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
@@ -7219,8 +7222,12 @@ server.on('upgrade', async (req, socket) => {
           }
           if (obj.type === 'keyframe') {
             if (streamCfg.active && useH264 && !h264Failed) {
-              ffKey = '';
-              startH264Stream(streamCfg);
+              const nowKf = Date.now();
+              if (nowKf - lastKfRestartAt >= 4000) {
+                lastKfRestartAt = nowKf;
+                ffKey = '';
+                startH264Stream(streamCfg);
+              }
             } else {
               kickPusher(true);
             }

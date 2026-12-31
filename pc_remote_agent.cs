@@ -401,7 +401,7 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(45);
+                Thread.Sleep(18);
                 bool hasCaret = CheckEditableCaretAfterClick(x, y);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
@@ -534,7 +534,7 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(45);
+                Thread.Sleep(18);
                 POINT curPt;
                 int cx = -1, cy = -1;
                 if (GetCursorPos(out curPt)) { cx = curPt.X; cy = curPt.Y; }
@@ -1503,7 +1503,7 @@ class PcRemoteAgent
             th.IsBackground = true;
             th.SetApartmentState(ApartmentState.MTA);
             th.Start();
-            done.Wait(90);
+            done.Wait(45);
         }
         catch { }
         if (uiaResult == 1) return true;

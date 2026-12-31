@@ -447,6 +447,11 @@ public class SfIconDrawable extends Drawable {
             c.drawCircle(6.5f, 17.5f, 2.6f, p);
             c.drawLine(8.5f, 8.5f, 19.5f, 19.5f, p);
             c.drawLine(8.5f, 15.5f, 19.5f, 4.5f, p);
+        } else if ("paste".equals(name)) {
+            c.drawRoundRect(new RectF(5.5f, 5.5f, 18.5f, 20.5f), 2.2f, 2.2f, p);
+            c.drawRoundRect(new RectF(9f, 3.5f, 15f, 6.5f), 1.2f, 1.2f, p);
+            c.drawLine(8.5f, 11f, 15.5f, 11f, p);
+            c.drawLine(8.5f, 15f, 13.5f, 15f, p);
         } else if ("select_all".equals(name)) {
             c.drawRoundRect(new RectF(4.5f, 4.5f, 19.5f, 19.5f), 3.2f, 3.2f, p);
             path.moveTo(8.5f, 12.2f); path.lineTo(11f, 14.8f); path.lineTo(15.8f, 9.4f);

@@ -1102,11 +1102,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         private final Typeface boldTf = Typeface.create("sans-serif-medium", Typeface.BOLD);
 
         private boolean delHoldActive = false;
+        private boolean downCommitted = false;
         private final Runnable delRepeatTask = new Runnable() {
             @Override public void run() {
                 if (!delHoldActive) return;
                 if (listener != null) listener.onKeyAction("backspace");
-                uiHandler.postDelayed(this, 55L);
+                uiHandler.postDelayed(this, 28L);
             }
         };
 
@@ -1116,7 +1117,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 if ("⌫".equals(pressedCell.label)) {
                     delHoldActive = true;
                     if (listener != null) listener.onKeyAction("backspace");
-                    uiHandler.postDelayed(delRepeatTask, 65L);
+                    uiHandler.postDelayed(delRepeatTask, 28L);
                     return;
                 }
                 String lk = pressedCell.label.length() == 1 ? pressedCell.label.toLowerCase() : pressedCell.label;
@@ -1579,9 +1580,67 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 variationKey = null;
                 variations = null;
                 delHoldActive = false;
+                downCommitted = false;
                 if (pressedCell != null) {
                     taptic(this);
-                    uiHandler.postDelayed(longPressTask, 350L);
+                    String lbl = pressedCell.label;
+                    if ("⌫".equals(lbl)) {
+                        downCommitted = true;
+                        if (listener != null) listener.onKeyAction("backspace");
+                        uiHandler.postDelayed(longPressTask, 200L);
+                    } else if ("↵".equals(lbl)) {
+                        downCommitted = true;
+                        if (listener != null) listener.onKeyAction("enter");
+                    } else if (!isSpaceDown && !"⇧".equals(lbl) && !"?123".equals(lbl) && !"؟١٢٣".equals(lbl)
+                            && !"=\\<".equals(lbl) && !"ABC".equals(lbl) && !"😊".equals(lbl)) {
+                        String lk = lbl.length() == 1 ? lbl.toLowerCase() : lbl;
+                        List<String> vars = VARIATIONS.get(lk);
+                        if (vars == null || vars.isEmpty()) {
+                            downCommitted = true;
+                            handleKeyTap(pressedCell);
+                        } else {
+                            uiHandler.postDelayed(longPressTask, 300L);
+                        }
+                    } else {
+                        uiHandler.postDelayed(longPressTask, 350L);
+                    }
+                }
+                invalidate();
+                return true;
+            }
+
+            if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                uiHandler.removeCallbacks(longPressTask);
+                uiHandler.removeCallbacks(delRepeatTask);
+                if (!delHoldActive && !downCommitted && pressedCell != null && variationKey == null && !isSpaceSwiped) {
+                    handleKeyTap(pressedCell);
+                }
+                delHoldActive = false;
+                variationKey = null;
+                variations = null;
+                int pIdx = e.getActionIndex();
+                float px = e.getX(pIdx), py = e.getY(pIdx);
+                KeyCell pCell = findCell(px, py);
+                pressedCell = pCell;
+                isSpaceDown = (pCell != null && pCell == spaceCell);
+                isSpaceSwiped = false;
+                spaceDownX = px;
+                downCommitted = false;
+                if (pCell != null) {
+                    taptic(this);
+                    String lbl = pCell.label;
+                    if ("⌫".equals(lbl)) {
+                        downCommitted = true;
+                        if (listener != null) listener.onKeyAction("backspace");
+                        uiHandler.postDelayed(longPressTask, 200L);
+                    } else if ("↵".equals(lbl)) {
+                        downCommitted = true;
+                        if (listener != null) listener.onKeyAction("enter");
+                    } else if (!isSpaceDown && !"⇧".equals(lbl) && !"?123".equals(lbl) && !"؟١٢٣".equals(lbl)
+                            && !"=\\<".equals(lbl) && !"ABC".equals(lbl) && !"😊".equals(lbl)) {
+                        downCommitted = true;
+                        handleKeyTap(pCell);
+                    }
                 }
                 invalidate();
                 return true;
@@ -1623,7 +1682,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                         if (shiftOnce && !capsLock) shiftOnce = false;
                     } else if (isSpaceDown && isSpaceSwiped) {
                         setArabic(!arabicMode);
-                    } else if (!wasDelHold && pressedCell != null) {
+                    } else if (!wasDelHold && !downCommitted && pressedCell != null) {
                         handleKeyTap(pressedCell);
                     }
                 }
