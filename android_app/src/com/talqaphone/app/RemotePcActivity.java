@@ -1016,6 +1016,7 @@ public class RemotePcActivity extends Activity {
             h264Active = false;
             mainHandler.post(new Runnable() {
                 @Override public void run() {
+                    if (videoSurfaceView != null) videoSurfaceView.setAlpha(0f);
                     if (screenCanvas != null) screenCanvas.invalidate();
                 }
             });
@@ -1108,6 +1109,13 @@ public class RemotePcActivity extends Activity {
                                             showOnlineUi();
                                         }
                                     });
+                                    mainHandler.postDelayed(new Runnable() {
+                                        @Override public void run() {
+                                            if (h264Active && videoSurfaceView != null) {
+                                                videoSurfaceView.setAlpha(1f);
+                                            }
+                                        }
+                                    }, 45L);
                                 }
                             } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                                 MediaFormat outFmt = codec.getOutputFormat();
@@ -1185,7 +1193,7 @@ public class RemotePcActivity extends Activity {
                     if (!startH264DecoderLocked(w, h, sps, pps)) return;
                 }
                 if (h264NeedKey && !isKey) return;
-                int inIdx = h264Codec.dequeueInputBuffer(16000L);
+                int inIdx = h264Codec.dequeueInputBuffer(3000L);
                 if (inIdx < 0) {
                     if (!isKey) {
                         h264NeedKey = true;
@@ -1779,6 +1787,7 @@ public class RemotePcActivity extends Activity {
         }
 
         videoSurfaceView = new SurfaceView(this);
+        videoSurfaceView.setAlpha(0f);
         videoSurfaceView.setZOrderMediaOverlay(false);
         videoSurfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
@@ -2832,7 +2841,7 @@ public class RemotePcActivity extends Activity {
                     accDx += dx * gain;
                     accDy += dy * gain;
                     boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                    long moveStepMs = isRem ? 6L : 4L;
+                    long moveStepMs = isRem ? 5L : 0L;
                     if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                         int sx = Math.round(accDx);
                         int sy = Math.round(accDy);
@@ -3589,7 +3598,7 @@ public class RemotePcActivity extends Activity {
                         accDx += dx * gain;
                         accDy += dy * gain;
                         boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                        long moveStepMs = isRem ? 10L : 0L;
+                        long moveStepMs = isRem ? 5L : 0L;
                         if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                             int sendX = Math.round(accDx);
                             int sendY = Math.round(accDy);
@@ -7493,7 +7502,7 @@ public class RemotePcActivity extends Activity {
                     } else if (dragHoldActive) {
                         if (dragDirectMode) {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 8L : 3L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 6L : 0L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
@@ -7577,7 +7586,7 @@ public class RemotePcActivity extends Activity {
                             invalidate();
                         } else {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 8L : 3L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 6L : 0L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);

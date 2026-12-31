@@ -654,6 +654,26 @@ function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
         last.timeoutMs = effTimeout;
         return;
       }
+      if (typeof cmdLine === 'string' && cmdLine.startsWith('EDIT|') && last.cmdLine.startsWith('EDIT|')) {
+        const p1 = last.cmdLine.split('|');
+        const p2 = cmdLine.split('|');
+        let bs1 = parseInt(p1[1] || '0', 10) || 0;
+        let t1 = p1[2] ? Buffer.from(p1[2], 'base64').toString('utf8') : '';
+        let bs2 = parseInt(p2[1] || '0', 10) || 0;
+        const t2 = p2[2] ? Buffer.from(p2[2], 'base64').toString('utf8') : '';
+        while (bs2 > 0 && t1.length > 0) {
+          t1 = t1.slice(0, -1);
+          bs2--;
+        }
+        const totalBs = Math.min(64, bs1 + bs2);
+        const totalTxt = (t1 + t2).slice(0, 500);
+        const totalB64 = totalTxt ? Buffer.from(totalTxt, 'utf8').toString('base64') : '';
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = `EDIT|${totalBs}|${totalB64}`;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
     }
     pcInputQueue.push({ cmdLine, timeoutMs: effTimeout, resolve });
     drainPcInputQueue();

@@ -1107,7 +1107,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             @Override public void run() {
                 if (!delHoldActive) return;
                 if (listener != null) listener.onKeyAction("backspace");
-                uiHandler.postDelayed(this, 28L);
+                uiHandler.postDelayed(this, 15L);
             }
         };
 
@@ -1117,7 +1117,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 if ("⌫".equals(pressedCell.label)) {
                     delHoldActive = true;
                     if (listener != null) listener.onKeyAction("backspace");
-                    uiHandler.postDelayed(delRepeatTask, 28L);
+                    uiHandler.postDelayed(delRepeatTask, 15L);
                     return;
                 }
                 String lk = pressedCell.label.length() == 1 ? pressedCell.label.toLowerCase() : pressedCell.label;
@@ -1587,7 +1587,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     if ("⌫".equals(lbl)) {
                         downCommitted = true;
                         if (listener != null) listener.onKeyAction("backspace");
-                        uiHandler.postDelayed(longPressTask, 200L);
+                        uiHandler.postDelayed(longPressTask, 135L);
                     } else if ("↵".equals(lbl)) {
                         downCommitted = true;
                         if (listener != null) listener.onKeyAction("enter");
@@ -1599,10 +1599,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                             downCommitted = true;
                             handleKeyTap(pressedCell);
                         } else {
-                            uiHandler.postDelayed(longPressTask, 300L);
+                            uiHandler.postDelayed(longPressTask, 230L);
                         }
                     } else {
-                        uiHandler.postDelayed(longPressTask, 350L);
+                        uiHandler.postDelayed(longPressTask, 260L);
                     }
                 }
                 invalidate();
@@ -1632,7 +1632,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     if ("⌫".equals(lbl)) {
                         downCommitted = true;
                         if (listener != null) listener.onKeyAction("backspace");
-                        uiHandler.postDelayed(longPressTask, 200L);
+                        uiHandler.postDelayed(longPressTask, 135L);
                     } else if ("↵".equals(lbl)) {
                         downCommitted = true;
                         if (listener != null) listener.onKeyAction("enter");

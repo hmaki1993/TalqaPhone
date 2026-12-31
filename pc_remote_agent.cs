@@ -391,7 +391,7 @@ class PcRemoteAgent
             {
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(35);
+                Thread.Sleep(15);
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
             }
@@ -402,7 +402,7 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(18);
+                Thread.Sleep(5);
                 bool hasCaret = CheckEditableCaretAfterClick(x, y);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
@@ -511,7 +511,7 @@ class PcRemoteAgent
             {
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(45);
+                Thread.Sleep(15);
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
             }
@@ -535,7 +535,7 @@ class PcRemoteAgent
             }
             if (checkCaret && kind == "left")
             {
-                Thread.Sleep(18);
+                Thread.Sleep(5);
                 POINT curPt;
                 int cx = -1, cy = -1;
                 if (GetCursorPos(out curPt)) { cx = curPt.X; cy = curPt.Y; }
@@ -549,7 +549,19 @@ class PcRemoteAgent
             int bs = 0;
             int.TryParse(parts[1], out bs);
             bs = Math.Max(0, Math.Min(64, bs));
-            for (int i = 0; i < bs; i++) TapVk(0x08);
+            if (bs > 0)
+            {
+                var bsList = new INPUT[bs * 2];
+                for (int i = 0; i < bs; i++)
+                {
+                    bsList[i * 2].type = INPUT_KEYBOARD;
+                    bsList[i * 2].U.ki.wVk = 0x08;
+                    bsList[i * 2 + 1].type = INPUT_KEYBOARD;
+                    bsList[i * 2 + 1].U.ki.wVk = 0x08;
+                    bsList[i * 2 + 1].U.ki.dwFlags = KEYEVENTF_KEYUP;
+                }
+                SendInput((uint)bsList.Length, bsList, Marshal.SizeOf(typeof(INPUT)));
+            }
             if (!string.IsNullOrEmpty(parts[2]))
             {
                 string txt = Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]));
