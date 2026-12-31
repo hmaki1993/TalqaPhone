@@ -776,11 +776,11 @@ public class RemotePcActivity extends Activity {
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 21; hKbps = 2400; hGop = 60;
+                            hFps = 60; hCq = 19; hKbps = 4500; hGop = 300;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 27; hKbps = 900; hGop = 60;
+                            hFps = 45; hCq = 26; hKbps = 1400; hGop = 240;
                         } else {
-                            hFps = 60; hCq = 23; hKbps = 1500; hGop = 60;
+                            hFps = 60; hCq = 22; hKbps = 2800; hGop = 300;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,

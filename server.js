@@ -6915,6 +6915,9 @@ server.on('upgrade', async (req, socket) => {
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
 
       const isLowBw = (maxKbps <= 3000);
+      const effMaxKbps = isLowBw ? Math.max(maxKbps, 2600) : maxKbps;
+      const effCq = isLowBw ? Math.min(cq, 22) : cq;
+      const effGop = isLowBw ? Math.max(gop, 240) : gop;
       const ddaSrc = ffInfo.hasDdaDup
         ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=${isLowBw ? 0 : 1}`
         : `ddagrab=framerate=${fps}:draw_mouse=1`;
@@ -6922,20 +6925,19 @@ server.on('upgrade', async (req, socket) => {
 
       let args;
       if (ffInfo.hasDda && ffInfo.hasNvenc) {
-        const bufKbps = isLowBw ? Math.max(350, Math.round(maxKbps / 4)) : Math.max(1200, Math.round(maxKbps / 2));
+        const bufKbps = isLowBw ? Math.max(1200, Math.round(effMaxKbps * 0.75)) : Math.max(1200, Math.round(effMaxKbps / 2));
         const prof = isLowBw ? 'high' : 'baseline';
+        const nvPreset = isLowBw ? 'p2' : 'p1';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(isLowBw ? ['-fps_mode', 'vfr'] : []),
-          '-c:v', 'h264_nvenc', '-profile:v', prof, '-preset', 'p1', '-tune', 'ull',
+          '-c:v', 'h264_nvenc', '-profile:v', prof, '-preset', nvPreset, '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '2', '-dpb_size', '1', '-rc-lookahead', '0',
           ...(isLowBw ? ['-spatial-aq', '1', '-aq-strength', '8'] : []), '-temporal-aq', '0', '-b_adapt', '0',
-          ...(isLowBw
-            ? ['-rc', 'cbr', '-b:v', `${maxKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`]
-            : ['-rc', 'vbr', '-cq', String(cq), '-b:v', '0', '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`]),
-          '-g', String(gop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
+          '-rc', 'vbr', '-cq', String(effCq), '-b:v', '0', '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
+          '-g', String(effGop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
           '-flags', '+low_delay',
           ...(isLowBw ? ['-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0'] : []),
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7092,7 +7094,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 3000) ? 96 * 1024 : 512 * 1024;
+            const maxQ = (maxKbps && maxKbps <= 3000) ? 180 * 1024 : 512 * 1024;
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
