@@ -2464,6 +2464,61 @@ async function handleHttpRequest(req, res) {
     return;
   }
 
+  if (p.startsWith('/api/web-session/')) {
+    const tok = req.headers['x-talqa-token'] || urlObj.searchParams.get('token') || '';
+    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end('{"ok":false,"error":"Unauthorized"}');
+      return;
+    }
+    if (p === '/api/web-session/create' && req.method === 'POST') {
+      pruneWebSessions();
+      while (webSessions.size >= 8) {
+        const oldestKey = webSessions.keys().next().value;
+        if (!oldestKey) break;
+        const oldSess = webSessions.get(oldestKey);
+        revokeWebSession(oldSess ? oldSess.id : oldestKey);
+      }
+      const id = 'ws_' + crypto.randomBytes(6).toString('hex');
+      const webToken = 'wt_' + crypto.randomBytes(32).toString('hex');
+      const now = Date.now();
+      const expiresAt = now + WEB_SESSION_TTL_MS;
+      webSessions.set(webToken, { id, createdAt: now, expiresAt, sockets: new Set() });
+      const remoteUrl = (remoteTunnel && typeof remoteTunnel.getRemoteUrl === 'function')
+        ? (remoteTunnel.getRemoteUrl() || '')
+        : '';
+      return json(res, {
+        ok: true,
+        id,
+        webToken,
+        remoteUrl,
+        pcName: pcDisplayName,
+        expiresAt
+      });
+    }
+    if (p === '/api/web-session/list' && req.method === 'GET') {
+      pruneWebSessions();
+      const sessions = [];
+      for (const sess of webSessions.values()) {
+        sessions.push({
+          id: sess.id,
+          createdAt: sess.createdAt,
+          expiresAt: sess.expiresAt,
+          connectedCount: sess.sockets ? sess.sockets.size : 0
+        });
+      }
+      return json(res, { ok: true, sessions });
+    }
+    if (p === '/api/web-session/revoke' && req.method === 'POST') {
+      let body = {};
+      try { body = await readJsonBody(req); } catch (_) {}
+      const target = body && body.all ? true : String((body && body.id) || '').trim();
+      const revoked = target ? revokeWebSession(target) : 0;
+      return json(res, { ok: true, revoked });
+    }
+    return json(res, { ok: false, error: 'Not found' }, 404);
+  }
+
   // ==================== REMOTE PC CONTROL (PHONE -> PC OVER WI-FI OR INTERNET!) ====================
   if (p.startsWith('/api/pc-remote/')) {
     const tok = req.headers['x-talqa-token'] || urlObj.searchParams.get('token') || '';
@@ -2556,54 +2611,6 @@ async function handleHttpRequest(req, res) {
       if (!allowed.has(mode)) return json(res, { ok: false, error: 'Invalid power mode' }, 400);
       const out = await sendPcRemoteCmd('POWER|' + mode, 3000);
       return json(res, { ok: !!(out && out.startsWith('OK')) });
-    }
-
-    if (p === '/api/web-session/create' && req.method === 'POST') {
-      pruneWebSessions();
-      while (webSessions.size >= 8) {
-        const oldestKey = webSessions.keys().next().value;
-        if (!oldestKey) break;
-        const oldSess = webSessions.get(oldestKey);
-        revokeWebSession(oldSess ? oldSess.id : oldestKey);
-      }
-      const id = 'ws_' + crypto.randomBytes(6).toString('hex');
-      const webToken = 'wt_' + crypto.randomBytes(32).toString('hex');
-      const now = Date.now();
-      const expiresAt = now + WEB_SESSION_TTL_MS;
-      webSessions.set(webToken, { id, createdAt: now, expiresAt, sockets: new Set() });
-      const remoteUrl = (remoteTunnel && typeof remoteTunnel.getRemoteUrl === 'function')
-        ? (remoteTunnel.getRemoteUrl() || '')
-        : '';
-      return json(res, {
-        ok: true,
-        id,
-        webToken,
-        remoteUrl,
-        pcName: pcDisplayName,
-        expiresAt
-      });
-    }
-
-    if (p === '/api/web-session/list' && req.method === 'GET') {
-      pruneWebSessions();
-      const sessions = [];
-      for (const sess of webSessions.values()) {
-        sessions.push({
-          id: sess.id,
-          createdAt: sess.createdAt,
-          expiresAt: sess.expiresAt,
-          connectedCount: sess.sockets ? sess.sockets.size : 0
-        });
-      }
-      return json(res, { ok: true, sessions });
-    }
-
-    if (p === '/api/web-session/revoke' && req.method === 'POST') {
-      let body = {};
-      try { body = await readJsonBody(req); } catch (_) {}
-      const target = body && body.all ? true : String((body && body.id) || '').trim();
-      const revoked = target ? revokeWebSession(target) : 0;
-      return json(res, { ok: true, revoked });
     }
 
     if (p === '/api/pc-remote/open' && req.method === 'POST') {
