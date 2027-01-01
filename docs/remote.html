@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>TalqaPhone — Remote PC (QR Web)</title>
+<link rel="icon" href="./logo_talqaphone.png" />
+<script src="./qrcode.min.js"></script>
+<style>
+  :root {
+    --bg: #07080d;
+    --card: rgba(18, 20, 29, 0.92);
+    --stroke: rgba(255, 255, 255, 0.10);
+    --text: #f5f7fa;
+    --muted: #9ca3af;
+    --accent: #e50914;
+    --green: #22c55e;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(1200px 700px at 50% -10%, rgba(229,9,20,0.14), transparent 60%), var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .hidden { display: none !important; }
+
+  /* Login View */
+  #loginView {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .login-card {
+    width: 100%; max-width: 440px; padding: 28px 26px; border-radius: 26px;
+    background: var(--card); border: 1px solid var(--stroke);
+    box-shadow: 0 24px 80px rgba(0,0,0,0.65); text-align: center;
+    backdrop-filter: blur(18px);
+  }
+  .brand-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .brand-left { display: flex; align-items: center; gap: 10px; }
+  .brand-left img { width: 34px; height: 34px; border-radius: 10px; }
+  .brand-title { font-size: 18px; font-weight: 800; letter-spacing: -0.2px; }
+  .lang-btn {
+    border: 1px solid var(--stroke); background: rgba(255,255,255,0.06); color: var(--text);
+    border-radius: 99px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .subtitle { font-size: 13.5px; color: var(--muted); line-height: 1.55; margin: 0 0 20px; }
+  .qr-box {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 16px; border-radius: 22px; background: #ffffff;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.45); margin-bottom: 16px;
+    min-width: 244px; min-height: 244px;
+  }
+  #qrCanvas { display: block; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 99px;
+    background: rgba(255,255,255,0.06); border: 1px solid var(--stroke); font-size: 12.5px; font-weight: 600;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.err { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .steps {
+    margin: 18px 0 16px; padding: 14px; border-radius: 16px;
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+    text-align: start; font-size: 12.5px; color: #d1d5db; line-height: 1.7;
+  }
+  .btn-refresh {
+    border: 0; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px;
+    padding: 10px 18px; border-radius: 12px; cursor: pointer;
+  }
+
+  /* Remote PC View */
+  #remoteView {
+    position: relative; width: 100%; height: 100%; background: #000;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  #pcCanvas {
+    max-width: 100%; max-height: 100%; width: auto; height: auto;
+    display: block; outline: none; cursor: default;
+    background: #05060a;
+  }
+  #topHoverZone {
+    position: fixed; top: 0; left: 0; right: 0; height: 22px; z-index: 30;
+  }
+  #topBar {
+    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 40; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+    padding: 7px 12px; border-radius: 99px;
+    background: rgba(15, 17, 24, 0.88); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(16px); box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+    transition: opacity 0.22s ease, transform 0.22s ease;
+    direction: ltr;
+  }
+  #topBar.auto-hide { opacity: 0; pointer-events: none; transform: translate(-50%, -18px); }
+  #topBar:hover, #topHoverZone:hover + #topBar, #topBar.pinned {
+    opacity: 1; pointer-events: auto; transform: translate(-50%, 0);
+  }
+  .tb-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px;
+    background: rgba(255,255,255,0.08); color: #fff; border: 0; font-size: 12px; font-weight: 700;
+    cursor: pointer; white-space: nowrap;
+  }
+  .tb-chip:hover { background: rgba(255,255,255,0.16); }
+  .tb-chip.on { background: rgba(34,197,94,0.22); color: #86efac; }
+  .tb-chip.danger { background: rgba(229,9,20,0.88); color: #fff; }
+  .tb-sep { width: 1px; height: 18px; background: rgba(255,255,255,0.14); }
+  select.tb-chip { outline: none; background: rgba(255,255,255,0.10); }
+  select.tb-chip option { background: #141620; color: #fff; }
+  #toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+    z-index: 60; padding: 9px 16px; border-radius: 99px; font-size: 12.5px; font-weight: 700;
+    background: rgba(18,20,29,0.94); border: 1px solid var(--stroke); color: #fff;
+    opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div id="loginView">
+  <div class="login-card">
+    <div class="brand-row">
+      <div class="brand-left">
+        <img src="./logo_talqaphone.png" alt="TalqaPhone" />
+        <div class="brand-title">TalqaPhone Web</div>
+      </div>
+      <button class="lang-btn" id="langToggleBtn" type="button">EN</button>
+    </div>
+    <p class="subtitle" id="loginSub">صوّر رمز الـ QR من تطبيق TalqaPhone على موبايلك لفتح كمبيوترك هنا فوراً</p>
+    <div class="qr-box"><canvas id="qrCanvas" width="212" height="212"></canvas></div>
+    <div>
+      <div class="status-pill"><span class="dot" id="loginDot"></span><span id="loginStatusTxt">في انتظار المسح من الموبايل...</span></div>
+    </div>
+    <div class="steps" id="loginSteps">
+      1. افتح <b>TalqaPhone</b> على موبايلك<br/>
+      2. من شاشة الكمبيوتر اضغط <b>فتح كمبيوترك على لابتوب (QR)</b><br/>
+      3. وجّه الكاميرا على الكود ده واضغط <b>موافق</b>
+    </div>
+    <button class="btn-refresh" id="refreshQrBtn" type="button">تحديث الكود (<span id="qrTimer">180</span>s)</button>
+  </div>
+</div>
+
+<div id="remoteView" class="hidden">
+  <div id="topHoverZone"></div>
+  <div id="topBar" class="pinned">
+    <span class="tb-chip" style="cursor:default"><span class="dot ok" id="connDot"></span><span id="pcNameLbl">PC</span><span id="fpsLbl" style="color:#9ca3af;margin-left:4px">-- FPS</span></span>
+    <select class="tb-chip" id="qualSelect" title="Quality">
+      <option value="ultra">Ultra 60</option>
+      <option value="hd">HD 30</option>
+      <option value="eco">Eco 24</option>
+    </select>
+    <button class="tb-chip" id="audioBtn" type="button">Audio Off</button>
+    <button class="tb-chip" id="pasteBtn" type="button">Paste</button>
+    <button class="tb-chip" id="altTabBtn" type="button">Alt+Tab</button>
+    <button class="tb-chip" id="winBtn" type="button">Win</button>
+    <button class="tb-chip" id="fsBtn" type="button">Fullscreen</button>
+    <span class="tb-sep"></span>
+    <button class="tb-chip danger" id="discBtn" type="button">Disconnect</button>
+  </div>
+  <canvas id="pcCanvas" tabindex="0"></canvas>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  var isAr = true;
+  var sessionId = '';
+  var aesKey = null;
+  var qrExpireSec = 180;
+  var qrTimerId = null;
+  var pollTimerId = null;
+  var ntfyEs = null;
+  var loggedIn = false;
+
+  var activeRemoteUrl = '';
+  var activeWebToken = '';
+  var videoWs = null;
+  var inputWs = null;
+  var audioWs = null;
+  var audioCtx = null;
+  var nextAudioTime = 0;
+  var audioRate = 48000;
+  var audioChannels = 2;
+  var audioEnabled = false;
+
+  var decoder = null;
+  var codecSupported = (typeof VideoDecoder !== 'undefined');
+  var waitingKeyframe = true;
+  var vidW = 1440, vidH = 900;
+  var frameCounter = 0;
+  var fpsTimerId = null;
+  var lastMoveSentAt = 0;
+  var pendingMove = null;
+  var moveRaf = 0;
+
+  var loginView = document.getElementById('loginView');
+  var remoteView = document.getElementById('remoteView');
+  var canvas = document.getElementById('pcCanvas');
+  var ctx2d = canvas.getContext('2d', { alpha: false });
+  var topBar = document.getElementById('topBar');
+  var toastEl = document.getElementById('toast');
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastEl._t);
+    toastEl._t = setTimeout(function () { toastEl.classList.remove('show'); }, 2200);
+  }
+
+  function applyLang() {
+    document.documentElement.lang = isAr ? 'ar' : 'en';
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+    document.getElementById('langToggleBtn').textContent = isAr ? 'EN' : 'عربي';
+    document.getElementById('loginSub').textContent = isAr
+      ? 'صوّر رمز الـ QR من تطبيق TalqaPhone على موبايلك لفتح كمبيوترك هنا فوراً'
+      : 'Scan this QR code from TalqaPhone on your phone to open your PC here';
+    document.getElementById('loginSteps').innerHTML = isAr
+      ? '1. افتح <b>TalqaPhone</b> على موبايلك<br/>2. اضغط <b>فتح كمبيوترك على لابتوب (QR)</b><br/>3. صوّر الكود ده واضغط <b>موافق</b>'
+      : '1. Open <b>TalqaPhone</b> on your phone<br/>2. Tap <b>Open PC on Another Laptop (QR)</b><br/>3. Scan this code and tap <b>Allow</b>';
+    document.getElementById('discBtn').textContent = isAr ? 'إنهاء' : 'Disconnect';
+    document.getElementById('fsBtn').textContent = isAr ? 'ملء الشاشة' : 'Fullscreen';
+  }
+  document.getElementById('langToggleBtn').onclick = function () { isAr = !isAr; applyLang(); };
+  applyLang();
+
+  function toHex(buf) {
+    var out = '';
+    for (var i = 0; i < buf.length; i++) out += ('0' + buf[i].toString(16)).slice(-2);
+    return out;
+  }
+
+  function toBase64Url(bytes) {
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromBase64Url(str) {
+    var s = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function stopQrWaiters() {
+    clearInterval(qrTimerId);
+    clearInterval(pollTimerId);
+    if (ntfyEs) { try { ntfyEs.close(); } catch (_) {} ntfyEs = null; }
+  }
+
+  async function tryDecryptAndConnect(b64Payload) {
+    if (loggedIn || !b64Payload || !aesKey) return;
+    try {
+      var raw = fromBase64Url(String(b64Payload).trim());
+      if (raw.length < 30) return;
+      var iv = raw.slice(0, 12);
+      var ct = raw.slice(12);
+      var plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, aesKey, ct);
+      var obj = JSON.parse(new TextDecoder().decode(plainBuf));
+      if (!obj || !obj.url || !obj.webToken) return;
+      loggedIn = true;
+      stopQrWaiters();
+      document.getElementById('loginDot').className = 'dot ok';
+      document.getElementById('loginStatusTxt').textContent = isAr ? 'تم الربط! جاري فتح الشاشة...' : 'Paired! Opening screen...';
+      startRemoteSession(obj.url, obj.webToken, obj.pcName || 'PC');
+    } catch (_) {}
+  }
+
+  async function generateNewQr() {
+    stopQrWaiters();
+    loggedIn = false;
+    var sidBytes = crypto.getRandomValues(new Uint8Array(12));
+    var keyBytes = crypto.getRandomValues(new Uint8Array(32));
+    sessionId = toHex(sidBytes);
+    aesKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+    var qrStr = 'talqa://weblogin/' + sessionId + '/' + toBase64Url(keyBytes);
+
+    var qrCanvas = document.getElementById('qrCanvas');
+    if (typeof QRCode !== 'undefined' && QRCode.toCanvas) {
+      QRCode.toCanvas(qrCanvas, qrStr, { width: 212, margin: 1, color: { dark: '#0b0d14', light: '#ffffff' } }, function () {});
+    }
+
+    qrExpireSec = 180;
+    document.getElementById('qrTimer').textContent = qrExpireSec;
+    document.getElementById('loginDot').className = 'dot';
+    document.getElementById('loginStatusTxt').textContent = isAr ? 'في انتظار المسح من الموبايل...' : 'Waiting for phone scan...';
+
+    qrTimerId = setInterval(function () {
+      qrExpireSec--;
+      if (qrExpireSec <= 0) {
+        generateNewQr();
+      } else {
+        document.getElementById('qrTimer').textContent = qrExpireSec;
+      }
+    }, 1000);
+
+    var topic = 'tq_wl_' + sessionId;
+    try {
+      ntfyEs = new EventSource('https://ntfy.sh/' + topic + '/sse');
+      ntfyEs.onmessage = function (ev) {
+        try {
+          var msg = JSON.parse(ev.data);
+          if (msg && msg.message) tryDecryptAndConnect(msg.message);
+        } catch (_) {}
+      };
+    } catch (_) {}
+
+    pollTimerId = setInterval(function () {
+      fetch('https://textdb.dev/api/data/' + topic + '?t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.text() : ''; })
+        .then(function (txt) { if (txt) tryDecryptAndConnect(txt); })
+        .catch(function () {});
+    }, 2000);
+  }
+
+  document.getElementById('refreshQrBtn').onclick = generateNewQr;
+  generateNewQr();
+
+  function toWssUrl(httpUrl, wsPath) {
+    var u = new URL(httpUrl);
+    var proto = (u.protocol === 'https:') ? 'wss:' : 'ws:';
+    var sep = wsPath.indexOf('?') >= 0 ? '&' : '?';
+    return proto + '//' + u.host + wsPath + sep + 'token=' + encodeURIComponent(activeWebToken);
+  }
+
+  function sendInput(obj) {
+    if (!inputWs || inputWs.readyState !== 1) return;
+    try { inputWs.send(JSON.stringify(obj) + '\n'); } catch (_) {}
+  }
+
+  function sendStreamCfg() {
+    if (!videoWs || videoWs.readyState !== 1) return;
+    var qMode = document.getElementById('qualSelect').value;
+    var fps = 60, cq = 18, maxKbps = 7000, w = 1920, q = 85;
+    if (qMode === 'hd') { fps = 30; cq = 18; maxKbps = 5500; w = 1600; q = 84; }
+    else if (qMode === 'eco') { fps = 24; cq = 23; maxKbps = 1800; w = 1280; q = 70; }
+    var cfg = {
+      type: 'stream',
+      active: true,
+      codec: codecSupported ? 'h264' : 'jpeg',
+      fps: fps, cq: cq, maxKbps: maxKbps, gop: 60, w: w, q: q, settleW: w, settleQ: q
+    };
+    try { videoWs.send(JSON.stringify(cfg) + '\n'); } catch (_) {}
+  }
+
+  function initDecoder() {
+    if (!codecSupported) return;
+    if (decoder) { try { decoder.close(); } catch (_) {} decoder = null; }
+    waitingKeyframe = true;
+    decoder = new VideoDecoder({
+      output: function (frame) {
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        ctx2d.drawImage(frame, 0, 0, canvas.width, canvas.height);
+        frame.close();
+        frameCounter++;
+      },
+      error: function () {
+        waitingKeyframe = true;
+        if (videoWs && videoWs.readyState === 1) {
+          try { videoWs.send('{"type":"keyframe"}\n'); } catch (_) {}
+        }
+        setTimeout(initDecoder, 120);
+      }
+    });
+    var configs = [
+      { codec: 'avc1.640033', optimizeForLatency: true },
+      { codec: 'avc1.420028', optimizeForLatency: true }
+    ];
+    for (var i = 0; i < configs.length; i++) {
+      try { decoder.configure(configs[i]); break; } catch (_) {}
+    }
+  }
+
+  function handleVideoPacket(buf) {
+    var u8 = new Uint8Array(buf);
+    if (u8.length < 5) return;
+    var pktType = u8[0];
+    var len = ((u8[1] << 24) | (u8[2] << 16) | (u8[3] << 8) | u8[4]) >>> 0;
+    if (u8.length < 5 + len) return;
+    var payload = u8.subarray(5, 5 + len);
+
+    if (pktType === 1) {
+      try {
+        var meta = JSON.parse(new TextDecoder().decode(payload));
+        if (meta && meta.video) {
+          if (meta.video.w && meta.video.h) {
+            vidW = meta.video.w;
+            vidH = meta.video.h;
+            canvas.width = vidW;
+            canvas.height = vidH;
+          }
+          if (meta.video.codec === 'h264' && codecSupported) initDecoder();
+        }
+      } catch (_) {}
+    } else if (pktType === 3) {
+      if (!decoder || payload.length < 2) return;
+      var flags = payload[0];
+      var isKey = (flags & 1) !== 0;
+      if (waitingKeyframe && !isKey) return;
+      waitingKeyframe = false;
+      var nalData = payload.subarray(1);
+      try {
+        decoder.decode(new EncodedVideoChunk({
+          type: isKey ? 'key' : 'delta',
+          timestamp: performance.now() * 1000,
+          data: nalData
+        }));
+      } catch (_) {
+        waitingKeyframe = true;
+        try { videoWs.send('{"type":"keyframe"}\n'); } catch (_) {}
+      }
+    } else if (pktType === 2) {
+      var blob = new Blob([payload], { type: 'image/jpeg' });
+      createImageBitmap(blob).then(function (bmp) {
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx2d.drawImage(bmp, 0, 0);
+        bmp.close();
+        frameCounter++;
+      }).catch(function () {});
+    }
+  }
+
+  function startRemoteSession(remoteUrl, webToken, pcName) {
+    activeRemoteUrl = remoteUrl;
+    activeWebToken = webToken;
+    loginView.classList.add('hidden');
+    remoteView.classList.remove('hidden');
+    document.getElementById('pcNameLbl').textContent = pcName || 'PC';
+    canvas.focus();
+
+    setTimeout(function () { topBar.classList.remove('pinned'); topBar.classList.add('auto-hide'); }, 3500);
+
+    clearInterval(fpsTimerId);
+    fpsTimerId = setInterval(function () {
+      document.getElementById('fpsLbl').textContent = frameCounter + ' FPS';
+      frameCounter = 0;
+    }, 1000);
+
+    videoWs = new WebSocket(toWssUrl(remoteUrl, '/ws-pc-remote'));
+    videoWs.binaryType = 'arraybuffer';
+    videoWs.onopen = function () {
+      document.getElementById('connDot').className = 'dot ok';
+      sendStreamCfg();
+    };
+    videoWs.onmessage = function (ev) {
+      if (ev.data instanceof ArrayBuffer) handleVideoPacket(ev.data);
+    };
+    videoWs.onclose = function () {
+      document.getElementById('connDot').className = 'dot err';
+      showToast(isAr ? 'تم إنهاء الجلسة' : 'Session ended');
+    };
+
+    inputWs = new WebSocket(toWssUrl(remoteUrl, '/ws-pc-input'));
+  }
+
+  function stopRemoteSession() {
+    clearInterval(fpsTimerId);
+    if (videoWs) { try { videoWs.close(); } catch (_) {} videoWs = null; }
+    if (inputWs) { try { inputWs.close(); } catch (_) {} inputWs = null; }
+    if (audioWs) { try { audioWs.close(); } catch (_) {} audioWs = null; }
+    if (decoder) { try { decoder.close(); } catch (_) {} decoder = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
+    audioEnabled = false;
+    document.getElementById('audioBtn').classList.remove('on');
+    document.getElementById('audioBtn').textContent = 'Audio Off';
+    remoteView.classList.add('hidden');
+    loginView.classList.remove('hidden');
+    generateNewQr();
+  }
+
+  // Mouse mapping on PC Canvas
+  function normCoords(ev) {
+    var r = canvas.getBoundingClientRect();
+    var x = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+    var y = Math.max(0, Math.min(1, (ev.clientY - r.top) / Math.max(1, r.height)));
+    return { x: x, y: y };
+  }
+  function btnName(b) { return b === 2 ? 'right' : (b === 1 ? 'middle' : 'left'); }
+
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('mousemove', function (e) {
+    pendingMove = normCoords(e);
+    if (!moveRaf) {
+      moveRaf = requestAnimationFrame(function () {
+        moveRaf = 0;
+        var now = performance.now();
+        if (pendingMove && now - lastMoveSentAt >= 8) {
+          lastMoveSentAt = now;
+          sendInput({ type: 'move_abs', x: pendingMove.x, y: pendingMove.y });
+          pendingMove = null;
+        }
+      });
+    }
+  });
+  canvas.addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    canvas.focus();
+    var p = normCoords(e);
+    sendInput({ type: 'down_abs', x: p.x, y: p.y, btn: btnName(e.button) });
+  });
+  canvas.addEventListener('mouseup', function (e) {
+    e.preventDefault();
+    var p = normCoords(e);
+    sendInput({ type: 'up_abs', x: p.x, y: p.y, btn: btnName(e.button) });
+  });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+      sendInput({ type: 'scroll', delta: e.deltaY > 0 ? -120 : 120 });
+    } else if (e.deltaX !== 0) {
+      sendInput({ type: 'scroll_h', delta: e.deltaX > 0 ? 120 : -120 });
+    }
+  }, { passive: false });
+
+  // Keyboard mapping
+  var SPECIAL_KEYS = {
+    'Enter': 'enter', 'Backspace': 'backspace', 'Delete': 'delete', 'Tab': 'tab',
+    'Escape': 'esc', 'ArrowUp': 'up', 'ArrowDown': 'down', 'ArrowLeft': 'left', 'ArrowRight': 'right',
+    'Home': 'home', 'End': 'end', 'PageUp': 'pgup', 'PageDown': 'pgdn', 'Insert': 'insert',
+    'F1': 'f1', 'F2': 'f2', 'F3': 'f3', 'F4': 'f4', 'F5': 'f5', 'F6': 'f6',
+    'F7': 'f7', 'F8': 'f8', 'F9': 'f9', 'F10': 'f10', 'F11': 'f11', 'F12': 'f12'
+  };
+  var CTRL_SHORTCUTS = {
+    'c': 'copy', 'v': 'paste', 'x': 'cut', 'z': 'undo', 'y': 'redo',
+    'a': 'select_all', 's': 'save', 'f': 'find', 'w': 'close_tab', 't': 'new_tab'
+  };
+
+  window.addEventListener('keydown', function (e) {
+    if (remoteView.classList.contains('hidden')) return;
+    if (e.key === 'F11') return;
+    e.preventDefault();
+    var kLow = (e.key || '').toLowerCase();
+    if (e.ctrlKey && !e.altKey && CTRL_SHORTCUTS[kLow]) {
+      sendInput({ type: 'key', key: CTRL_SHORTCUTS[kLow] });
+      return;
+    }
+    if (e.altKey && e.key === 'Tab') { sendInput({ type: 'key', key: 'alt_tab' }); return; }
+    if (e.altKey && e.key === 'F4') { sendInput({ type: 'key', key: 'alt_f4' }); return; }
+    if (SPECIAL_KEYS[e.key]) {
+      sendInput({ type: 'key', key: SPECIAL_KEYS[e.key] });
+      return;
+    }
+    if (e.key === ' ') { sendInput({ type: 'key', key: 'space' }); return; }
+    if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      sendInput({ type: 'text', text: e.key });
+    }
+  });
+  window.addEventListener('blur', function () {
+    if (!remoteView.classList.contains('hidden')) sendInput({ type: 'mod_reset' });
+  });
+
+  // Top Bar Controls
+  document.getElementById('qualSelect').onchange = sendStreamCfg;
+  document.getElementById('altTabBtn').onclick = function () { sendInput({ type: 'key', key: 'alt_tab' }); canvas.focus(); };
+  document.getElementById('winBtn').onclick = function () { sendInput({ type: 'key', key: 'win' }); canvas.focus(); };
+  document.getElementById('pasteBtn').onclick = function () {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then(function (txt) {
+        if (txt) { sendInput({ type: 'text', text: txt }); showToast(isAr ? 'تم اللصق' : 'Pasted'); }
+      }).catch(function () {});
+    }
+    canvas.focus();
+  };
+  document.getElementById('fsBtn').onclick = function () {
+    if (!document.fullscreenElement) remoteView.requestFullscreen().catch(function () {});
+    else document.exitFullscreen().catch(function () {});
+    canvas.focus();
+  };
+  document.getElementById('discBtn').onclick = stopRemoteSession;
+
+  document.getElementById('audioBtn').onclick = function () {
+    var btn = this;
+    if (audioEnabled) {
+      audioEnabled = false;
+      if (audioWs) { try { audioWs.close(); } catch (_) {} audioWs = null; }
+      btn.classList.remove('on');
+      btn.textContent = 'Audio Off';
+      return;
+    }
+    audioEnabled = true;
+    btn.classList.add('on');
+    btn.textContent = 'Audio On';
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    nextAudioTime = audioCtx.currentTime;
+    audioWs = new WebSocket(toWssUrl(activeRemoteUrl, '/ws-pc-audio?mode=cloud'));
+    audioWs.binaryType = 'arraybuffer';
+    audioWs.onmessage = function (ev) {
+      if (!audioEnabled || !(ev.data instanceof ArrayBuffer)) return;
+      var u8 = new Uint8Array(ev.data);
+      if (u8.length === 4 && u8[0] === 0x41 && u8[1] === 0x55) {
+        audioRate = (u8[2] || 24) * 1000;
+        audioChannels = u8[3] || 1;
+        return;
+      }
+      var i16 = new Int16Array(ev.data);
+      var frames = Math.floor(i16.length / audioChannels);
+      if (frames <= 0) return;
+      var abuf = audioCtx.createBuffer(audioChannels, frames, audioRate);
+      for (var ch = 0; ch < audioChannels; ch++) {
+        var out = abuf.getChannelData(ch);
+        for (var i = 0; i < frames; i++) out[i] = i16[i * audioChannels + ch] / 32768;
+      }
+      var src = audioCtx.createBufferSource();
+      src.buffer = abuf;
+      src.connect(audioCtx.destination);
+      var now = audioCtx.currentTime;
+      if (nextAudioTime < now) nextAudioTime = now + 0.02;
+      src.start(nextAudioTime);
+      nextAudioTime += abuf.duration;
+    };
+  };
+})();
+</script>
+</body>
+</html>

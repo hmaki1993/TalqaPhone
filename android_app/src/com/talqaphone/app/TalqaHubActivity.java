@@ -175,6 +175,10 @@ public class TalqaHubActivity extends Activity {
     private FrameLayout contentArea;
 
     // Phone Home & PC Home containers
+    private static final int REQ_WEB_LOGIN_QR = 3099;
+    private PullToRefreshLayout homePullRefresh;
+    private volatile String activeWebSessionId = "";
+    private LinearLayout activeWebSessionBanner;
     private ScrollView phoneHomeScroll;
     private LinearLayout phoneHomeBox;
     private ScrollView pcHomeScroll;
@@ -527,10 +531,13 @@ public class TalqaHubActivity extends Activity {
                                 JSONObject obj = new JSONObject(new String(rr.body, StandardCharsets.UTF_8));
                                 int pcApkVer = obj.optInt("apkVersion", 0);
                                 String pcAppVer = obj.optString("appVersion", "");
+                                String ghApk = obj.optString("apkUrl", "");
                                 if (pcApkVer > bestCode) {
                                     bestCode = pcApkVer;
                                     bestVer = pcAppVer;
-                                    bestUrl = cleanRem + "/download/TalqaPhone.apk";
+                                    bestUrl = ghApk.startsWith("https://github.com/hmaki1993/TalqaPhone/")
+                                            ? ghApk
+                                            : (cleanRem + "/download/TalqaPhone.apk");
                                 }
                             }
                         } catch (Exception ignored) {}
@@ -978,6 +985,8 @@ public class TalqaHubActivity extends Activity {
         contentArea = new FrameLayout(this);
         rootLayout.addView(contentArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        FrameLayout homeContainer = new FrameLayout(this);
+
         // 1) Phone Home Dashboard
         phoneHomeScroll = new ScrollView(this);
         phoneHomeScroll.setFillViewport(true);
@@ -993,7 +1002,7 @@ public class TalqaHubActivity extends Activity {
         phoneHomeBox.setOrientation(LinearLayout.VERTICAL);
         phoneHomeBox.setPadding(dp(14), dp(4), dp(14), dp(26));
         phoneHomeScroll.addView(phoneHomeBox);
-        contentArea.addView(phoneHomeScroll);
+        homeContainer.addView(phoneHomeScroll);
 
         // 2) PC Home Dashboard
         pcHomeScroll = new ScrollView(this);
@@ -1011,7 +1020,15 @@ public class TalqaHubActivity extends Activity {
         pcHomeBox.setOrientation(LinearLayout.VERTICAL);
         pcHomeBox.setPadding(dp(14), dp(4), dp(14), dp(26));
         pcHomeScroll.addView(pcHomeBox);
-        contentArea.addView(pcHomeScroll);
+        homeContainer.addView(pcHomeScroll);
+
+        homePullRefresh = new PullToRefreshLayout(this, pal);
+        homePullRefresh.addContentAndOverlay(homeContainer);
+        homePullRefresh.setScrollTarget(phoneHomeScroll);
+        homePullRefresh.setOnRefreshListener(new Runnable() {
+            @Override public void run() { triggerFullAppRefresh(homePullRefresh); }
+        });
+        contentArea.addView(homePullRefresh);
 
         // 3) Unified Section / File Explorer (Exact PC TalqaPhone Layout)
         explorerWrap = buildExplorerView();
@@ -1249,6 +1266,10 @@ public class TalqaHubActivity extends Activity {
         updateTopMenuLabel();
         if (topBar != null) topBar.setVisibility(View.VISIBLE);
         explorerWrap.setVisibility(View.GONE);
+        if (homePullRefresh != null) {
+            homePullRefresh.setVisibility(View.VISIBLE);
+            homePullRefresh.setScrollTarget(mode == MODE_PHONE ? phoneHomeScroll : pcHomeScroll);
+        }
         phoneHomeScroll.setVisibility(mode == MODE_PHONE ? View.VISIBLE : View.GONE);
         pcHomeScroll.setVisibility(mode == MODE_PC ? View.VISIBLE : View.GONE);
         if (mode == MODE_PHONE) {
@@ -1270,8 +1291,29 @@ public class TalqaHubActivity extends Activity {
         if (expCleanerHeaderCard != null) expCleanerHeaderCard.setVisibility(View.GONE);
         if (topBar != null) topBar.setVisibility(View.VISIBLE);
         explorerWrap.setVisibility(View.GONE);
+        if (homePullRefresh != null) {
+            homePullRefresh.setVisibility(View.VISIBLE);
+            homePullRefresh.setScrollTarget(currentMode == MODE_PHONE ? phoneHomeScroll : pcHomeScroll);
+        }
         phoneHomeScroll.setVisibility(currentMode == MODE_PHONE ? View.VISIBLE : View.GONE);
         pcHomeScroll.setVisibility(currentMode == MODE_PC ? View.VISIBLE : View.GONE);
+    }
+
+    private void triggerFullAppRefresh(final PullToRefreshLayout targetPull) {
+        lastGithubCheckAt = 0L;
+        dismissedUpdCode = -1;
+        checkPcUpdateInHubAsync();
+        TalqaServerService.triggerFastReconnect();
+        if (currentMode == MODE_PHONE) {
+            refreshPhoneHomeAsync();
+        } else {
+            refreshPcRootsAsync();
+        }
+        mainHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isAlive() && targetPull != null) targetPull.finishRefreshing();
+            }
+        }, 950L);
     }
 
     // ==================== PHONE HOME DASHBOARD ====================
@@ -1762,6 +1804,58 @@ public class TalqaHubActivity extends Activity {
             @Override public void onClick(View v) { togglePcPrivacyQuick(); }
         }), weightLp(1f, 0));
         hero.addView(qRow);
+
+        // Open PC on Another Laptop (QR Web Client)
+        TextView webQrBtn = new TextView(this);
+        webQrBtn.setText(t("Open PC on Another Laptop (QR)", "\u0641\u062a\u062d \u0643\u0645\u0628\u064a\u0648\u062a\u0631\u0643 \u0639\u0644\u0649 \u0644\u0627\u0628\u062a\u0648\u0628 (QR)"));
+        webQrBtn.setTextColor(pal.accentText);
+        webQrBtn.setTextSize(12.5f);
+        webQrBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        webQrBtn.setGravity(Gravity.CENTER);
+        webQrBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(TalqaTheme.icon(this, "qr", 15, pal.accentText), null, null, null);
+        webQrBtn.setCompoundDrawablePadding(dp(7));
+        webQrBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        webQrBtn.setBackground(TalqaTheme.ripple(TalqaTheme.strokeCard(this, pal.dark ? Color.parseColor("#181A22") : Color.parseColor("#F1F5F9"), pal.line, 13), pal.ripple));
+        webQrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(TalqaHubActivity.this, QrScanActivity.class);
+                i.putExtra("qr_mode", "weblogin");
+                startActivityForResult(i, REQ_WEB_LOGIN_QR);
+            }
+        });
+        LinearLayout.LayoutParams wqLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wqLp.topMargin = dp(8);
+        hero.addView(webQrBtn, wqLp);
+
+        activeWebSessionBanner = new LinearLayout(this);
+        activeWebSessionBanner.setOrientation(LinearLayout.HORIZONTAL);
+        activeWebSessionBanner.setGravity(Gravity.CENTER_VERTICAL);
+        activeWebSessionBanner.setPadding(dp(11), dp(8), dp(9), dp(8));
+        activeWebSessionBanner.setBackground(TalqaTheme.strokeCard(this, pal.dark ? Color.parseColor("#15241B") : Color.parseColor("#ECFDF5"), Color.parseColor("#3322C55E"), 12));
+        activeWebSessionBanner.setVisibility((activeWebSessionId != null && !activeWebSessionId.isEmpty()) ? View.VISIBLE : View.GONE);
+
+        TextView sessTxt = new TextView(this);
+        sessTxt.setText(t("Laptop web session active", "\u062c\u0644\u0633\u0629 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628 \u0634\u063a\u0627\u0644\u0629 \u0627\u0644\u0622\u0646"));
+        sessTxt.setTextColor(Color.parseColor("#22C55E"));
+        sessTxt.setTextSize(12f);
+        sessTxt.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        activeWebSessionBanner.addView(sessTxt, weightLp(1f, 8));
+
+        TextView endSessBtn = new TextView(this);
+        endSessBtn.setText(t("End Session", "\u0641\u0635\u0644 \u0627\u0644\u062c\u0644\u0633\u0629"));
+        endSessBtn.setTextColor(Color.WHITE);
+        endSessBtn.setTextSize(11.5f);
+        endSessBtn.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
+        endSessBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        endSessBtn.setBackground(TalqaTheme.ripple(TalqaTheme.card(this, Color.parseColor("#E50914"), 9), Color.parseColor("#44FFFFFF")));
+        endSessBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { revokeActiveWebSessionsAsync(); }
+        });
+        activeWebSessionBanner.addView(endSessBtn);
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.topMargin = dp(8);
+        hero.addView(activeWebSessionBanner, sbLp);
+
         pcHomeBox.addView(hero, hLp);
 
         if (cachedPcRoots == null || !cachedPcRoots.ok) {
@@ -2852,6 +2946,9 @@ public class TalqaHubActivity extends Activity {
     }
 
     private void refreshCurrentExplorer() {
+        lastGithubCheckAt = 0L;
+        dismissedUpdCode = -1;
+        checkPcUpdateInHubAsync();
         if (SEC_GALLERY.equals(currentSection)) {
             if (activeGalleryAlbum == null) {
                 loadGalleryAlbumsAsync();
@@ -3497,6 +3594,7 @@ public class TalqaHubActivity extends Activity {
         activeGalleryAlbum = null;
         searchQuery = "";
         expSearchInput.setText("");
+        if (homePullRefresh != null) homePullRefresh.setVisibility(View.GONE);
         phoneHomeScroll.setVisibility(View.GONE);
         pcHomeScroll.setVisibility(View.GONE);
         if (topBar != null) topBar.setVisibility(View.GONE);
@@ -4346,6 +4444,7 @@ public class TalqaHubActivity extends Activity {
         currentPcDir = pcPath;
         searchQuery = "";
         expSearchInput.setText("");
+        if (homePullRefresh != null) homePullRefresh.setVisibility(View.GONE);
         phoneHomeScroll.setVisibility(View.GONE);
         pcHomeScroll.setVisibility(View.GONE);
         if (topBar != null) topBar.setVisibility(View.GONE);
@@ -4706,7 +4805,117 @@ public class TalqaHubActivity extends Activity {
                     });
                 }
             });
+        } else if (requestCode == REQ_WEB_LOGIN_QR && resultCode == RESULT_OK && data != null) {
+            final String qr = data.getStringExtra("qr");
+            if (qr != null && qr.startsWith("talqa://weblogin/")) {
+                String rest = qr.substring("talqa://weblogin/".length());
+                String[] parts = rest.split("/", 2);
+                if (parts.length == 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
+                    final String sessId = parts[0].trim();
+                    final String keyB64 = parts[1].trim();
+                    new AlertDialog.Builder(this)
+                            .setTitle(t("Open PC on Laptop?", "\u0641\u062a\u062d \u0643\u0645\u0628\u064a\u0648\u062a\u0631\u0643 \u0639\u0644\u0649 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628\u061f"))
+                            .setMessage(t("Allow this browser session to view and control your PC screen until you end it.", "\u0627\u0644\u0633\u0645\u0627\u062d \u0644\u0647\u0630\u0647 \u0627\u0644\u062c\u0644\u0633\u0629 \u0628\u0639\u0631\u0636 \u0648\u0627\u0644\u062a\u062d\u0643\u0645 \u0641\u064a \u0634\u0627\u0634\u0629 \u0643\u0645\u0628\u064a\u0648\u062a\u0631\u0643 \u062d\u062a\u0649 \u062a\u0641\u0635\u0644\u0647\u0627."))
+                            .setPositiveButton(t("Allow", "\u0645\u0648\u0627\u0641\u0642"), new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int w) {
+                                    authorizeWebLoginSessionAsync(sessId, keyB64);
+                                }
+                            })
+                            .setNegativeButton(t("Cancel", "\u0625\u0644\u063a\u0627\u0621"), null)
+                            .show();
+                }
+            }
         }
+    }
+
+    private void authorizeWebLoginSessionAsync(final String sessId, final String keyB64) {
+        Toast.makeText(this, t("Opening PC on laptop...", "\u062c\u0627\u0631\u064a \u0641\u062a\u062d \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0639\u0644\u0649 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628..."), Toast.LENGTH_SHORT).show();
+        ioExec.execute(new Runnable() {
+            @Override public void run() {
+                String err = null;
+                String createdId = "";
+                try {
+                    SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+                    String baseUrl = TalqaLinkManager.getActivePcBaseUrl(TalqaHubActivity.this);
+                    String edgeIp = prefs.getString("remote_edge_ip", "");
+                    String token = prefs.getString("token", "");
+                    if (baseUrl.isEmpty() || token.isEmpty()) throw new Exception(t("PC not connected", "\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u063a\u064a\u0631 \u0645\u062a\u0635\u0644"));
+                    RemoteRendezvous.HttpResp rr = RemoteRendezvous.httpRequestWithDnsFallback(
+                            "POST", baseUrl + "/api/web-session/create", edgeIp, token, "application/json", "{}".getBytes(StandardCharsets.UTF_8), 6000, 6000);
+                    if (rr == null || rr.code != 200 || rr.body == null) throw new Exception(t("PC did not respond", "\u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0644\u0645 \u064a\u0633\u062a\u062c\u0628"));
+                    JSONObject res = new JSONObject(new String(rr.body, StandardCharsets.UTF_8));
+                    if (!res.optBoolean("ok", false)) throw new Exception(res.optString("error", "Create failed"));
+                    createdId = res.optString("id", "");
+                    String webTok = res.optString("webToken", "");
+                    String remoteUrl = res.optString("remoteUrl", "");
+                    String pcName = res.optString("pcName", "PC");
+                    if (remoteUrl.isEmpty() && baseUrl.startsWith("https://")) remoteUrl = baseUrl;
+                    if (remoteUrl.isEmpty() || webTok.isEmpty()) throw new Exception(t("Cloud tunnel not ready yet", "\u0627\u0644\u0646\u0641\u0642 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u063a\u064a\u0631 \u062c\u0627\u0647\u0632 \u0628\u0639\u062f"));
+
+                    byte[] keyBytes = android.util.Base64.decode(keyB64, android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+                    byte[] iv = new byte[12];
+                    new java.security.SecureRandom().nextBytes(iv);
+                    JSONObject pay = new JSONObject();
+                    pay.put("url", remoteUrl);
+                    pay.put("webToken", webTok);
+                    pay.put("pcName", pcName);
+                    pay.put("ts", System.currentTimeMillis());
+                    javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                            new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                            new javax.crypto.spec.GCMParameterSpec(128, iv));
+                    byte[] ct = cipher.doFinal(pay.toString().getBytes(StandardCharsets.UTF_8));
+                    byte[] full = new byte[iv.length + ct.length];
+                    System.arraycopy(iv, 0, full, 0, iv.length);
+                    System.arraycopy(ct, 0, full, iv.length, ct.length);
+                    byte[] encBytes = android.util.Base64.encodeToString(full, android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP).getBytes(StandardCharsets.UTF_8);
+
+                    String topic = "tq_wl_" + sessId;
+                    RemoteRendezvous.postWithDnsFallback("https://ntfy.sh/" + topic, "", "", "text/plain", encBytes, 6000);
+                    RemoteRendezvous.postWithDnsFallback("https://textdb.dev/api/data/" + topic, "", "", "text/plain", encBytes, 6000);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String finalErr = err;
+                final String finalId = createdId;
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (!isAlive()) return;
+                        if (finalErr == null) {
+                            activeWebSessionId = finalId;
+                            if (activeWebSessionBanner != null) activeWebSessionBanner.setVisibility(View.VISIBLE);
+                            Toast.makeText(TalqaHubActivity.this, t("PC opened on laptop! ✓", "\u062a\u0645 \u0641\u062a\u062d \u0643\u0645\u0628\u064a\u0648\u062a\u0631\u0643 \u0639\u0644\u0649 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628! \u2713"), Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(TalqaHubActivity.this, finalErr, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void revokeActiveWebSessionsAsync() {
+        ioExec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+                    String baseUrl = TalqaLinkManager.getActivePcBaseUrl(TalqaHubActivity.this);
+                    String edgeIp = prefs.getString("remote_edge_ip", "");
+                    String token = prefs.getString("token", "");
+                    if (!baseUrl.isEmpty() && !token.isEmpty()) {
+                        RemoteRendezvous.httpRequestWithDnsFallback(
+                                "POST", baseUrl + "/api/web-session/revoke", edgeIp, token, "application/json", "{\"all\":true}".getBytes(StandardCharsets.UTF_8), 5000, 5000);
+                    }
+                } catch (Exception ignored) {}
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        activeWebSessionId = "";
+                        if (activeWebSessionBanner != null) activeWebSessionBanner.setVisibility(View.GONE);
+                        Toast.makeText(TalqaHubActivity.this, t("Laptop session ended", "\u062a\u0645 \u0641\u0635\u0644 \u062c\u0644\u0633\u0629 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628"), Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
     }
 
     private void showItemActionDialog(final TalqaHubData.FileItem it) {

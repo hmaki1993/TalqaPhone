@@ -188,13 +188,79 @@ function isAllowedHost(req) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
+const WEB_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const webSessions = new Map();
+
+function isAllowedWebRemoteOrigin(req) {
+  const origin = String((req && req.headers && req.headers.origin) || '').trim();
+  if (!origin) return true;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost):8780$/i.test(origin)) return true;
+  if (/^https:\/\/hmaki1993\.github\.io$/i.test(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin)) return true;
+  return false;
+}
+
+function pruneWebSessions() {
+  const now = Date.now();
+  for (const [tok, sess] of webSessions.entries()) {
+    if (!sess || sess.expiresAt <= now) {
+      webSessions.delete(tok);
+      if (sess && sess.sockets) {
+        for (const ws of sess.sockets) { try { ws.destroy(); } catch (_) {} }
+        sess.sockets.clear();
+      }
+    }
+  }
+}
+
+function getValidWebSession(tok) {
+  if (typeof tok !== 'string' || !tok.startsWith('wt_')) return null;
+  pruneWebSessions();
+  for (const [storedTok, sess] of webSessions.entries()) {
+    if (safeTokenEqual(tok, storedTok)) return sess;
+  }
+  return null;
+}
+
+function revokeWebSession(idOrAll) {
+  let revoked = 0;
+  for (const [tok, sess] of Array.from(webSessions.entries())) {
+    if (idOrAll === true || (sess && sess.id === idOrAll)) {
+      webSessions.delete(tok);
+      revoked++;
+      if (sess && sess.sockets) {
+        for (const ws of sess.sockets) { try { ws.destroy(); } catch (_) {} }
+        sess.sockets.clear();
+      }
+    }
+  }
+  return revoked;
+}
+
+function trackWebSessionSocket(req, ws) {
+  const sess = req && req._webSession;
+  if (!sess || !ws) return;
+  sess.sockets.add(ws);
+  const untrack = () => { try { sess.sockets.delete(ws); } catch (_) {} };
+  ws.on('close', untrack);
+  ws.on('error', untrack);
+}
+
 function isAuthorizedPcWs(req) {
-  if (req && req.headers && req.headers.origin && !isAllowedOrigin(req)) return false;
   const reqUrl = String((req && req.url) || '');
   let qTok = '';
   try { qTok = new URL(reqUrl, 'http://127.0.0.1').searchParams.get('token') || ''; } catch (_) {}
   const tok = (req && req.headers && req.headers['x-talqa-token']) || qTok || '';
-  if (safeTokenEqual(tok, companionState.token)) return true;
+  if (safeTokenEqual(tok, companionState.token)) {
+    if (req && req.headers && req.headers.origin && !isAllowedOrigin(req)) return false;
+    return true;
+  }
+  const webSess = getValidWebSession(tok);
+  if (webSess && isAllowedWebRemoteOrigin(req)) {
+    req._webSession = webSess;
+    return true;
+  }
+  if (req && req.headers && req.headers.origin && !isAllowedOrigin(req)) return false;
   return isLocalRequest(req) && isAllowedHost(req) && isAllowedOrigin(req);
 }
 
@@ -2134,6 +2200,9 @@ const LAN_PHONE_ROUTES = new Set([
   '/api/pc-remote/power',
   '/api/pc-remote/privacy',
   '/api/pc-remote/open',
+  '/api/web-session/create',
+  '/api/web-session/list',
+  '/api/web-session/revoke',
   '/api/pc-files/roots',
   '/api/pc-files/list',
   '/api/pc-files/download',
@@ -2487,6 +2556,54 @@ async function handleHttpRequest(req, res) {
       if (!allowed.has(mode)) return json(res, { ok: false, error: 'Invalid power mode' }, 400);
       const out = await sendPcRemoteCmd('POWER|' + mode, 3000);
       return json(res, { ok: !!(out && out.startsWith('OK')) });
+    }
+
+    if (p === '/api/web-session/create' && req.method === 'POST') {
+      pruneWebSessions();
+      while (webSessions.size >= 8) {
+        const oldestKey = webSessions.keys().next().value;
+        if (!oldestKey) break;
+        const oldSess = webSessions.get(oldestKey);
+        revokeWebSession(oldSess ? oldSess.id : oldestKey);
+      }
+      const id = 'ws_' + crypto.randomBytes(6).toString('hex');
+      const webToken = 'wt_' + crypto.randomBytes(32).toString('hex');
+      const now = Date.now();
+      const expiresAt = now + WEB_SESSION_TTL_MS;
+      webSessions.set(webToken, { id, createdAt: now, expiresAt, sockets: new Set() });
+      const remoteUrl = (remoteTunnel && typeof remoteTunnel.getRemoteUrl === 'function')
+        ? (remoteTunnel.getRemoteUrl() || '')
+        : '';
+      return json(res, {
+        ok: true,
+        id,
+        webToken,
+        remoteUrl,
+        pcName: pcDisplayName,
+        expiresAt
+      });
+    }
+
+    if (p === '/api/web-session/list' && req.method === 'GET') {
+      pruneWebSessions();
+      const sessions = [];
+      for (const sess of webSessions.values()) {
+        sessions.push({
+          id: sess.id,
+          createdAt: sess.createdAt,
+          expiresAt: sess.expiresAt,
+          connectedCount: sess.sockets ? sess.sockets.size : 0
+        });
+      }
+      return json(res, { ok: true, sessions });
+    }
+
+    if (p === '/api/web-session/revoke' && req.method === 'POST') {
+      let body = {};
+      try { body = await readJsonBody(req); } catch (_) {}
+      const target = body && body.all ? true : String((body && body.id) || '').trim();
+      const revoked = target ? revokeWebSession(target) : 0;
+      return json(res, { ok: true, revoked });
     }
 
     if (p === '/api/pc-remote/open' && req.method === 'POST') {
@@ -6857,6 +6974,7 @@ server.on('upgrade', async (req, socket) => {
     try { socket.setNoDelay(true); } catch (_) {}
     const ws = upgradeToWsDuplex(req, socket);
     if (!ws) return;
+    trackWebSessionSocket(req, ws);
     let lineBuf = '';
     ws.on('data', (chunk) => {
       lineBuf += chunk.toString('utf8');
@@ -6900,6 +7018,7 @@ server.on('upgrade', async (req, socket) => {
     try { socket.setNoDelay(true); } catch (_) {}
     const ws = upgradeToWsDuplex(req, socket);
     if (!ws) return;
+    trackWebSessionSocket(req, ws);
     const isCloud = !!(req.headers['cf-connecting-ip'] || req.headers['cf-ray'] || req.url.includes('mode=cloud'));
     const client = { ws, cloud: isCloud };
     pcAudioClients.add(client);
@@ -7036,6 +7155,7 @@ server.on('upgrade', async (req, socket) => {
     try { socket.setNoDelay(true); } catch (_) {}
     const ws = upgradeToWsDuplex(req, socket);
     if (!ws) return;
+    trackWebSessionSocket(req, ws);
 
     // Binary packet writer: [1-byte type][4-byte uint32BE len][payload]
     // type 1 = JSON event, type 2 = raw JPEG frame, type 3 = H.264 Annex-B AU [1B flags][NALs]

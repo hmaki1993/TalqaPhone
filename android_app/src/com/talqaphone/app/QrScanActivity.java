@@ -58,6 +58,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
     private volatile boolean scanned = false;
     private volatile boolean surfaceReady = false;
     private boolean flashOn = false;
+    private boolean webLoginMode = false;
     private long lastDecodeTs = 0;
     private long lastBadQrToastTs = 0;
     private int prevWidth = 0;
@@ -69,6 +70,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TalqaTheme.applyLayoutDirection(this);
+        webLoginMode = "weblogin".equals(getIntent() != null ? getIntent().getStringExtra("qr_mode") : null);
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
 
@@ -139,7 +141,9 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         topWrap.setGravity(Gravity.CENTER_HORIZONTAL);
 
         TextView title = new TextView(this);
-        title.setText(TalqaTheme.t(this, "Scan QR Code", "\u0645\u0633\u062d \u0631\u0645\u0632 QR"));
+        title.setText(webLoginMode
+                ? TalqaTheme.t(this, "Scan Laptop QR", "\u0635\u0648\u0651\u0631 QR \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628")
+                : TalqaTheme.t(this, "Scan QR Code", "\u0645\u0633\u062d \u0631\u0645\u0632 QR"));
         title.setTextColor(Color.parseColor("#FFFFFF"));
         title.setTextSize(20f);
         title.setTypeface(TalqaTheme.fontBold(QrScanActivity.this));
@@ -147,7 +151,9 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         topWrap.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(TalqaTheme.t(this, "Align the code from TalqaPhone PC inside the frame", "\u0636\u0639 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0638\u0627\u0647\u0631 \u0641\u064a TalqaPhone \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u062f\u0627\u062e\u0644 \u0627\u0644\u0625\u0637\u0627\u0631"));
+        sub.setText(webLoginMode
+                ? TalqaTheme.t(this, "Point camera at the QR on TalqaPhone Web", "\u0648\u062c\u0651\u0647 \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627 \u0639\u0644\u0649 \u0631\u0645\u0632 QR \u0627\u0644\u0638\u0627\u0647\u0631 \u0639\u0644\u0649 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628")
+                : TalqaTheme.t(this, "Align the code from TalqaPhone PC inside the frame", "\u0636\u0639 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0638\u0627\u0647\u0631 \u0641\u064a TalqaPhone \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u062f\u0627\u062e\u0644 \u0627\u0644\u0625\u0637\u0627\u0631"));
         sub.setTextColor(Color.parseColor("#B4B8C5"));
         sub.setTextSize(13f);
         sub.setGravity(Gravity.CENTER);
@@ -402,7 +408,8 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
                     Result res = reader.decodeWithState(bmp);
                     if (res != null && res.getText() != null) {
                         final String text = res.getText();
-                        if (text.startsWith("talqa://")) {
+                        boolean validQr = webLoginMode ? text.startsWith("talqa://weblogin/") : text.startsWith("talqa://");
+                        if (validQr) {
                             scanned = true;
                             if (finderOverlay != null) finderOverlay.stop();
                             runOnUiThread(new Runnable() {
