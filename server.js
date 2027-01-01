@@ -946,6 +946,104 @@ async function execPcRemoteInputObj(body) {
   return { ok: !!(out && out.startsWith('OK')), caret, caretMode };
 }
 
+let pcMediaDaemon = null;
+let pcMediaBuf = '';
+let pcMediaWaiter = null;
+let pcMediaCache = { ts: 0, data: { ok: false, mediaPlaying: false, mediaTitle: '', mediaArtist: '', mediaApp: '' } };
+
+function ensurePcMediaDaemon() {
+  if (pcMediaDaemon && !pcMediaDaemon.killed && pcMediaDaemon.exitCode === null) return pcMediaDaemon;
+  const psScript = `
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Await($op, $t) { $m = $asTask.MakeGenericMethod($t); $task = $m.Invoke($null, @($op)); $task.Wait(1500) | Out-Null; $task.Result }
+$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  try {
+    $sess = $mgr.GetCurrentSession()
+    if ($sess) {
+      $info = Await ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+      $pb = $sess.GetPlaybackInfo()
+      $rawApp = [string]$sess.SourceAppUserModelId
+      $appName = if ($rawApp -match 'Chrome') { 'Chrome' } elseif ($rawApp -match 'Edge|msedge') { 'Edge' } elseif ($rawApp -match 'Brave') { 'Brave' } elseif ($rawApp -match 'Firefox') { 'Firefox' } elseif ($rawApp -match 'Spotify') { 'Spotify' } elseif ($rawApp -match 'vlc') { 'VLC' } else { ($rawApp -split '[\\\\.!]' | Where-Object { $_ } | Select-Object -First 1) }
+      $out = @{ ok=$true; mediaPlaying=($pb.PlaybackStatus -eq 'Playing'); mediaTitle=[string]$info.Title; mediaArtist=[string]$info.Artist; mediaApp=[string]$appName } | ConvertTo-Json -Compress
+      [Console]::Out.WriteLine($out)
+    } else {
+      [Console]::Out.WriteLine('{"ok":true,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":""}')
+    }
+  } catch {
+    [Console]::Out.WriteLine('{"ok":false,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":""}')
+  }
+  [Console]::Out.Flush()
+}
+`;
+  const enc = Buffer.from(psScript, 'utf16le').toString('base64');
+  pcMediaBuf = '';
+  const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true
+  });
+  proc.stdout.on('data', (chunk) => {
+    pcMediaBuf += chunk.toString('utf8');
+    let nl;
+    while ((nl = pcMediaBuf.indexOf('\n')) >= 0) {
+      const ln = pcMediaBuf.slice(0, nl).trim();
+      pcMediaBuf = pcMediaBuf.slice(nl + 1);
+      if (ln && pcMediaWaiter) {
+        const w = pcMediaWaiter;
+        pcMediaWaiter = null;
+        w(ln);
+      }
+    }
+  });
+  proc.on('exit', () => {
+    if (pcMediaDaemon === proc) pcMediaDaemon = null;
+    if (pcMediaWaiter) { const w = pcMediaWaiter; pcMediaWaiter = null; w(''); }
+  });
+  proc.on('error', () => {
+    if (pcMediaDaemon === proc) pcMediaDaemon = null;
+    if (pcMediaWaiter) { const w = pcMediaWaiter; pcMediaWaiter = null; w(''); }
+  });
+  pcMediaDaemon = proc;
+  return proc;
+}
+
+function getPcNowPlayingMedia() {
+  const now = Date.now();
+  if (now - pcMediaCache.ts < 1200) return Promise.resolve(pcMediaCache.data);
+  if (pcMediaWaiter) return Promise.resolve(pcMediaCache.data);
+  return new Promise((resolve) => {
+    const d = ensurePcMediaDaemon();
+    if (!d || !d.stdin || !d.stdin.writable) return resolve(pcMediaCache.data);
+    let done = false;
+    const finish = (raw) => {
+      if (done) return;
+      done = true;
+      try {
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            pcMediaCache = { ts: Date.now(), data: parsed };
+          }
+        }
+      } catch (_) {}
+      resolve(pcMediaCache.data);
+    };
+    const timer = setTimeout(() => {
+      if (pcMediaWaiter) pcMediaWaiter = null;
+      finish('');
+    }, 2200);
+    pcMediaWaiter = (ln) => { clearTimeout(timer); finish(ln); };
+    try { d.stdin.write('GET\n', 'utf8'); }
+    catch (_) { clearTimeout(timer); pcMediaWaiter = null; finish(''); }
+  });
+}
+
 function ensureClipDaemon() {
   if (clipDaemon && !clipDaemon.killed && clipDaemon.exitCode === null) return clipDaemon;
   if (!fs.existsSync(CLIP_IMG_EXE)) return null;
@@ -5155,6 +5253,11 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
       });
     });
     return json(res, result);
+  }
+
+  if (p === '/api/pc-media') {
+    const data = await getPcNowPlayingMedia();
+    return json(res, data);
   }
 
   if (p === '/api/media-tick') {

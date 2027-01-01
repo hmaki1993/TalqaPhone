@@ -8109,7 +8109,7 @@
           window._phoneRinging = !!d.ringing;
           ringBtn.classList.toggle('ringing', !!d.ringing);
         }
-        if (typeof updateDeviceMediaCard === 'function') updateDeviceMediaCard(d);
+        // PC media now drives #devNowPlaying via refreshPcMediaCard()
         card.classList.add('show');
         window._lastDeviceStorage = d;
         if (currentDir === '__cleaner__' && typeof renderCleanerCats === 'function') {
@@ -20779,7 +20779,10 @@
       const playBtn = document.getElementById('devCtrlPlayBtn');
       if (playBtn) {
         playBtn.classList.toggle('active', isPlaying);
-        playBtn.title = isPlaying ? L('إيقاف مؤقت / Pause', 'Pause') : L('تشغيل / Play', 'Play');
+        const playTip = isPlaying ? L('إيقاف مؤقت', 'Pause') : L('تشغيل', 'Play');
+        playBtn.dataset.tip = playTip;
+        playBtn.setAttribute('aria-label', playTip);
+        playBtn.removeAttribute('title');
         playBtn.innerHTML = isPlaying
           ? `<svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`
           : `<svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
@@ -20794,7 +20797,8 @@
           npWrap.classList.add('show');
           npWrap.classList.toggle('is-playing', isPlaying);
           npTitle.textContent = title;
-          npTitle.title = title;
+          npTitle.dataset.tip = title;
+          npTitle.removeAttribute('title');
           const statusLbl = isPlaying ? L('شغّال الآن', 'Playing') : L('متوقف مؤقتاً', 'Paused');
           npSub.textContent = subParts.length ? `${subParts.join(' · ')} · ${statusLbl}` : statusLbl;
         } else {
@@ -20803,14 +20807,27 @@
       }
     }
 
+    async function refreshPcMediaCard() {
+      try {
+        const r = await (await fetch('/api/pc-media')).json();
+        if (r && r.ok) updateDeviceMediaCard(r);
+      } catch (_) {}
+    }
+
     async function sendPcMediaControl(key) {
       try {
         await fetch('/api/pc-remote/input', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: 'key', key })
         });
+        setTimeout(refreshPcMediaCard, 260);
+        setTimeout(refreshPcMediaCard, 800);
       } catch (_) {}
     }
+    setInterval(() => {
+      if (!document.hidden) refreshPcMediaCard();
+    }, 2500);
+    setTimeout(refreshPcMediaCard, 600);
 
     async function sendPhoneControl(action) {
       try {
@@ -20819,7 +20836,6 @@
           body: JSON.stringify({ action })
         })).json();
         if (r && r.ok) {
-          updateDeviceMediaCard(r);
           if (action === 'media_next' || action === 'media_prev') {
             setTimeout(() => refreshDeviceInfo(true), 450);
           }
