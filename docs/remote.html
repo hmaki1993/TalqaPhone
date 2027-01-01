@@ -146,32 +146,40 @@
     touch-action: none; user-select: none; -webkit-user-select: none;
   }
 
-  /* Premium iOS Floating Pill + Hover Control Center Menu (zero click-blocking!) */
+  /* Premium iOS Floating Pill + Hover Control Center Menu (draggable anywhere, zero click-blocking!) */
   #iosDockWrap {
     position: fixed; top: 6px; left: 50%; transform: translateX(-50%);
     z-index: 40; display: flex; flex-direction: column; align-items: center;
     pointer-events: none;
     direction: ltr; font-family: "Plus Jakarta Sans", "Cairo", -apple-system, BlinkMacSystemFont, sans-serif;
   }
+  #iosDockWrap.dock-custom { transform: none; }
+  #iosDockWrap.dock-up { flex-direction: column-reverse; }
+  #iosDockWrap.dock-left { align-items: flex-start; }
+  #iosDockWrap.dock-right { align-items: flex-end; }
   #iosTriggerBtn {
     pointer-events: auto;
     display: inline-flex; align-items: center; gap: 7px;
-    height: 26px; padding: 0 11px; border-radius: 999px;
+    height: 28px; padding: 0 11px; border-radius: 999px;
     background: rgba(16, 18, 26, 0.58);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
     backdrop-filter: blur(22px) saturate(180%);
     -webkit-backdrop-filter: blur(22px) saturate(180%);
     color: #f8fafc; font-size: 11px; font-weight: 700; letter-spacing: -0.01em;
-    cursor: pointer; user-select: none;
-    opacity: 0.50;
+    cursor: grab; user-select: none; touch-action: none;
+    opacity: 0.52;
     transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease, border-color 0.2s ease;
   }
+  #iosDockWrap.dragging #iosTriggerBtn { cursor: grabbing; opacity: 1; transform: scale(1.04); }
   #iosDockWrap.menu-open #iosTriggerBtn {
     opacity: 1;
     background: rgba(20, 22, 32, 0.90);
     border-color: rgba(255, 255, 255, 0.24);
     transform: translateY(1px) scale(1.02);
+  }
+  #iosTriggerBtn .grip {
+    width: 10px; height: 12px; opacity: 0.42; flex: 0 0 auto;
   }
   #iosTriggerBtn .live-dot {
     width: 6px; height: 6px; border-radius: 50%;
@@ -192,7 +200,7 @@
   }
 
   #iosMenuPanel {
-    margin-top: 7px;
+    margin: 7px 0;
     width: 288px;
     padding: 12px;
     border-radius: 22px;
@@ -207,7 +215,11 @@
     transform-origin: top center;
     transition: opacity 0.18s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  #iosDockWrap.menu-open #iosMenuPanel {
+  #iosDockWrap.dock-up #iosMenuPanel {
+    transform: translateY(10px) scale(0.96);
+    transform-origin: bottom center;
+  }
+  #iosDockWrap.menu-open:not(.dragging) #iosMenuPanel {
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0) scale(1);
@@ -349,6 +361,7 @@
 <div id="remoteView" class="hidden">
   <div id="iosDockWrap">
     <div id="iosTriggerBtn" role="button" tabindex="-1">
+      <svg class="grip" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></svg>
       <span class="live-dot" id="connDot"></span>
       <span id="pcNameLbl">PC</span>
       <span class="fps-pill" id="fpsLbl">-- FPS</span>
@@ -1045,7 +1058,46 @@
   var iosTriggerBtn = document.getElementById('iosTriggerBtn');
   var iosMenuPanel = document.getElementById('iosMenuPanel');
   var menuCloseTimer = 0;
+  var dockDragging = false;
+  var dockMoved = false;
+  var dockDragOffX = 0, dockDragOffY = 0, dockDownX = 0, dockDownY = 0;
+
+  function applyDockPosition(x, y, persist) {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var btnW = iosTriggerBtn.offsetWidth || 140;
+    var btnH = iosTriggerBtn.offsetHeight || 28;
+    var cx = Math.max(8, Math.min(vw - btnW - 8, Math.round(x)));
+    var cy = Math.max(4, Math.min(vh - btnH - 8, Math.round(y)));
+    iosDockWrap.classList.add('dock-custom');
+    iosDockWrap.classList.toggle('dock-up', cy > vh * 0.55);
+    iosDockWrap.classList.toggle('dock-left', cx < 140);
+    iosDockWrap.classList.toggle('dock-right', cx > vw - 160 - btnW);
+    iosDockWrap.style.left = cx + 'px';
+    iosDockWrap.style.top = cy + 'px';
+    iosDockWrap.style.bottom = 'auto';
+    if (iosDockWrap.classList.contains('dock-up')) {
+      iosDockWrap.style.top = 'auto';
+      iosDockWrap.style.bottom = (vh - cy - btnH) + 'px';
+    }
+    if (persist) {
+      try { localStorage.setItem('talqaDockPos', JSON.stringify({ x: cx / Math.max(1, vw), y: cy / Math.max(1, vh) })); } catch (_) {}
+    }
+  }
+
+  function restoreDockPosition() {
+    try {
+      var raw = localStorage.getItem('talqaDockPos');
+      if (!raw) return;
+      var p = JSON.parse(raw);
+      if (p && typeof p.x === 'number' && typeof p.y === 'number') {
+        applyDockPosition(p.x * window.innerWidth, p.y * window.innerHeight, false);
+      }
+    } catch (_) {}
+  }
+  window.addEventListener('resize', restoreDockPosition);
+
   function openIosMenu() {
+    if (dockDragging) return;
     clearTimeout(menuCloseTimer);
     iosDockWrap.classList.add('menu-open');
   }
@@ -1059,10 +1111,46 @@
   iosTriggerBtn.addEventListener('mouseleave', scheduleCloseIosMenu);
   iosMenuPanel.addEventListener('mouseenter', openIosMenu);
   iosMenuPanel.addEventListener('mouseleave', scheduleCloseIosMenu);
-  iosTriggerBtn.onclick = function () {
-    if (iosDockWrap.classList.contains('menu-open')) iosDockWrap.classList.remove('menu-open');
-    else openIosMenu();
-  };
+
+  iosTriggerBtn.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    dockDragging = true;
+    dockMoved = false;
+    dockDownX = e.clientX;
+    dockDownY = e.clientY;
+    var r = iosTriggerBtn.getBoundingClientRect();
+    dockDragOffX = e.clientX - r.left;
+    dockDragOffY = e.clientY - r.top;
+    try { iosTriggerBtn.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  iosTriggerBtn.addEventListener('pointermove', function (e) {
+    if (!dockDragging) return;
+    e.stopPropagation();
+    if (!dockMoved && Math.hypot(e.clientX - dockDownX, e.clientY - dockDownY) > 5) {
+      dockMoved = true;
+      iosDockWrap.classList.add('dragging');
+      iosDockWrap.classList.remove('menu-open');
+    }
+    if (dockMoved) {
+      applyDockPosition(e.clientX - dockDragOffX, e.clientY - dockDragOffY, false);
+    }
+  });
+  iosTriggerBtn.addEventListener('pointerup', function (e) {
+    if (!dockDragging) return;
+    e.stopPropagation();
+    dockDragging = false;
+    iosDockWrap.classList.remove('dragging');
+    try { iosTriggerBtn.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (dockMoved) {
+      var r = iosTriggerBtn.getBoundingClientRect();
+      applyDockPosition(r.left, r.top, true);
+    } else {
+      if (iosDockWrap.classList.contains('menu-open')) iosDockWrap.classList.remove('menu-open');
+      else openIosMenu();
+    }
+  });
+  restoreDockPosition();
   document.getElementById('kfBtn').onclick = function () {
     if (videoWs && videoWs.readyState === 1) {
       try { videoWs.send('{"type":"keyframe"}\n'); } catch (_) {}
