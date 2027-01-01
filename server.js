@@ -2203,6 +2203,11 @@ function httpsDownloadFile(urlStr, dstPath, onProgress, redirects = 0) {
 }
 
 const LAN_PHONE_ROUTES = new Set([
+  '/remote',
+  '/remote.html',
+  '/api/lan-ping',
+  '/qrcode.min.js',
+  '/logo_talqaphone.png',
   '/download/TalqaPhone.apk',
   '/api/install-phone-app',
   '/api/qr-info',
