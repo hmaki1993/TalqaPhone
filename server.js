@@ -2346,6 +2346,27 @@ async function handleHttpRequest(req, res) {
     return;
   }
 
+  if (p === '/api/lan-ping') {
+    res.writeHead(200, {
+      'Content-Type': 'image/gif',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*'
+    });
+    res.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'));
+    return;
+  }
+
+  if (p === '/remote' || p === '/remote.html') {
+    const r1 = path.join(__dirname, 'remote.html');
+    const r2 = path.join(__dirname, 'docs', 'remote.html');
+    const rPath = fs.existsSync(r1) ? r1 : (fs.existsSync(r2) ? r2 : '');
+    if (rPath) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      safeStreamFile(res, rPath);
+      return;
+    }
+  }
+
   if (p === '/' || p === '/index.html') {
     const uiPath = path.join(__dirname, 'ui.html');
     const ae = String(req.headers['accept-encoding'] || '');
@@ -7363,14 +7384,15 @@ server.on('upgrade', async (req, socket) => {
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
         const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
         const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
+        const x264Prof = useVfr ? 'baseline' : 'high';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1',
+          '-c:v', 'libx264', '-profile:v', x264Prof, '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7379,13 +7401,14 @@ server.on('upgrade', async (req, socket) => {
       } else if (ffInfo.hasX264) {
         const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
         const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
+        const x264Prof = useVfr ? 'baseline' : 'high';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1',
+          '-c:v', 'libx264', '-profile:v', x264Prof, '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7416,7 +7439,9 @@ server.on('upgrade', async (req, socket) => {
 
       ffKey = nextKey;
       h264WaitingIdr = true;
-      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: outW, h: outH, fps } }), 'utf8'));
+      const lanIp = getPcLanIp();
+      const lanUrl = (lanIp && lanIp !== '127.0.0.1') ? `http://${lanIp}:${PORT}` : '';
+      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: outW, h: outH, fps }, lanUrl }), 'utf8'));
 
       const proc = spawn(ffInfo.exe, args, {
         cwd: ffInfo.cwd,

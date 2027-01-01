@@ -455,6 +455,10 @@
   var moveRaf = 0;
   var rxBuf = new Uint8Array(0);
   var currentQual = 'ultra';
+  var isDirectLan = (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1');
+  var lanProbeTried = false;
+  var activePcName = 'PC';
+  var livePingMs = 0;
 
   var loginView = document.getElementById('loginView');
   var remoteView = document.getElementById('remoteView');
@@ -662,7 +666,16 @@
   }
 
   document.getElementById('refreshQrBtn').onclick = generateNewQr;
-  generateNewQr();
+  var bootHash = (location.hash || '').replace(/^#/, '');
+  var bootParams = new URLSearchParams(bootHash);
+  var hashTok = bootParams.get('token') || '';
+  var hashPc = bootParams.get('pc') || 'PC';
+  if (isDirectLan && hashTok) {
+    try { history.replaceState(null, '', location.pathname); } catch (_) {}
+    startRemoteSession(location.origin, hashTok, hashPc);
+  } else {
+    generateNewQr();
+  }
 
   function toWssUrl(httpUrl, wsPath) {
     var u = new URL(httpUrl);
@@ -678,8 +691,11 @@
 
   function sendStreamCfg() {
     if (!videoWs || videoWs.readyState !== 1) return;
-    var fps = 60, cq = 17, maxKbps = 3800, w = 0, q = 90;
-    if (currentQual === 'hd') { fps = 45; cq = 19; maxKbps = 2600; w = 1600; q = 84; }
+    var fps = isDirectLan ? 60 : 50;
+    var cq = isDirectLan ? 15 : 17;
+    var maxKbps = isDirectLan ? 10500 : 3800;
+    var w = 0, q = 90;
+    if (currentQual === 'hd') { fps = 45; cq = 19; maxKbps = isDirectLan ? 6000 : 2600; w = 1600; q = 84; }
     else if (currentQual === 'eco') { fps = 30; cq = 23; maxKbps = 1400; w = 1280; q = 74; }
     var cfg = {
       type: 'stream',
@@ -746,6 +762,25 @@
     if (pktType === 1) {
       try {
         var meta = JSON.parse(new TextDecoder().decode(payload));
+        if (meta && meta.event === 'pong' && meta.ts) {
+          livePingMs = Math.max(1, Math.min(999, Date.now() - meta.ts));
+        }
+        if (meta && meta.lanUrl && !isDirectLan && !lanProbeTried && activeWebToken) {
+          lanProbeTried = true;
+          var probeImg = new Image();
+          var probeDone = false;
+          var probeTimer = setTimeout(function () { probeDone = true; }, 650);
+          probeImg.onload = function () {
+            if (probeDone) return;
+            probeDone = true;
+            clearTimeout(probeTimer);
+            var target = meta.lanUrl + '/remote#token=' + encodeURIComponent(activeWebToken) + '&pc=' + encodeURIComponent(activePcName || 'PC');
+            showToast(isAr ? '⚡ جاري التحويل للاتصال المباشر (1ms)...' : '⚡ Switching to Direct LAN (1ms)...');
+            location.href = target;
+          };
+          probeImg.onerror = function () { probeDone = true; clearTimeout(probeTimer); };
+          probeImg.src = meta.lanUrl + '/api/lan-ping?t=' + Date.now();
+        }
         if (meta && meta.video) {
           if (meta.video.w && meta.video.h) {
             vidW = meta.video.w;
@@ -833,18 +868,21 @@
   function startRemoteSession(remoteUrl, webToken, pcName) {
     activeRemoteUrl = remoteUrl;
     activeWebToken = webToken;
+    activePcName = pcName || 'PC';
     rxBuf = new Uint8Array(0);
     discOverlay.classList.add('hidden');
     loginView.classList.add('hidden');
     remoteView.classList.remove('hidden');
-    document.getElementById('pcNameLbl').textContent = pcName || 'PC';
+    document.getElementById('pcNameLbl').textContent = activePcName;
     canvas.focus();
     iosDockWrap.classList.remove('menu-open');
 
     clearInterval(fpsTimerId);
     fpsTimerId = setInterval(function () {
       var el = document.getElementById('fpsLbl');
-      el.textContent = frameCounter > 0 ? (frameCounter + ' FPS') : 'LIVE';
+      var modeTag = isDirectLan ? 'LAN' : 'LIVE';
+      var pingTxt = livePingMs > 0 ? (' · ' + livePingMs + 'ms') : '';
+      el.textContent = (frameCounter > 0 ? (frameCounter + ' FPS') : modeTag) + pingTxt;
       frameCounter = 0;
     }, 1000);
 
@@ -853,6 +891,7 @@
     videoWs.onopen = function () {
       document.getElementById('connDot').className = 'live-dot';
       sendStreamCfg();
+      try { videoWs.send(JSON.stringify({ type: 'ping', ts: Date.now() }) + '\n'); } catch (_) {}
     };
     videoWs.onmessage = function (ev) {
       if (ev.data instanceof ArrayBuffer) appendAndDrainPackets(ev.data);
@@ -871,7 +910,7 @@
       var p = JSON.stringify({ type: 'ping', ts: Date.now() }) + '\n';
       if (videoWs && videoWs.readyState === 1) { try { videoWs.send(p); } catch (_) {} }
       if (inputWs && inputWs.readyState === 1) { try { inputWs.send(p); } catch (_) {} }
-    }, 10000);
+    }, 3000);
   }
 
   function stopRemoteSession() {
@@ -887,6 +926,10 @@
     document.getElementById('audioBtn').classList.remove('on');
     discOverlay.classList.add('hidden');
     remoteView.classList.add('hidden');
+    if (isDirectLan) {
+      location.href = 'https://hmaki1993.github.io/TalqaPhone/remote.html';
+      return;
+    }
     loginView.classList.remove('hidden');
     generateNewQr();
   }
@@ -918,7 +961,7 @@
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   canvas.addEventListener('pointermove', function (e) {
     pendingMove = normCoords(e);
-    var gap = pointerBtnDown ? 14 : 24;
+    var gap = isDirectLan ? 8 : (pointerBtnDown ? 12 : 18);
     var now = performance.now();
     if (now - lastMoveSentAt >= gap) {
       if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
