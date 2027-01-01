@@ -699,6 +699,15 @@ function drainPcInputQueue() {
     resolve(val);
     process.nextTick(drainPcInputQueue);
   };
+  if (cmdLine.startsWith('MOVE_ABS|') || cmdLine.startsWith('MOVE_REL|')) {
+    try {
+      d.stdin.write(cmdLine + '\n', 'utf8');
+      finish('OK');
+    } catch (_) {
+      finish('');
+    }
+    return;
+  }
   const timer = setTimeout(() => {
     if (pcInputWaiter) pcInputWaiter = null;
     try { d.kill(); } catch (_) {}
@@ -6999,6 +7008,16 @@ server.on('upgrade', async (req, socket) => {
             continue;
           }
           notifyActivePcStreamInput();
+          if (obj && obj.type === 'move_abs') {
+            const nx = Number(obj.x), ny = Number(obj.y);
+            if (isFinite(nx) && isFinite(ny)) sendPcInputCmd(`MOVE_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}`, 900);
+            continue;
+          }
+          if (obj && obj.type === 'move_rel') {
+            const dx = Math.round(Number(obj.dx) || 0), dy = Math.round(Number(obj.dy) || 0);
+            if (dx !== 0 || dy !== 0) sendPcInputCmd(`MOVE_REL|${dx}|${dy}`, 900);
+            continue;
+          }
           execPcRemoteInputObj(obj).then((resObj) => {
             if (resObj && resObj.caret && !ws.destroyed && !ws._closed) {
               try { ws.write('{"event":"caret"}\n'); } catch (_) {}

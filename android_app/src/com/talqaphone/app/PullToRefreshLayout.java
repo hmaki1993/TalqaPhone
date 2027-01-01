@@ -330,10 +330,10 @@ public class PullToRefreshLayout extends FrameLayout {
             float r = Math.min(w, h) * 0.5f - 3f * d;
 
             if (completed) {
-                haloPaint.setColor(0x2822C55E);
+                haloPaint.setColor(0x28E50914);
                 canvas.drawCircle(cx, cy, r + 2f * d, haloPaint);
                 arcRect.set(cx - r, cy - r, cx + r, cy + r);
-                arcPaint.setColor(0xFF22C55E);
+                arcPaint.setColor(0xFFE50914);
                 canvas.drawArc(arcRect, 0f, 360f, false, arcPaint);
             } else if (spinning) {
                 float pulse = 0.5f + 0.5f * (float) Math.sin(spinPhase * Math.PI * 2.0);

@@ -356,8 +356,12 @@ class PcRemoteAgent
             }
             try
             {
-                Console.WriteLine(HandleCommand(cmd));
-                Console.Out.Flush();
+                string res = HandleCommand(cmd);
+                if (res != null)
+                {
+                    Console.WriteLine(res);
+                    Console.Out.Flush();
+                }
             }
             catch (Exception ex)
             {
@@ -515,7 +519,7 @@ class PcRemoteAgent
             int x = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, nx)) * (sw - 1));
             int y = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, ny)) * (sh - 1));
             SetCursorPos(x, y);
-            return "OK";
+            return null;
         }
         if (op == "MOVE_REL" && parts.Length >= 3)
         {
@@ -533,7 +537,7 @@ class PcRemoteAgent
                 int ny = Math.Max(vy, Math.Min(vy + vh - 1, pt.Y + dy));
                 SetCursorPos(nx, ny);
             }
-            return "OK";
+            return null;
         }
         if (op == "CLICK" && parts.Length >= 2)
         {

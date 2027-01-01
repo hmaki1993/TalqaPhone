@@ -1831,12 +1831,12 @@ public class TalqaHubActivity extends Activity {
         activeWebSessionBanner.setOrientation(LinearLayout.HORIZONTAL);
         activeWebSessionBanner.setGravity(Gravity.CENTER_VERTICAL);
         activeWebSessionBanner.setPadding(dp(11), dp(8), dp(9), dp(8));
-        activeWebSessionBanner.setBackground(TalqaTheme.strokeCard(this, pal.dark ? Color.parseColor("#15241B") : Color.parseColor("#ECFDF5"), Color.parseColor("#3322C55E"), 12));
+        activeWebSessionBanner.setBackground(TalqaTheme.strokeCard(this, pal.dark ? Color.parseColor("#241418") : Color.parseColor("#FEF2F2"), Color.parseColor("#44E50914"), 12));
         activeWebSessionBanner.setVisibility((activeWebSessionId != null && !activeWebSessionId.isEmpty()) ? View.VISIBLE : View.GONE);
 
         TextView sessTxt = new TextView(this);
         sessTxt.setText(t("Laptop web session active", "\u062c\u0644\u0633\u0629 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628 \u0634\u063a\u0627\u0644\u0629 \u0627\u0644\u0622\u0646"));
-        sessTxt.setTextColor(Color.parseColor("#22C55E"));
+        sessTxt.setTextColor(Color.parseColor("#E50914"));
         sessTxt.setTextSize(12f);
         sessTxt.setTypeface(TalqaTheme.fontBold(TalqaHubActivity.this));
         activeWebSessionBanner.addView(sessTxt, weightLp(1f, 8));
@@ -7477,7 +7477,7 @@ public class TalqaHubActivity extends Activity {
                     t("Archives", "\u0645\u0644\u0641\u0627\u062a \u0645\u0636\u063a\u0648\u0637\u0629"),
                     t("Other", "\u0623\u062e\u0631\u0649")
             };
-            String[] colors = { "#EF4444", "#3B82F6", "#22C55E", "#F97316", "#06B6D4", "#8B5CF6", "#F59E0B", "#8F90A0" };
+            String[] colors = { "#EF4444", "#3B82F6", "#EC4899", "#F97316", "#06B6D4", "#8B5CF6", "#F59E0B", "#8F90A0" };
             for (int g = 0; g < keys.length; g++) {
                 List<TalqaHubData.FileItem> bucket = new ArrayList<>();
                 for (TalqaHubData.FileItem it : shownItems) {

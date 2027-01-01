@@ -1380,7 +1380,7 @@ public class RemotePcActivity extends Activity {
     private void showOnlineUi() {
         if (!uiShowingOnline) {
             uiShowingOnline = true;
-            setStatusDotColor("#22C55E");
+            setStatusDotColor("#E50914");
             if (headerSub != null) {
                 headerSub.setText(activeBaseUrl != null && activeBaseUrl.startsWith("https://")
                         ? t("Cloud Live \u00b7 Encrypted", "\u0627\u062a\u0635\u0627\u0644 \u0633\u062d\u0627\u0628\u064a \u0645\u0634\u0641\u0651\u0631")
@@ -4344,7 +4344,7 @@ public class RemotePcActivity extends Activity {
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
                             if (!nm.isEmpty()) headerTitle.setText(nm);
-                            setStatusDotColor("#22C55E");
+                            setStatusDotColor("#E50914");
                             updateQualityButtonStyle();
                             updatePrivacyUi();
                             if (macInfoTxt != null && !pcMac.isEmpty()) macInfoTxt.setText("MAC: " + pcMac);
@@ -6689,7 +6689,7 @@ public class RemotePcActivity extends Activity {
             labelPaint.setTextSize(dp(12));
             labelPaint.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
             activeDotPaint.setStyle(Paint.Style.FILL);
-            activeDotPaint.setColor(Color.parseColor("#22C55E"));
+            activeDotPaint.setColor(Color.parseColor("#E50914"));
             for (int i = 0; i < itemScales.length; i++) {
                 itemScales[i] = 1f;
             }
@@ -6955,6 +6955,8 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
+                float moveDist = (float) Math.hypot(ev.getRawX() - pillDownRawX, ev.getRawY() - pillDownRawY);
+                if (moveDist < dp(16)) return true;
                 int[] ovLoc = new int[2];
                 this.getLocationOnScreen(ovLoc);
                 float lx = ev.getRawX() - ovLoc[0];
@@ -6970,18 +6972,14 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                long dur = SystemClock.uptimeMillis() - pillDownMs;
-                float moveDist = (float) Math.hypot(ev.getRawX() - pillDownRawX, ev.getRawY() - pillDownRawY);
                 if (act == MotionEvent.ACTION_UP && hoveredIdx >= 0) {
                     int chosen = hoveredIdx;
                     triggerTaptic(HAPTIC_CONFIRM, pillView);
                     executeSlot(chosen, 0);
-                } else if (act == MotionEvent.ACTION_UP && dur < 450L && moveDist < dp(20)) {
+                } else {
                     lockedOpen = true;
                     setClickable(true);
                     invalidate();
-                } else {
-                    close(true);
                 }
                 return true;
             }

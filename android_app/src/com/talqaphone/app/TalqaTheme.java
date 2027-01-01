@@ -138,8 +138,8 @@ public final class TalqaTheme {
                 danger = Color.parseColor("#FF1F26");
                 dangerBg = Color.parseColor("#24E50914");
                 warn = Color.parseColor("#F59E0B");
-                ok = Color.parseColor("#22C55E");
-                okBg = Color.parseColor("#1F22C55E");
+                ok = Color.parseColor("#E50914");
+                okBg = Color.parseColor("#1FE50914");
             } else {
                 bg = Color.parseColor("#EEF1F6");
                 sidebarBg = Color.parseColor("#F8FAFC");
@@ -166,8 +166,8 @@ public final class TalqaTheme {
                 danger = Color.parseColor("#C80414");
                 dangerBg = Color.parseColor("#1CD90416");
                 warn = Color.parseColor("#D97706");
-                ok = Color.parseColor("#16A34A");
-                okBg = Color.parseColor("#1A16A34A");
+                ok = Color.parseColor("#C80414");
+                okBg = Color.parseColor("#1AC80414");
             }
         }
     }
