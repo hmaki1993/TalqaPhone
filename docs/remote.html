@@ -743,12 +743,12 @@
 
   function sendStreamCfg() {
     if (!videoWs || videoWs.readyState !== 1) return;
-    var fps = isDirectLan ? 60 : 50;
-    var cq = isDirectLan ? 15 : 17;
-    var maxKbps = isDirectLan ? 10500 : 3800;
-    var w = 0, q = 90;
-    if (currentQual === 'hd') { fps = 45; cq = 19; maxKbps = isDirectLan ? 6000 : 2600; w = 1600; q = 84; }
-    else if (currentQual === 'eco') { fps = 30; cq = 23; maxKbps = 1400; w = 1280; q = 74; }
+    var fps = 60;
+    var cq = isDirectLan ? 14 : 15;
+    var maxKbps = isDirectLan ? 14000 : 5500;
+    var w = 0, q = 92;
+    if (currentQual === 'hd') { fps = 45; cq = 18; maxKbps = isDirectLan ? 7000 : 3200; w = 1600; q = 84; }
+    else if (currentQual === 'eco') { fps = 30; cq = 22; maxKbps = 1600; w = 1280; q = 74; }
     var cfg = {
       type: 'stream',
       active: true,
@@ -1012,7 +1012,7 @@
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   canvas.addEventListener('pointermove', function (e) {
     pendingMove = normCoords(e);
-    var gap = isDirectLan ? 8 : (pointerBtnDown ? 12 : 18);
+    var gap = isDirectLan ? 6 : (pointerBtnDown ? 10 : 14);
     var now = performance.now();
     if (now - lastMoveSentAt >= gap) {
       if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }

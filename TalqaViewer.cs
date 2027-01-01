@@ -191,7 +191,7 @@ class TalqaViewerForm : Form
             using (var tcp = new TcpClient())
             {
                 var ar = tcp.BeginConnect(u.Host, u.Port, null, null);
-                bool ok = ar.AsyncWaitHandle.WaitOne(220);
+                bool ok = ar.AsyncWaitHandle.WaitOne(750);
                 if (ok && tcp.Connected)
                 {
                     tcp.EndConnect(ar);

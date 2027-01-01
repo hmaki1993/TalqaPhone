@@ -679,6 +679,21 @@ function ensurePcInputDaemon() {
   return pcInputDaemon;
 }
 
+function isFireAndForgetInputCmd(cmdLine) {
+  return typeof cmdLine === 'string' && (
+    cmdLine.startsWith('MOVE_ABS|') ||
+    cmdLine.startsWith('MOVE_REL|') ||
+    cmdLine.startsWith('DOWN_ABS|') ||
+    cmdLine.startsWith('UP_ABS|') ||
+    cmdLine.startsWith('SCROLL|') ||
+    cmdLine.startsWith('SCROLL_H|') ||
+    cmdLine.startsWith('KEY_DOWN|') ||
+    cmdLine.startsWith('KEY_UP|') ||
+    cmdLine.startsWith('KEY|') ||
+    cmdLine.startsWith('TEXT|')
+  );
+}
+
 function drainPcInputQueue() {
   if (pcInputBusy) return;
   const item = pcInputQueue.shift();
@@ -700,18 +715,7 @@ function drainPcInputQueue() {
     resolve(val);
     process.nextTick(drainPcInputQueue);
   };
-  if (
-    cmdLine.startsWith('MOVE_ABS|') ||
-    cmdLine.startsWith('MOVE_REL|') ||
-    cmdLine.startsWith('DOWN_ABS|') ||
-    cmdLine.startsWith('UP_ABS|') ||
-    cmdLine.startsWith('SCROLL|') ||
-    cmdLine.startsWith('SCROLL_H|') ||
-    cmdLine.startsWith('KEY_DOWN|') ||
-    cmdLine.startsWith('KEY_UP|') ||
-    cmdLine.startsWith('KEY|') ||
-    cmdLine.startsWith('TEXT|')
-  ) {
+  if (isFireAndForgetInputCmd(cmdLine)) {
     try {
       d.stdin.write(cmdLine + '\n', 'utf8');
       finish('OK');
@@ -732,6 +736,15 @@ function drainPcInputQueue() {
 }
 
 function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
+  if (!pcInputBusy && pcInputQueue.length === 0 && isFireAndForgetInputCmd(cmdLine)) {
+    const d = ensurePcInputDaemon();
+    if (d && d.stdin && d.stdin.writable) {
+      try {
+        d.stdin.write(cmdLine + '\n', 'utf8');
+        return Promise.resolve('OK');
+      } catch (_) {}
+    }
+  }
   return new Promise((resolve) => {
     const isMoveAbs = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_ABS|');
     const isMoveRel = typeof cmdLine === 'string' && cmdLine.startsWith('MOVE_REL|');
@@ -7346,7 +7359,7 @@ server.on('upgrade', async (req, socket) => {
       const targetScaleW = (maxKbps <= 1800 && reqW >= 720) ? Math.min(1280, reqW) : Math.min(1920, sw);
       const outW = useScale ? (Math.min(sw, targetScaleW) & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
-      const fps = (!canNvenc && outW > 1280 && rawFps > 50) ? 50 : rawFps;
+      const fps = (!canNvenc && outW > 1280 && rawFps > 60) ? 60 : rawFps;
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}|m${drawMouse}|v${useVfr ? 1 : 0}`;
       if (ffProc && ffKey === nextKey) return;
 
@@ -7388,7 +7401,7 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.55)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
+        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
         const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
         const x264Prof = useVfr ? 'baseline' : 'high';
         args = [
