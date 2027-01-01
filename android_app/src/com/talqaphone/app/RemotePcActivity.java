@@ -695,9 +695,10 @@ public class RemotePcActivity extends Activity {
                                         }
                                     } catch (Exception ignored) {}
                                 } else if (ln.contains("\"caret\"")) {
+                                    final boolean isNum = ln.contains("\"num\"");
                                     mainHandler.post(new Runnable() {
                                         @Override public void run() {
-                                            handleAutoCaretDetected();
+                                            handleAutoCaretDetected(isNum);
                                         }
                                     });
                                 } else if (ln.contains("\"vol\"")) {
@@ -935,9 +936,10 @@ public class RemotePcActivity extends Activity {
                                         }
                                     }
                                     if (ev.optBoolean("caret", false) || "caret".equals(ev.optString("event", ""))) {
+                                        final boolean isNum = "num".equals(ev.optString("mode", ""));
                                         mainHandler.post(new Runnable() {
                                             @Override public void run() {
-                                                handleAutoCaretDetected();
+                                                handleAutoCaretDetected(isNum);
                                             }
                                         });
                                     }
@@ -3127,7 +3129,7 @@ public class RemotePcActivity extends Activity {
                         boolean isDbl = (now - lastTapTs) < 280L;
                         lastTapTs = now;
                         notifyUserActivity();
-                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (isDbl ? "double" : "left") + "\"" + (keyboardOpen ? ",\"noCaret\":true" : "") + "}");
+                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (isDbl ? "double" : "left") + "\"}");
                     } else if (twoFingerMoved && moved && Math.abs(lastVel) >= 24f) {
                         lastVel = Math.max(-110f, Math.min(110f, lastVel));
                         padView.postDelayed(inertiaTask, 22L);
@@ -3299,12 +3301,15 @@ public class RemotePcActivity extends Activity {
         else showLiveKeyboard();
     }
 
-    private void handleAutoCaretDetected() {
+    private void handleAutoCaretDetected(boolean numericMode) {
         if (!alive || activeTab != TAB_SCREEN) return;
         if (screenCanvas != null && screenCanvas.isDragOrActiveGesture()) return;
         if (SystemClock.uptimeMillis() - lastManualKbHideMs < 650L) return;
         if (!keyboardOpen) {
             showLiveKeyboard();
+        }
+        if (floatingKb != null) {
+            floatingKb.setNumpadMode(numericMode);
         }
     }
 
@@ -4667,22 +4672,22 @@ public class RemotePcActivity extends Activity {
         lastTapNormY = ny;
         notifyUserActivity();
         final long queuedAt = SystemClock.uptimeMillis();
-        final boolean skipCaret = keyboardOpen;
         inputExec.execute(new Runnable() {
             @Override
             public void run() {
                 if (SystemClock.uptimeMillis() - queuedAt > 1800L) return;
-                String body = String.format(Locale.US, "{\"type\":\"tap_abs\",\"x\":%.5f,\"y\":%.5f,\"btn\":\"%s\"%s}", nx, ny, btn, skipCaret ? ",\"noCaret\":true" : "");
+                String body = String.format(Locale.US, "{\"type\":\"tap_abs\",\"x\":%.5f,\"y\":%.5f,\"btn\":\"%s\"}", nx, ny, btn);
                 if (writeFastInputWsJson(body)) {
                     if (!pcWsStreaming) wakeScreenLoopNow();
                     return;
                 }
                 JSONObject resp = postPcApiJson("/api/pc-remote/input", body);
                 final boolean caret = resp != null && resp.optBoolean("caret", false);
+                final boolean isNum = resp != null && "num".equals(resp.optString("caretMode", ""));
                 if (caret && "left".equals(btn)) {
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            handleAutoCaretDetected();
+                            handleAutoCaretDetected(isNum);
                         }
                     });
                 }
@@ -8092,7 +8097,7 @@ public class RemotePcActivity extends Activity {
                     lastTapTs = now;
                     if (effModeUp == INPUT_TOUCHPAD) {
                         notifyUserActivity();
-                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (isDbl ? "double" : "left") + "\"" + (keyboardOpen ? ",\"noCaret\":true" : "") + "}");
+                        sendInputJson("{\"type\":\"click\",\"btn\":\"" + (isDbl ? "double" : "left") + "\"}");
                     } else {
                         float[] norm = viewToNormalized(ux, uy);
                         if (norm != null) {

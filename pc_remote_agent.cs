@@ -445,8 +445,8 @@ class PcRemoteAgent
             if (checkCaret && kind == "left")
             {
                 Thread.Sleep(5);
-                bool hasCaret = CheckEditableCaretAfterClick(x, y);
-                return hasCaret ? "OK|CARET" : "OK|NONE";
+                int caretKind = CheckEditableCaretAfterClick(x, y);
+                return caretKind == 2 ? "OK|CARET_NUM" : (caretKind == 1 ? "OK|CARET" : "OK|NONE");
             }
             return null;
         }
@@ -585,8 +585,8 @@ class PcRemoteAgent
                 POINT curPt;
                 int cx = -1, cy = -1;
                 if (GetCursorPos(out curPt)) { cx = curPt.X; cy = curPt.Y; }
-                bool hasCaret = CheckEditableCaretAfterClick(cx, cy);
-                return hasCaret ? "OK|CARET" : "OK|NONE";
+                int caretKind = CheckEditableCaretAfterClick(cx, cy);
+                return caretKind == 2 ? "OK|CARET_NUM" : (caretKind == 1 ? "OK|CARET" : "OK|NONE");
             }
             return null;
         }
@@ -1536,10 +1536,47 @@ class PcRemoteAgent
 
     static int uiaProbeBusy = 0;
 
-    static bool CheckEditableCaretAfterClick(int clickX, int clickY)
+    static bool IsNumericAutomationElement(System.Windows.Automation.AutomationElement el)
     {
-        if (Interlocked.CompareExchange(ref uiaProbeBusy, 1, 0) != 0) return false;
-        int uiaResult = 0; // 1 = editable, -1 = definitely not editable, 0 = unknown
+        try
+        {
+            if (el == null) return false;
+            var ct = el.Current.ControlType;
+            if (ct == System.Windows.Automation.ControlType.Spinner) return true;
+            object rvObj;
+            if (el.TryGetCurrentPattern(System.Windows.Automation.RangeValuePattern.Pattern, out rvObj)) return true;
+
+            string loc = (el.Current.LocalizedControlType ?? "").ToLowerInvariant();
+            if (loc.Contains("spin") || loc.Contains("numeric") || loc.Contains("number")) return true;
+
+            string cls = (el.Current.ClassName ?? "").ToLowerInvariant();
+            if (cls.Contains("numeric") || cls.Contains("spin") || cls.Contains("calc")) return true;
+
+            string meta = ((el.Current.Name ?? "") + " " + (el.Current.AutomationId ?? "") + " " + (el.Current.HelpText ?? "")).ToLowerInvariant();
+            if (meta.Length > 0)
+            {
+                string[] numHints = new string[] {
+                    "phone", "mobile", "tel", "otp", "pin", "passcode", "zip", "postal",
+                    "amount", "price", "qty", "quantity", "number", "age", "port", "cvv",
+                    "card number", "salary", "total", "count", "percent", "digit", "numeric",
+                    "\u0631\u0642\u0645", "\u0645\u0648\u0628\u0627\u064a\u0644", "\u0647\u0627\u062a\u0641", "\u062a\u0644\u064a\u0641\u0648\u0646",
+                    "\u0643\u0648\u062f", "\u0631\u0645\u0632", "\u0633\u0639\u0631", "\u0645\u0628\u0644\u063a",
+                    "\u0643\u0645\u064a\u0629", "\u0627\u0644\u0639\u062f\u062f", "\u0627\u0644\u0633\u0646", "\u0627\u0644\u0639\u0645\u0631"
+                };
+                for (int i = 0; i < numHints.Length; i++)
+                {
+                    if (meta.Contains(numHints[i])) return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    static int CheckEditableCaretAfterClick(int clickX, int clickY)
+    {
+        if (Interlocked.CompareExchange(ref uiaProbeBusy, 1, 0) != 0) return 0;
+        int uiaResult = 0; // 2 = editable numeric, 1 = editable text, -1 = definitely not editable, 0 = unknown
         try
         {
             var done = new ManualResetEventSlim(false);
@@ -1563,7 +1600,7 @@ class PcRemoteAgent
                             }
                         }
                         var ct = el.Current.ControlType;
-                        if (ct == System.Windows.Automation.ControlType.Edit)
+                        if (ct == System.Windows.Automation.ControlType.Edit || ct == System.Windows.Automation.ControlType.Spinner)
                         {
                             if (!el.Current.IsEnabled)
                             {
@@ -1571,16 +1608,15 @@ class PcRemoteAgent
                             }
                             else
                             {
+                                bool isReadOnly = false;
                                 object vpObj;
                                 if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
                                 {
                                     var vp = (System.Windows.Automation.ValuePattern)vpObj;
-                                    Interlocked.Exchange(ref uiaResult, vp.Current.IsReadOnly ? -1 : 1);
+                                    isReadOnly = vp.Current.IsReadOnly;
                                 }
-                                else
-                                {
-                                    Interlocked.Exchange(ref uiaResult, 1);
-                                }
+                                if (isReadOnly) Interlocked.Exchange(ref uiaResult, -1);
+                                else Interlocked.Exchange(ref uiaResult, IsNumericAutomationElement(el) ? 2 : 1);
                             }
                         }
                         else if (ct == System.Windows.Automation.ControlType.Document)
@@ -1633,14 +1669,13 @@ class PcRemoteAgent
                         }
                         else if (el.Current.IsKeyboardFocusable &&
                                  ct != System.Windows.Automation.ControlType.Slider &&
-                                 ct != System.Windows.Automation.ControlType.ScrollBar &&
-                                 ct != System.Windows.Automation.ControlType.Spinner)
+                                 ct != System.Windows.Automation.ControlType.ScrollBar)
                         {
                             object vpObj;
                             if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
                             {
                                 var vp = (System.Windows.Automation.ValuePattern)vpObj;
-                                if (!vp.Current.IsReadOnly) Interlocked.Exchange(ref uiaResult, 1);
+                                if (!vp.Current.IsReadOnly) Interlocked.Exchange(ref uiaResult, IsNumericAutomationElement(el) ? 2 : 1);
                             }
                         }
                     }
@@ -1657,9 +1692,10 @@ class PcRemoteAgent
         }
         catch { Interlocked.Exchange(ref uiaProbeBusy, 0); }
         int finalRes = Interlocked.CompareExchange(ref uiaResult, 0, 0);
-        if (finalRes == 1) return true;
-        if (finalRes == -1) return false;
-        return IsTextCursorActive() && HasTextCaretAt(clickX, clickY);
+        if (finalRes == 2) return 2;
+        if (finalRes == 1) return 1;
+        if (finalRes == -1) return 0;
+        return (IsTextCursorActive() && HasTextCaretAt(clickX, clickY)) ? 1 : 0;
     }
 
     static void SendUnicodeText(string text)

@@ -319,6 +319,11 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         updatePresetHighlights();
     }
 
+    public void setNumpadMode(boolean on) {
+        if (on && navPadMode) setNavPadMode(false);
+        if (keyGrid != null) keyGrid.setNumpadMode(on);
+    }
+
     private void setNavPadMode(boolean on) {
         if (navPadMode == on) return;
         navPadMode = on;
@@ -1337,6 +1342,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         private boolean symbolsMode = false;
         private boolean advSymbolsMode = false;
         private boolean emojiMode = false;
+        private boolean numpadMode = false;
         private boolean shiftOnce = false;
         private boolean capsLock = false;
         private long lastShiftTapMs = 0L;
@@ -1423,7 +1429,20 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             this.symbolsMode = false;
             this.advSymbolsMode = false;
             this.emojiMode = false;
+            this.numpadMode = false;
             if (ar) { shiftOnce = false; capsLock = false; }
+            if (getWidth() > 0 && getHeight() > 0) buildLayout(getWidth(), getHeight());
+            invalidate();
+        }
+
+        void setNumpadMode(boolean on) {
+            if (this.numpadMode == on) return;
+            this.numpadMode = on;
+            if (on) {
+                this.symbolsMode = false;
+                this.advSymbolsMode = false;
+                this.emojiMode = false;
+            }
             if (getWidth() > 0 && getHeight() > 0) buildLayout(getWidth(), getHeight());
             invalidate();
         }
@@ -1478,6 +1497,32 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     float x = sideM + c * (ew + gapX);
                     float y = emojiTopH + r * emojiRowH;
                     emojiCells.add(new KeyCell(list[i], new RectF(x, y + d, x + ew, y + emojiRowH - d), false));
+                }
+                return;
+            }
+
+            if (numpadMode) {
+                String[][] numRows = new String[][] {
+                    { "1", "2", "3", "⌫" },
+                    { "4", "5", "6", "-" },
+                    { "7", "8", "9", "+" },
+                    { "ABC", "0", ".", "↵" }
+                };
+                float topM = 5f * d, botM = 9f * d;
+                float nGapX = 5.5f * d, nGapY = 5.5f * d;
+                float nSide = 6f * d;
+                float nAvailW = w - nSide * 2f;
+                float nAvailH = Math.max(60f, h - topM - botM - 3f * nGapY);
+                float cellW = (nAvailW - 3f * nGapX) / 4f;
+                float cellH = nAvailH / 4f;
+                for (int r = 0; r < 4; r++) {
+                    float yTop = topM + r * (cellH + nGapY);
+                    for (int c = 0; c < 4; c++) {
+                        String lbl = numRows[r][c];
+                        float x = nSide + c * (cellW + nGapX);
+                        boolean spec = (c == 3) || "ABC".equals(lbl);
+                        cells.add(new KeyCell(lbl, new RectF(x, yTop, x + cellW, yTop + cellH), spec));
+                    }
                 }
                 return;
             }
@@ -2074,6 +2119,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 symbolsMode = false;
                 advSymbolsMode = false;
                 emojiMode = false;
+                numpadMode = false;
                 buildLayout(getWidth(), getHeight());
                 return;
             }

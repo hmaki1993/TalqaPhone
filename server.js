@@ -867,6 +867,7 @@ async function execPcRemoteInputObj(body) {
   const type = String((body && body.type) || '');
   let out = 'ERR';
   let caret = false;
+  let caretMode = 'text';
   if (type === 'move_abs') {
     const nx = Number(body.x), ny = Number(body.y);
     if (isFinite(nx) && isFinite(ny)) out = await sendPcRemoteCmd(`MOVE_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}`, 2500);
@@ -876,7 +877,8 @@ async function execPcRemoteInputObj(body) {
     if (isFinite(nx) && isFinite(ny)) {
       const checkFlag = (btn === 'left' && !body.noCaret) ? '|CHECK' : '';
       out = await sendPcRemoteCmd(`TAP_ABS|${nx.toFixed(5)}|${ny.toFixed(5)}|${sanitizePipeArg(btn)}${checkFlag}`, 2500);
-      if (out && out.includes('|CARET')) caret = true;
+      if (out && out.includes('|CARET_NUM')) { caret = true; caretMode = 'num'; }
+      else if (out && out.includes('|CARET')) { caret = true; caretMode = 'text'; }
     }
   } else if (type === 'down_abs') {
     const nx = Number(body.x), ny = Number(body.y);
@@ -894,7 +896,8 @@ async function execPcRemoteInputObj(body) {
     const btn = String(body.btn || 'left');
     if (btn === 'left' && !body.noCaret) {
       out = await sendPcRemoteCmd('CLICK|left|CHECK', 2500);
-      if (out && out.includes('|CARET')) caret = true;
+      if (out && out.includes('|CARET_NUM')) { caret = true; caretMode = 'num'; }
+      else if (out && out.includes('|CARET')) { caret = true; caretMode = 'text'; }
     } else {
       out = await sendPcRemoteCmd(`CLICK|${sanitizePipeArg(btn)}`, 2500);
     }
@@ -940,7 +943,7 @@ async function execPcRemoteInputObj(body) {
     const vol = Math.max(0, Math.min(100, Math.round(Number(body.vol) || 0)));
     out = await sendPcRemoteCmd(`SET_VOL|${vol}`, 1500);
   }
-  return { ok: !!(out && out.startsWith('OK')), caret };
+  return { ok: !!(out && out.startsWith('OK')), caret, caretMode };
 }
 
 function ensureClipDaemon() {
@@ -7075,7 +7078,7 @@ server.on('upgrade', async (req, socket) => {
           }
           execPcRemoteInputObj(obj).then((resObj) => {
             if (resObj && resObj.caret && !ws.destroyed && !ws._closed) {
-              try { ws.write('{"event":"caret"}\n'); } catch (_) {}
+              try { ws.write(JSON.stringify({ event: 'caret', mode: resObj.caretMode || 'text' }) + '\n'); } catch (_) {}
             }
             if (resObj && typeof resObj.vol === 'number' && !ws.destroyed && !ws._closed) {
               try { ws.write(JSON.stringify({ event: 'vol', vol: resObj.vol, muted: !!resObj.muted }) + '\n'); } catch (_) {}
@@ -7781,7 +7784,7 @@ server.on('upgrade', async (req, socket) => {
           execPcRemoteInputObj(obj).then((resObj) => {
             kickPusher(false);
             if (resObj && resObj.caret && !closed) {
-              sendPacket(0x01, Buffer.from('{"event":"caret","caret":true}', 'utf8'));
+              sendPacket(0x01, Buffer.from(JSON.stringify({ event: 'caret', caret: true, mode: resObj.caretMode || 'text' }), 'utf8'));
             }
           }).catch(() => {});
         } catch (_) {}
