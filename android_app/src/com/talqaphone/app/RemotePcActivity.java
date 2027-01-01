@@ -1588,10 +1588,7 @@ public class RemotePcActivity extends Activity {
                             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
                     plp.setMargins(0, 0, 0, 0);
                     portraitPadSection.setLayoutParams(plp);
-                    GradientDrawable divBg = new GradientDrawable();
-                    divBg.setColor(Color.parseColor("#08080B"));
-                    divBg.setStroke(Math.max(1, dp(1)), Color.parseColor("#14FFFFFF"));
-                    portraitPadSection.setBackground(divBg);
+                    portraitPadSection.setBackground(null);
                 }
             }
         } else {
@@ -1640,7 +1637,7 @@ public class RemotePcActivity extends Activity {
 
         if (radialOrbBtn != null && radialOrbBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) radialOrbBtn.getLayoutParams();
-            int wantRm = dp(10) + Math.max(0, lastInsetRight);
+            int wantRm = dp(4);
             if (olp.gravity != (Gravity.RIGHT | Gravity.CENTER_VERTICAL) || olp.rightMargin != wantRm) {
                 olp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
                 olp.rightMargin = wantRm;
@@ -5518,7 +5515,26 @@ public class RemotePcActivity extends Activity {
             invalidate();
         }
 
+        private void setSurroundingChromeHidden(boolean hidden) {
+            float targetA = hidden ? 0f : 0.96f;
+            float swA = hidden ? 0f : 0.78f;
+            long dur = hidden ? 110L : 150L;
+            if (bottomStatusPill != null && bottomStatusPill.getVisibility() == View.VISIBLE) {
+                bottomStatusPill.animate().alpha(targetA).setDuration(dur).start();
+                bottomStatusPill.setEnabled(!hidden);
+            }
+            if (pcAudioPill != null && pcAudioPill.getVisibility() == View.VISIBLE) {
+                pcAudioPill.animate().alpha(hidden ? 0f : 0.94f).setDuration(dur).start();
+                pcAudioPill.setEnabled(!hidden);
+            }
+            if (appSwitchPill != null && appSwitchPill.getVisibility() == View.VISIBLE) {
+                appSwitchPill.animate().alpha(swA).setDuration(dur).start();
+                appSwitchPill.setEnabled(!hidden);
+            }
+        }
+
         void openAtOrb(View orbView) {
+            setSurroundingChromeHidden(true);
             int[] orbLoc = new int[2];
             int[] ovLoc = new int[2];
             orbView.getLocationOnScreen(orbLoc);
@@ -5599,6 +5615,7 @@ public class RemotePcActivity extends Activity {
             hoveredSubIdx = -1;
             subProgress = 0f;
             setClickable(false);
+            setSurroundingChromeHidden(false);
             if (radialOrbIco != null) {
                 radialOrbIco.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this, "display", 20, Color.WHITE));
             }
