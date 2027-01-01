@@ -467,10 +467,49 @@
   var moveRaf = 0;
   var rxBuf = new Uint8Array(0);
   var currentQual = 'ultra';
+  var isNativeApp = !!(window.chrome && window.chrome.webview);
   var isDirectLan = (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1');
   var detectedLanUrl = '';
   var activePcName = 'PC';
   var livePingMs = 0;
+
+  function postNative(obj) {
+    if (!isNativeApp) return;
+    try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch (_) {}
+  }
+
+  window.__talqaNativeKey = function (type, key) {
+    if (remoteView.classList.contains('hidden')) return;
+    sendInput({ type: type, key: key });
+  };
+
+  window.__talqaSwitchLan = function (lanUrl) {
+    if (!lanUrl || !activeWebToken || isDirectLan) return;
+    isDirectLan = true;
+    activeRemoteUrl = lanUrl;
+    var lb = document.getElementById('lanDirectBtn');
+    if (lb) lb.classList.add('hidden');
+    showToast(isAr ? '⚡ اتصال مباشر فوري (1ms LAN)' : '⚡ Direct LAN Active (1ms)');
+    if (videoWs) { try { videoWs.onclose = null; videoWs.close(); } catch (_) {} videoWs = null; }
+    if (inputWs) { try { inputWs.close(); } catch (_) {} inputWs = null; }
+    rxBuf = new Uint8Array(0);
+    waitingKeyframe = true;
+    videoWs = new WebSocket(toWssUrl(lanUrl, '/ws-pc-remote'));
+    videoWs.binaryType = 'arraybuffer';
+    videoWs.onopen = function () {
+      document.getElementById('connDot').className = 'live-dot';
+      sendStreamCfg();
+      try { videoWs.send(JSON.stringify({ type: 'ping', ts: Date.now() }) + '\n'); } catch (_) {}
+    };
+    videoWs.onmessage = function (ev) {
+      if (ev.data instanceof ArrayBuffer) appendAndDrainPackets(ev.data);
+    };
+    videoWs.onclose = function () {
+      document.getElementById('connDot').className = 'live-dot err';
+      if (!remoteView.classList.contains('hidden')) discOverlay.classList.remove('hidden');
+    };
+    inputWs = new WebSocket(toWssUrl(lanUrl, '/ws-pc-input'));
+  };
 
   var loginView = document.getElementById('loginView');
   var remoteView = document.getElementById('remoteView');
@@ -780,10 +819,14 @@
         }
         if (meta && meta.lanUrl && !isDirectLan && activeWebToken) {
           detectedLanUrl = meta.lanUrl;
-          var lb = document.getElementById('lanDirectBtn');
-          if (lb) {
-            lb.textContent = isAr ? '⚡ تحويل للاتصال المباشر (1ms Wi-Fi)' : '⚡ Switch to Direct LAN (1ms)';
-            lb.classList.remove('hidden');
+          if (isNativeApp) {
+            postNative({ cmd: 'probe_lan', lanUrl: meta.lanUrl });
+          } else {
+            var lb = document.getElementById('lanDirectBtn');
+            if (lb) {
+              lb.textContent = isAr ? '⚡ تحويل للاتصال المباشر (1ms Wi-Fi)' : '⚡ Switch to Direct LAN (1ms)';
+              lb.classList.remove('hidden');
+            }
           }
         }
         if (meta && meta.video) {
@@ -881,6 +924,7 @@
     document.getElementById('pcNameLbl').textContent = activePcName;
     canvas.focus();
     iosDockWrap.classList.remove('menu-open');
+    postNative({ cmd: 'session', active: true, pcName: activePcName });
 
     clearInterval(fpsTimerId);
     fpsTimerId = setInterval(function () {
@@ -931,10 +975,12 @@
     document.getElementById('audioBtn').classList.remove('on');
     discOverlay.classList.add('hidden');
     remoteView.classList.add('hidden');
-    if (isDirectLan) {
+    postNative({ cmd: 'session', active: false });
+    if (isDirectLan && !isNativeApp) {
       location.href = 'https://hmaki1993.github.io/TalqaPhone/remote.html';
       return;
     }
+    isDirectLan = false;
     loginView.classList.remove('hidden');
     generateNewQr();
   }
@@ -1219,8 +1265,12 @@
     canvas.focus();
   };
   document.getElementById('fsBtn').onclick = function () {
-    if (!document.fullscreenElement) remoteView.requestFullscreen().catch(function () {});
-    else document.exitFullscreen().catch(function () {});
+    if (isNativeApp) {
+      postNative({ cmd: 'fullscreen' });
+    } else {
+      if (!document.fullscreenElement) remoteView.requestFullscreen().catch(function () {});
+      else document.exitFullscreen().catch(function () {});
+    }
     iosDockWrap.classList.remove('menu-open');
     canvas.focus();
   };
