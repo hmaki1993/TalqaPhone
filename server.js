@@ -7297,6 +7297,7 @@ server.on('upgrade', async (req, socket) => {
       const gop = Math.max(24, Math.min(60, parseInt(cfg.gop, 10) || Math.min(60, rawFps)));
       const reqW = parseInt(cfg.w, 10) || 0;
       const drawMouse = cfg.hideMouse ? 0 : 1;
+      const useVfr = !!cfg.vfr;
 
       let sw = 1440, sh = 900;
       try {
@@ -7319,7 +7320,7 @@ server.on('upgrade', async (req, socket) => {
       const outW = useScale ? (Math.min(sw, targetScaleW) & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
       const fps = (!canNvenc && outW > 1280 && rawFps > 50) ? 50 : rawFps;
-      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}|m${drawMouse}`;
+      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}|m${drawMouse}|v${useVfr ? 1 : 0}`;
       if (ffProc && ffKey === nextKey) return;
 
       stopH264Proc();
@@ -7331,10 +7332,10 @@ server.on('upgrade', async (req, socket) => {
       const isLowBw = (maxKbps <= 4800);
       const effMaxKbps = maxKbps;
       const effCq = cq;
-      const effGop = isLowBw ? Math.min(Math.max(gop, 36), 60) : gop;
-      const useVfrDda = false;
+      const effGop = useVfr ? 120 : (isLowBw ? Math.min(Math.max(gop, 36), 60) : gop);
+      const useVfrDda = useVfr;
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=1`
+        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=${useVfr ? 0 : 1}`
         : `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=lanczos` : '';
 
@@ -7524,7 +7525,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024;
+            const maxQ = useVfr ? 140 * 1024 : ((maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024);
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
@@ -7713,7 +7714,8 @@ server.on('upgrade', async (req, socket) => {
               cq: obj.cq,
               maxKbps: obj.maxKbps,
               gop: obj.gop,
-              hideMouse: !!obj.hideMouse
+              hideMouse: !!obj.hideMouse,
+              vfr: !!obj.vfr
             };
             if (!streamCfg.active) {
               stopH264Proc();

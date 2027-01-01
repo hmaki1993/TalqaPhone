@@ -665,15 +665,16 @@
 
   function sendStreamCfg() {
     if (!videoWs || videoWs.readyState !== 1) return;
-    var fps = 50, cq = 15, maxKbps = 9500, w = 0, q = 92;
-    if (currentQual === 'hd') { fps = 40; cq = 18; maxKbps = 5500; w = 1600; q = 84; }
-    else if (currentQual === 'eco') { fps = 30; cq = 22; maxKbps = 2200; w = 1280; q = 74; }
+    var fps = 60, cq = 17, maxKbps = 3800, w = 0, q = 90;
+    if (currentQual === 'hd') { fps = 45; cq = 19; maxKbps = 2600; w = 1600; q = 84; }
+    else if (currentQual === 'eco') { fps = 30; cq = 23; maxKbps = 1400; w = 1280; q = 74; }
     var cfg = {
       type: 'stream',
       active: true,
       codec: codecSupported ? 'h264' : 'jpeg',
       hideMouse: true,
-      fps: fps, cq: cq, maxKbps: maxKbps, gop: 60, w: w, q: q, settleW: w, settleQ: q
+      vfr: true,
+      fps: fps, cq: cq, maxKbps: maxKbps, gop: 120, w: w, q: q, settleW: w, settleQ: q
     };
     try { videoWs.send(JSON.stringify(cfg) + '\n'); } catch (_) {}
   }
@@ -829,7 +830,8 @@
 
     clearInterval(fpsTimerId);
     fpsTimerId = setInterval(function () {
-      document.getElementById('fpsLbl').textContent = frameCounter + ' FPS';
+      var el = document.getElementById('fpsLbl');
+      el.textContent = frameCounter > 0 ? (frameCounter + ' FPS') : 'LIVE';
       frameCounter = 0;
     }, 1000);
 
@@ -891,6 +893,7 @@
   function btnName(b) { return b === 2 ? 'right' : (b === 1 ? 'middle' : 'left'); }
 
   var moveTimer = 0;
+  var pointerBtnDown = false;
   function flushPendingMove() {
     moveTimer = 0;
     if (!pendingMove) return;
@@ -902,16 +905,18 @@
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   canvas.addEventListener('pointermove', function (e) {
     pendingMove = normCoords(e);
+    var gap = pointerBtnDown ? 14 : 24;
     var now = performance.now();
-    if (now - lastMoveSentAt >= 8) {
+    if (now - lastMoveSentAt >= gap) {
       if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
       flushPendingMove();
     } else if (!moveTimer) {
-      moveTimer = setTimeout(flushPendingMove, 8 - (now - lastMoveSentAt));
+      moveTimer = setTimeout(flushPendingMove, gap - (now - lastMoveSentAt));
     }
   });
   canvas.addEventListener('pointerdown', function (e) {
     e.preventDefault();
+    pointerBtnDown = true;
     canvas.focus();
     if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
     pendingMove = null;
@@ -921,6 +926,7 @@
   });
   canvas.addEventListener('pointerup', function (e) {
     e.preventDefault();
+    pointerBtnDown = false;
     if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
     pendingMove = null;
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
