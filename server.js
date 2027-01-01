@@ -966,18 +966,40 @@ while ($true) {
   if ($null -eq $line) { break }
   try {
     $sess = $mgr.GetCurrentSession()
+    if ($line.StartsWith('SEEK|')) {
+      $secVal = [double]::Parse($line.Substring(5), [System.Globalization.CultureInfo]::InvariantCulture)
+      if ($sess) {
+        $ticks = [long]([Math]::Max(0, [Math]::Round($secVal * 10000000)))
+        $null = $sess.TryChangePlaybackPositionAsync($ticks)
+        [Console]::Out.WriteLine('{"ok":true}')
+      } else {
+        [Console]::Out.WriteLine('{"ok":false}')
+      }
+      [Console]::Out.Flush()
+      continue
+    }
     if ($sess) {
       $info = Await ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
       $pb = $sess.GetPlaybackInfo()
+      $tl = $sess.GetTimelineProperties()
+      $isPlaying = ($pb.PlaybackStatus -eq 'Playing')
+      $durSec = [Math]::Max(0, [Math]::Round($tl.EndTime.TotalSeconds, 2))
+      $posSec = [Math]::Max(0, $tl.Position.TotalSeconds)
+      if ($isPlaying -and $tl.LastUpdatedTime.Year -gt 2000) {
+        $drift = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
+        if ($drift -gt 0 -and $drift -lt 7200) { $posSec = $posSec + $drift }
+      }
+      if ($durSec -gt 0 -and $posSec -gt $durSec) { $posSec = $durSec }
+      $posSec = [Math]::Round($posSec, 2)
       $rawApp = [string]$sess.SourceAppUserModelId
       $appName = if ($rawApp -match 'Chrome') { 'Chrome' } elseif ($rawApp -match 'Edge|msedge') { 'Edge' } elseif ($rawApp -match 'Brave') { 'Brave' } elseif ($rawApp -match 'Firefox') { 'Firefox' } elseif ($rawApp -match 'Spotify') { 'Spotify' } elseif ($rawApp -match 'vlc') { 'VLC' } else { ($rawApp -split '[\\\\.!]' | Where-Object { $_ } | Select-Object -First 1) }
-      $out = @{ ok=$true; mediaPlaying=($pb.PlaybackStatus -eq 'Playing'); mediaTitle=[string]$info.Title; mediaArtist=[string]$info.Artist; mediaApp=[string]$appName } | ConvertTo-Json -Compress
+      $out = @{ ok=$true; mediaPlaying=$isPlaying; mediaTitle=[string]$info.Title; mediaArtist=[string]$info.Artist; mediaApp=[string]$appName; posSec=$posSec; durSec=$durSec } | ConvertTo-Json -Compress
       [Console]::Out.WriteLine($out)
     } else {
-      [Console]::Out.WriteLine('{"ok":true,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":""}')
+      [Console]::Out.WriteLine('{"ok":true,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":"","posSec":0,"durSec":0}')
     }
   } catch {
-    [Console]::Out.WriteLine('{"ok":false,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":""}')
+    [Console]::Out.WriteLine('{"ok":false,"mediaPlaying":false,"mediaTitle":"","mediaArtist":"","mediaApp":"","posSec":0,"durSec":0}')
   }
   [Console]::Out.Flush()
 }
@@ -1041,6 +1063,19 @@ function getPcNowPlayingMedia() {
     pcMediaWaiter = (ln) => { clearTimeout(timer); finish(ln); };
     try { d.stdin.write('GET\n', 'utf8'); }
     catch (_) { clearTimeout(timer); pcMediaWaiter = null; finish(''); }
+  });
+}
+
+function seekPcNowPlayingMedia(sec) {
+  return new Promise((resolve) => {
+    const d = ensurePcMediaDaemon();
+    if (!d || !d.stdin || !d.stdin.writable || pcMediaWaiter) return resolve(false);
+    let done = false;
+    const finish = (ok) => { if (done) return; done = true; pcMediaCache.ts = 0; resolve(ok); };
+    const timer = setTimeout(() => { if (pcMediaWaiter) pcMediaWaiter = null; finish(false); }, 1500);
+    pcMediaWaiter = () => { clearTimeout(timer); finish(true); };
+    try { d.stdin.write(`SEEK|${Math.max(0, Number(sec) || 0).toFixed(2)}\n`, 'utf8'); }
+    catch (_) { clearTimeout(timer); pcMediaWaiter = null; finish(false); }
   });
 }
 
@@ -5258,6 +5293,13 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
   if (p === '/api/pc-media') {
     const data = await getPcNowPlayingMedia();
     return json(res, data);
+  }
+
+  if (p === '/api/pc-media-seek' && req.method === 'POST') {
+    const body = await readJsonBody(req, 4096);
+    const sec = Math.max(0, Number(body && body.sec) || 0);
+    const ok = await seekPcNowPlayingMedia(sec);
+    return json(res, { ok });
   }
 
   if (p === '/api/media-tick') {

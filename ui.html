@@ -5749,18 +5749,55 @@
     .dev-bat-pill.crit { color: #ef4444; }
     .dev-now-playing {
       display: none;
-      align-items: center;
-      gap: 8px;
+      flex-direction: column;
+      gap: 6px;
       margin-top: 8px;
-      padding: 7px 9px;
-      border-radius: 11px;
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid var(--line);
+      padding: 2px 0;
+      background: transparent;
+      border: none;
     }
     html[data-theme="light"] .dev-now-playing {
-      background: rgba(15, 23, 42, 0.04);
+      background: transparent;
     }
     .dev-now-playing.show { display: flex; }
+    .dev-np-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dev-np-wave-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 2px;
+      direction: ltr;
+    }
+    .dev-np-wave-box {
+      position: relative;
+      width: 100%;
+      height: 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+    }
+    .dev-np-wave-box svg {
+      width: 100%;
+      height: 16px;
+      overflow: visible;
+      display: block;
+    }
+    .dev-np-times {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--meta-text);
+      line-height: 1;
+      opacity: 0.86;
+    }
     .dev-np-eq {
       display: inline-flex;
       align-items: flex-end;
@@ -6454,10 +6491,25 @@
       </div>
       <span id="devStoragePct" style="display:none;">0%</span>
       <div class="dev-now-playing" id="devNowPlaying">
-        <div class="dev-np-eq"><span></span><span></span><span></span></div>
-        <div class="dev-np-meta">
-          <div class="dev-np-title" id="devNpTitle">—</div>
-          <div class="dev-np-sub" id="devNpSub">—</div>
+        <div class="dev-np-head">
+          <div class="dev-np-eq"><span></span><span></span><span></span></div>
+          <div class="dev-np-meta">
+            <div class="dev-np-title" id="devNpTitle">—</div>
+            <div class="dev-np-sub" id="devNpSub">—</div>
+          </div>
+        </div>
+        <div class="dev-np-wave-wrap" id="devNpWaveWrap" style="display:none;">
+          <div class="dev-np-wave-box" id="devNpWaveBox" onclick="onWaveSeekClick(event)">
+            <svg viewBox="0 0 220 16" preserveAspectRatio="none">
+              <line id="devNpTrackLine" x1="0" y1="8" x2="220" y2="8" stroke="rgba(255,255,255,0.16)" stroke-width="2.2" stroke-linecap="round"/>
+              <path id="devNpWavePath" d="" fill="none" stroke="#e50914" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle id="devNpThumb" cx="0" cy="8" r="4" fill="#ffffff" stroke="#e50914" stroke-width="2"/>
+            </svg>
+          </div>
+          <div class="dev-np-times">
+            <span id="devNpCurTime">0:00</span>
+            <span id="devNpDurTime">0:00</span>
+          </div>
         </div>
       </div>
       <div class="dev-ctrl-row" id="devCtrlRow">
@@ -20773,6 +20825,83 @@
     }
 
     // ==================== 6) PHONE CONTROLS, NOW PLAYING & RING MY PHONE ====================
+    let npState = { playing: false, posSec: 0, durSec: 0, syncMs: 0, phase: 0, amp: 0, rafId: 0 };
+
+    function fmtMediaTime(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = (n) => (n < 10 ? '0' + n : '' + n);
+      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+    }
+
+    function renderNpWaveFrame() {
+      npState.rafId = 0;
+      const wrap = document.getElementById('devNpWaveWrap');
+      const pathEl = document.getElementById('devNpWavePath');
+      const trackEl = document.getElementById('devNpTrackLine');
+      const thumbEl = document.getElementById('devNpThumb');
+      const curEl = document.getElementById('devNpCurTime');
+      const durEl = document.getElementById('devNpDurTime');
+      if (!wrap || !pathEl || !thumbEl || npState.durSec <= 0) return;
+
+      const elapsed = npState.playing ? Math.max(0, (Date.now() - npState.syncMs) / 1000) : 0;
+      const cur = Math.min(npState.durSec, Math.max(0, npState.posSec + elapsed));
+      const frac = npState.durSec > 0 ? Math.max(0, Math.min(1, cur / npState.durSec)) : 0;
+      const W = 220, midY = 8;
+      const fillX = frac * W;
+
+      const targetAmp = npState.playing ? 3.2 : 0.0;
+      npState.amp += (targetAmp - npState.amp) * 0.14;
+      if (npState.playing) npState.phase += 0.13;
+
+      if (fillX <= 1) {
+        pathEl.setAttribute('d', `M 0 ${midY} L 1 ${midY}`);
+      } else {
+        const pts = [];
+        const step = 3;
+        for (let x = 0; x <= fillX; x += step) {
+          const edgeFade = Math.min(1, x / 8, (fillX - x) / 6);
+          const y = midY + Math.sin(x * 0.24 - npState.phase) * npState.amp * Math.max(0, edgeFade);
+          pts.push((x === 0 ? 'M ' : 'L ') + x.toFixed(1) + ' ' + y.toFixed(2));
+        }
+        pts.push('L ' + fillX.toFixed(1) + ' ' + midY);
+        pathEl.setAttribute('d', pts.join(' '));
+      }
+      if (trackEl) {
+        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        trackEl.setAttribute('stroke', isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.16)');
+        trackEl.setAttribute('x1', Math.min(W, fillX + 4).toFixed(1));
+      }
+      thumbEl.setAttribute('cx', Math.max(4, Math.min(W - 4, fillX)).toFixed(1));
+      if (curEl) curEl.textContent = fmtMediaTime(cur);
+      if (durEl) durEl.textContent = fmtMediaTime(npState.durSec);
+
+      if ((npState.playing || npState.amp > 0.05) && !document.hidden) {
+        npState.rafId = requestAnimationFrame(renderNpWaveFrame);
+      }
+    }
+
+    async function onWaveSeekClick(ev) {
+      if (!npState.durSec || npState.durSec <= 0) return;
+      const box = document.getElementById('devNpWaveBox');
+      if (!box) return;
+      const r = box.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+      const targetSec = frac * npState.durSec;
+      npState.posSec = targetSec;
+      npState.syncMs = Date.now();
+      renderNpWaveFrame();
+      try {
+        await fetch('/api/pc-media-seek', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sec: targetSec })
+        });
+        setTimeout(refreshPcMediaCard, 350);
+      } catch (_) {}
+    }
+
     function updateDeviceMediaCard(d) {
       if (!d) return;
       const isPlaying = !!d.mediaPlaying;
@@ -20790,6 +20919,7 @@
       const npWrap = document.getElementById('devNowPlaying');
       const npTitle = document.getElementById('devNpTitle');
       const npSub = document.getElementById('devNpSub');
+      const waveWrap = document.getElementById('devNpWaveWrap');
       if (npWrap && npTitle && npSub) {
         const title = (d.mediaTitle || '').trim();
         const subParts = [(d.mediaArtist || '').trim(), (d.mediaApp || '').trim()].filter(Boolean);
@@ -20801,8 +20931,27 @@
           npTitle.removeAttribute('title');
           const statusLbl = isPlaying ? L('شغّال الآن', 'Playing') : L('متوقف مؤقتاً', 'Paused');
           npSub.textContent = subParts.length ? `${subParts.join(' · ')} · ${statusLbl}` : statusLbl;
+          const dur = Number(d.durSec) || 0;
+          const pos = Number(d.posSec) || 0;
+          if (waveWrap) {
+            if (dur > 0) {
+              waveWrap.style.display = 'flex';
+              npState.playing = isPlaying;
+              npState.posSec = pos;
+              npState.durSec = dur;
+              npState.syncMs = Date.now();
+              if (!npState.rafId) renderNpWaveFrame();
+            } else {
+              waveWrap.style.display = 'none';
+              npState.playing = false;
+              npState.durSec = 0;
+            }
+          }
         } else {
           npWrap.classList.remove('show', 'is-playing');
+          if (waveWrap) waveWrap.style.display = 'none';
+          npState.playing = false;
+          npState.durSec = 0;
         }
       }
     }
