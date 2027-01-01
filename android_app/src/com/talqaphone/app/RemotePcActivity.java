@@ -1038,6 +1038,37 @@ public class RemotePcActivity extends Activity {
         return null;
     }
 
+    private static byte[] extractAllNalsByType(byte[] data, int off, int len, int targetType) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        int end = off + len;
+        int i = off;
+        while (i + 3 < end) {
+            int scLen = 0;
+            if (data[i] == 0 && data[i + 1] == 0) {
+                if (data[i + 2] == 1) scLen = 3;
+                else if (i + 4 < end && data[i + 2] == 0 && data[i + 3] == 1) scLen = 4;
+            }
+            if (scLen > 0) {
+                int nalType = data[i + scLen] & 0x1f;
+                int j = i + scLen;
+                while (j + 3 < end) {
+                    if (data[j] == 0 && data[j + 1] == 0 && (data[j + 2] == 1 || (j + 3 < end && data[j + 2] == 0 && data[j + 3] == 1))) {
+                        break;
+                    }
+                    j++;
+                }
+                int nalEnd = (j + 3 < end) ? j : end;
+                if (nalType == targetType) {
+                    out.write(data, i, nalEnd - i);
+                }
+                i = nalEnd;
+            } else {
+                i++;
+            }
+        }
+        return out.size() > 0 ? out.toByteArray() : null;
+    }
+
     private void releaseH264Decoder() {
         releaseH264Decoder(false);
     }
@@ -1162,7 +1193,7 @@ public class RemotePcActivity extends Activity {
                                         @Override public void run() { updateIslandPillLabel(); }
                                     });
                                 }
-                                if (!notifiedOnline && decodedFrames >= 1) {
+                                if (!notifiedOnline && decodedFrames >= 2) {
                                     notifiedOnline = true;
                                     pcOnline = true;
                                     mainHandler.postDelayed(new Runnable() {
@@ -1268,7 +1299,7 @@ public class RemotePcActivity extends Activity {
                 }
                 ByteBuffer inBuf = h264Codec.getInputBuffer(inIdx);
                 if (inBuf == null) return;
-                byte[] idrOnly = (isKey && (sps != null || pps != null)) ? extractNalByType(payload, 1, nalLen, 5) : null;
+                byte[] idrOnly = (isKey && (sps != null || pps != null)) ? extractAllNalsByType(payload, 1, nalLen, 5) : null;
                 int writeOff = idrOnly != null ? 0 : 1;
                 int writeLen = idrOnly != null ? idrOnly.length : nalLen;
                 byte[] src = idrOnly != null ? idrOnly : payload;

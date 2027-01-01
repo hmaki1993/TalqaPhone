@@ -3305,6 +3305,8 @@
       overflow: hidden;
     }
     .topbar {
+      position: relative;
+      z-index: 120;
       padding: 10px 22px;
       height: 56px;
       display: flex;
@@ -4038,7 +4040,8 @@
       display: none;
       flex-direction: column;
       gap: 2px;
-      z-index: 180;
+      z-index: 320;
+      pointer-events: auto;
     }
     @keyframes menuPop {
       from { opacity: 0; transform: translateY(-4px) scale(0.97); }
@@ -6502,24 +6505,24 @@
             <span id="sortBtnLabel">الأحدث</span>
             <svg class="ico ico-sm" style="opacity:0.6;" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="sort-menu" id="sortMenu">
-            <div class="sort-opt" data-sort="date" onclick="pickSort('date')">
+          <div class="sort-menu" id="sortMenu" onclick="event.stopPropagation()">
+            <div class="sort-opt" data-sort="date" onclick="pickSort('date', event)">
               <span data-i18n="sortDate">الأحدث</span>
               <svg class="ico ico-sm chk" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
-            <div class="sort-opt" data-sort="date_asc" onclick="pickSort('date_asc')">
+            <div class="sort-opt" data-sort="date_asc" onclick="pickSort('date_asc', event)">
               <span data-i18n="sortOldest">الأقدم</span>
               <svg class="ico ico-sm chk" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
-            <div class="sort-opt" data-sort="name" onclick="pickSort('name')">
+            <div class="sort-opt" data-sort="name" onclick="pickSort('name', event)">
               <span data-i18n="sortAZ">الاسم (A-Z)</span>
               <svg class="ico ico-sm chk" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
-            <div class="sort-opt" data-sort="name_desc" onclick="pickSort('name_desc')">
+            <div class="sort-opt" data-sort="name_desc" onclick="pickSort('name_desc', event)">
               <span data-i18n="sortZA">الاسم (Z-A)</span>
               <svg class="ico ico-sm chk" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
-            <div class="sort-opt" data-sort="size" onclick="pickSort('size')">
+            <div class="sort-opt" data-sort="size" onclick="pickSort('size', event)">
               <span data-i18n="sortSize">الأكبر حجماً</span>
               <svg class="ico ico-sm chk" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
@@ -9738,7 +9741,8 @@
       const m = document.getElementById('sortMenu');
       if (m) m.classList.remove('show');
     }
-    function pickSort(mode) {
+    function pickSort(mode, e) {
+      if (e) e.stopPropagation();
       hideSortMenu();
       setSort(mode);
     }

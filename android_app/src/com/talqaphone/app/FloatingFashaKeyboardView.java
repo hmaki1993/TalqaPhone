@@ -114,7 +114,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private boolean navPadMode = false;
     private boolean mouseGhosted = false;
     private static final int NAV_PAD_W_DP = 218;
-    private static final int NAV_PAD_H_DP = 174;
+    private static final int NAV_PAD_H_DP = 202;
 
     private final Runnable restoreGhostTask = new Runnable() {
         @Override public void run() {
@@ -942,19 +942,23 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         }
     }
 
-    // ─── Compact 4x4 Arrow & Productivity Navigation Pad ───
+    // ─── Compact 5x4 Arrow & Productivity Navigation Pad ───
     private final class NavPadGridView extends View {
+        private static final int ROWS = 5;
+        private static final int COLS = 4;
         private final String[][] LABELS = new String[][] {
-            { "Esc",  "Tab",  "Undo",  "Del" },
-            { "Home", "▲",    "End",   "PgUp" },
-            { "◀",    "▼",    "▶",     "PgDn" },
-            { "All",  "Copy", "Paste", "↵" }
+            { "Esc",  "Tab",   "Del",   "⌫" },
+            { "Home", "▲",     "End",   "PgUp" },
+            { "◀",    "▼",     "▶",     "PgDn" },
+            { "All",  "Copy",  "Paste", "Undo" },
+            { "Cut",  "Space", "Space", "↵" }
         };
         private final String[][] ACTIONS = new String[][] {
-            { "esc",        "tab",  "undo",  "delete" },
-            { "home",       "up",   "end",   "pgup" },
-            { "left",       "down", "right", "pgdn" },
-            { "select_all", "copy", "paste", "enter" }
+            { "esc",        "tab",   "delete", "backspace" },
+            { "home",       "up",    "end",    "pgup" },
+            { "left",       "down",  "right",  "pgdn" },
+            { "select_all", "copy",  "paste",  "undo" },
+            { "cut",        "space", "space",  "enter" }
         };
         private final Paint keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1006,7 +1010,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         private boolean isRepeatable(String act) {
             return "up".equals(act) || "down".equals(act) || "left".equals(act) || "right".equals(act)
-                    || "delete".equals(act) || "pgup".equals(act) || "pgdn".equals(act);
+                    || "delete".equals(act) || "backspace".equals(act) || "space".equals(act)
+                    || "pgup".equals(act) || "pgdn".equals(act);
         }
 
         private boolean isArrowCell(int r, int c) {
@@ -1019,22 +1024,32 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             float d = getResources().getDisplayMetrics().density;
             float gap = 5f * d;
             float padX = 2f * d, padY = 2f * d;
-            float cellW = (w - padX * 2f - gap * 3f) / 4f;
-            float cellH = (h - padY * 2f - gap * 3f) / 4f;
+            float cellW = (w - padX * 2f - gap * (COLS - 1)) / COLS;
+            float cellH = (h - padY * 2f - gap * (ROWS - 1)) / ROWS;
             float rad = 10f * d;
 
-            for (int r = 0; r < 4; r++) {
-                for (int c = 0; c < 4; c++) {
+            for (int r = 0; r < ROWS; r++) {
+                for (int c = 0; c < COLS; c++) {
+                    if (r == 4 && c == 2) continue;
                     float l = padX + c * (cellW + gap);
                     float t = padY + r * (cellH + gap);
-                    cellRect.set(l, t, l + cellW, t + cellH);
-                    boolean pressed = (r == pressedRow && c == pressedCol);
-                    boolean isEnter = (r == 3 && c == 3);
+                    if (r == 4 && c == 1) {
+                        cellRect.set(l, t, l + cellW * 2f + gap, t + cellH);
+                    } else {
+                        cellRect.set(l, t, l + cellW, t + cellH);
+                    }
+                    boolean pressed = (r == 4 && c == 1)
+                            ? (pressedRow == 4 && (pressedCol == 1 || pressedCol == 2))
+                            : (r == pressedRow && c == pressedCol);
+                    boolean isEnter = (r == 4 && c == 3);
+                    boolean isBackspace = (r == 0 && c == 3);
                     boolean isArrow = isArrowCell(r, c);
                     if (pressed) {
                         keyPaint.setColor(theme.pressedBg);
                     } else if (isEnter) {
                         keyPaint.setColor(theme.accent);
+                    } else if (isBackspace) {
+                        keyPaint.setColor(0x2CE50914);
                     } else if (isArrow) {
                         keyPaint.setColor(theme.keyBg);
                     } else {
@@ -1044,10 +1059,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     if (isArrow && !pressed) {
                         strokePaint.setColor((theme.accent & 0x00FFFFFF) | 0x55000000);
                         canvas.drawRoundRect(cellRect, rad, rad, strokePaint);
+                    } else if (isBackspace && !pressed) {
+                        strokePaint.setColor(0x66E50914);
+                        canvas.drawRoundRect(cellRect, rad, rad, strokePaint);
                     }
 
-                    textPaint.setColor(isEnter && !pressed ? theme.accentInk : theme.text);
-                    textPaint.setTextSize(((isArrow || isEnter) ? 16.5f : 10.5f) * d);
+                    textPaint.setColor(isEnter && !pressed ? theme.accentInk : (isBackspace && !pressed ? 0xFFFCA5A5 : theme.text));
+                    float txtSp = (isArrow || isEnter) ? 16.5f : (isBackspace ? 15.5f : 10.5f);
+                    textPaint.setTextSize(txtSp * d);
                     Paint.FontMetrics fm = textPaint.getFontMetrics();
                     float ty = cellRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
                     canvas.drawText(LABELS[r][c], cellRect.centerX(), ty, textPaint);
@@ -1061,8 +1080,9 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             if (act == MotionEvent.ACTION_DOWN) {
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
-                int c = Math.max(0, Math.min(3, (int) ((x / w) * 4f)));
-                int r = Math.max(0, Math.min(3, (int) ((y / h) * 4f)));
+                int c = Math.max(0, Math.min(COLS - 1, (int) ((x / w) * COLS)));
+                int r = Math.max(0, Math.min(ROWS - 1, (int) ((y / h) * ROWS)));
+                if (r == 4 && c == 2) c = 1;
                 pressedRow = r;
                 pressedCol = c;
                 String kAct = ACTIONS[r][c];
@@ -1081,8 +1101,9 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
             if (act == MotionEvent.ACTION_MOVE) {
                 int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
-                int c = Math.max(0, Math.min(3, (int) ((x / w) * 4f)));
-                int r = Math.max(0, Math.min(3, (int) ((y / h) * 4f)));
+                int c = Math.max(0, Math.min(COLS - 1, (int) ((x / w) * COLS)));
+                int r = Math.max(0, Math.min(ROWS - 1, (int) ((y / h) * ROWS)));
+                if (r == 4 && c == 2) c = 1;
                 if (r != pressedRow || c != pressedCol) {
                     cancelRepeat();
                 }
