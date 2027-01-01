@@ -16,6 +16,7 @@ class PcRemoteAgent
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT lpPoint);
     [DllImport("user32.dll")] static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
     [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
     [DllImport("user32.dll")] static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
@@ -463,7 +464,7 @@ class PcRemoteAgent
             if (kind == "right") mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, UIntPtr.Zero);
             else if (kind == "middle") mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, UIntPtr.Zero);
             else mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-            return "OK";
+            return null;
         }
         if (op == "UP_ABS" && parts.Length >= 4)
         {
@@ -479,14 +480,14 @@ class PcRemoteAgent
             if (kind == "right") mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, UIntPtr.Zero);
             else if (kind == "middle") mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, UIntPtr.Zero);
             else mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-            return "OK";
+            return null;
         }
         if (op == "SCROLL_H" && parts.Length >= 2)
         {
             int delta = 0;
             int.TryParse(parts[1], out delta);
             mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, delta, UIntPtr.Zero);
-            return "OK";
+            return null;
         }
         if ((op == "KEY_DOWN" || op == "KEY_UP") && parts.Length >= 2)
         {
@@ -495,14 +496,18 @@ class PcRemoteAgent
             {
                 bool up = (op == "KEY_UP");
                 uint ext = IsExtendedVk(vk) ? 0x0001u : 0u;
-                keybd_event(vk, 0, ext | (up ? KEYEVENTF_KEYUP : 0u), UIntPtr.Zero);
-                lock (heldMods)
+                byte scan = (byte)MapVirtualKey(vk, 0);
+                keybd_event(vk, scan, ext | (up ? KEYEVENTF_KEYUP : 0u), UIntPtr.Zero);
+                if (vk == 0x10 || vk == 0x11 || vk == 0x12 || vk == 0x5B || vk == 0x5C || vk == 0xA0 || vk == 0xA1 || vk == 0xA2 || vk == 0xA3 || vk == 0xA4 || vk == 0xA5)
                 {
-                    if (up) heldMods.Remove(vk);
-                    else heldMods.Add(vk);
+                    lock (heldMods)
+                    {
+                        if (up) heldMods.Remove(vk);
+                        else heldMods.Add(vk);
+                    }
                 }
             }
-            return "OK";
+            return null;
         }
         if (op == "MOD_RESET")
         {
@@ -615,18 +620,18 @@ class PcRemoteAgent
             int delta = 0;
             int.TryParse(parts[1], out delta);
             mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, UIntPtr.Zero);
-            return "OK";
+            return null;
         }
         if (op == "TEXT" && parts.Length >= 2)
         {
             string txt = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
             SendUnicodeText(txt);
-            return "OK";
+            return null;
         }
         if (op == "KEY" && parts.Length >= 2)
         {
             SendNamedKey(parts[1]);
-            return "OK";
+            return null;
         }
         if (op == "VOL_STEP" && parts.Length >= 2)
         {
@@ -1702,12 +1707,23 @@ class PcRemoteAgent
 
     static byte ResolveModVk(string name)
     {
-        switch ((name ?? "").ToLowerInvariant())
+        string low = (name ?? "").ToLowerInvariant();
+        if (low.StartsWith("vk:"))
+        {
+            int code = 0;
+            if (int.TryParse(low.Substring(3), out code) && code >= 1 && code <= 254) return (byte)code;
+            return 0;
+        }
+        switch (low)
         {
             case "ctrl": return 0x11;
             case "alt": return 0x12;
             case "shift": return 0x10;
             case "win": return 0x5B;
+            case "capslock": return 0x14;
+            case "numlock": return 0x90;
+            case "scrolllock": return 0x91;
+            case "apps": return 0x5D;
             default: return 0;
         }
     }

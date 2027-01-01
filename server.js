@@ -699,7 +699,18 @@ function drainPcInputQueue() {
     resolve(val);
     process.nextTick(drainPcInputQueue);
   };
-  if (cmdLine.startsWith('MOVE_ABS|') || cmdLine.startsWith('MOVE_REL|')) {
+  if (
+    cmdLine.startsWith('MOVE_ABS|') ||
+    cmdLine.startsWith('MOVE_REL|') ||
+    cmdLine.startsWith('DOWN_ABS|') ||
+    cmdLine.startsWith('UP_ABS|') ||
+    cmdLine.startsWith('SCROLL|') ||
+    cmdLine.startsWith('SCROLL_H|') ||
+    cmdLine.startsWith('KEY_DOWN|') ||
+    cmdLine.startsWith('KEY_UP|') ||
+    cmdLine.startsWith('KEY|') ||
+    cmdLine.startsWith('TEXT|')
+  ) {
     try {
       d.stdin.write(cmdLine + '\n', 'utf8');
       finish('OK');
@@ -7281,10 +7292,11 @@ server.on('upgrade', async (req, socket) => {
 
       const canNvenc = ffInfo.hasNvenc && !sessionNoNvenc;
       const rawFps = Math.max(24, Math.min(120, parseInt(cfg.fps, 10) || 120));
-      const cq = Math.max(16, Math.min(34, parseInt(cfg.cq, 10) || 20));
-      const maxKbps = Math.max(600, Math.min(12000, parseInt(cfg.maxKbps, 10) || 8500));
+      const cq = Math.max(14, Math.min(34, parseInt(cfg.cq, 10) || 20));
+      const maxKbps = Math.max(600, Math.min(16000, parseInt(cfg.maxKbps, 10) || 8500));
       const gop = Math.max(24, Math.min(60, parseInt(cfg.gop, 10) || Math.min(60, rawFps)));
       const reqW = parseInt(cfg.w, 10) || 0;
+      const drawMouse = cfg.hideMouse ? 0 : 1;
 
       let sw = 1440, sh = 900;
       try {
@@ -7307,7 +7319,7 @@ server.on('upgrade', async (req, socket) => {
       const outW = useScale ? (Math.min(sw, targetScaleW) & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
       const fps = (!canNvenc && outW > 1280 && rawFps > 45) ? 45 : rawFps;
-      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}`;
+      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}|m${drawMouse}`;
       if (ffProc && ffKey === nextKey) return;
 
       stopH264Proc();
@@ -7322,8 +7334,8 @@ server.on('upgrade', async (req, socket) => {
       const effGop = isLowBw ? Math.min(Math.max(gop, 36), 60) : gop;
       const useVfrDda = false;
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=1`
-        : `ddagrab=framerate=${fps}:draw_mouse=1`;
+        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=1`
+        : `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=lanczos` : '';
 
       let args;
@@ -7369,7 +7381,7 @@ server.on('upgrade', async (req, socket) => {
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
-          '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
+          '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', (fps <= 35 ? 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=2:aq-strength=0.9:deblock=-1,-1' : 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1'),
@@ -7393,7 +7405,7 @@ server.on('upgrade', async (req, socket) => {
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
-          '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
+          '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=nv12`,
           '-c:v', 'h264_mf', '-scenario', 'display_remoting', '-rate_control', 'ld_vbr', '-b:v', `${effMaxKbps}k`, '-g', String(effGop),
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',

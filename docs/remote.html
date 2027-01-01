@@ -17,7 +17,7 @@
     --text: #f4f5f7;
     --muted: #94a3b8;
     --accent: #e50914;
-    --green: #22c55e;
+    --green: #e50914;
     --amber: #f59e0b;
   }
   * { box-sizing: border-box; }
@@ -143,6 +143,7 @@
   #pcCanvas {
     max-width: 100%; max-height: 100%; width: auto; height: auto;
     display: block; outline: none; cursor: default; background: #040509;
+    touch-action: none; user-select: none; -webkit-user-select: none;
   }
   #topHoverZone { position: fixed; top: 0; left: 0; right: 0; height: 24px; z-index: 30; }
   #topBar {
@@ -166,7 +167,7 @@
     cursor: pointer; white-space: nowrap; transition: background 0.16s ease;
   }
   .tb-chip:hover { background: rgba(255,255,255,0.16); }
-  .tb-chip.on { background: rgba(34,197,94,0.22); color: #86efac; }
+  .tb-chip.on { background: rgba(229,9,20,0.28); color: #fca5a5; }
   .tb-chip.pin-on { background: rgba(255,255,255,0.18); color: #ffffff; }
   .tb-chip.danger { background: rgba(229,9,20,0.88); color: #fff; }
   .tb-chip.danger:hover { background: #e50914; }
@@ -329,7 +330,8 @@
   var loginView = document.getElementById('loginView');
   var remoteView = document.getElementById('remoteView');
   var canvas = document.getElementById('pcCanvas');
-  var ctx2d = canvas.getContext('2d', { alpha: false });
+  var ctx2d = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  if (ctx2d) { ctx2d.imageSmoothingEnabled = true; ctx2d.imageSmoothingQuality = 'high'; }
   var topBar = document.getElementById('topBar');
   var toastEl = document.getElementById('toast');
   var discOverlay = document.getElementById('discOverlay');
@@ -544,13 +546,14 @@
   function sendStreamCfg() {
     if (!videoWs || videoWs.readyState !== 1) return;
     var qMode = document.getElementById('qualSelect').value;
-    var fps = 60, cq = 18, maxKbps = 6500, w = 1920, q = 85;
-    if (qMode === 'hd') { fps = 30; cq = 19; maxKbps = 4500; w = 1600; q = 82; }
-    else if (qMode === 'eco') { fps = 24; cq = 23; maxKbps = 1500; w = 1280; q = 70; }
+    var fps = 60, cq = 15, maxKbps = 12000, w = 0, q = 90;
+    if (qMode === 'hd') { fps = 45; cq = 18; maxKbps = 6000; w = 1600; q = 84; }
+    else if (qMode === 'eco') { fps = 30; cq = 22; maxKbps = 2200; w = 1280; q = 74; }
     var cfg = {
       type: 'stream',
       active: true,
       codec: codecSupported ? 'h264' : 'jpeg',
+      hideMouse: true,
       fps: fps, cq: cq, maxKbps: maxKbps, gop: 60, w: w, q: q, settleW: w, settleQ: q
     };
     try { videoWs.send(JSON.stringify(cfg) + '\n'); } catch (_) {}
@@ -633,6 +636,13 @@
         }
       }
       if (!decoder) return;
+      if (!isKey && decoder.decodeQueueSize >= 4) {
+        if (decoder.decodeQueueSize >= 7 && videoWs && videoWs.readyState === 1) {
+          waitingKeyframe = true;
+          try { videoWs.send('{"type":"keyframe"}\n'); } catch (__) {}
+        }
+        return;
+      }
       waitingKeyframe = false;
       try {
         decoder.decode(new EncodedVideoChunk({
@@ -760,75 +770,141 @@
   }
   function btnName(b) { return b === 2 ? 'right' : (b === 1 ? 'middle' : 'left'); }
 
+  var moveTimer = 0;
+  function flushPendingMove() {
+    moveTimer = 0;
+    if (!pendingMove) return;
+    lastMoveSentAt = performance.now();
+    sendInput({ type: 'move_abs', x: pendingMove.x, y: pendingMove.y });
+    pendingMove = null;
+  }
+
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  canvas.addEventListener('mousemove', function (e) {
+  canvas.addEventListener('pointermove', function (e) {
     pendingMove = normCoords(e);
-    if (!moveRaf) {
-      moveRaf = requestAnimationFrame(function () {
-        moveRaf = 0;
-        var now = performance.now();
-        if (pendingMove && now - lastMoveSentAt >= 8) {
-          lastMoveSentAt = now;
-          sendInput({ type: 'move_abs', x: pendingMove.x, y: pendingMove.y });
-          pendingMove = null;
-        }
-      });
+    var now = performance.now();
+    if (now - lastMoveSentAt >= 8) {
+      if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
+      flushPendingMove();
+    } else if (!moveTimer) {
+      moveTimer = setTimeout(flushPendingMove, 8 - (now - lastMoveSentAt));
     }
   });
-  canvas.addEventListener('mousedown', function (e) {
+  canvas.addEventListener('pointerdown', function (e) {
     e.preventDefault();
     canvas.focus();
+    if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
+    pendingMove = null;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     var p = normCoords(e);
     sendInput({ type: 'down_abs', x: p.x, y: p.y, btn: btnName(e.button) });
   });
-  canvas.addEventListener('mouseup', function (e) {
+  canvas.addEventListener('pointerup', function (e) {
     e.preventDefault();
+    if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
+    pendingMove = null;
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     var p = normCoords(e);
     sendInput({ type: 'up_abs', x: p.x, y: p.y, btn: btnName(e.button) });
   });
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
-    if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
-      sendInput({ type: 'scroll', delta: e.deltaY > 0 ? -120 : 120 });
-    } else if (e.deltaX !== 0) {
-      sendInput({ type: 'scroll_h', delta: e.deltaX > 0 ? 120 : -120 });
+    var dy = e.deltaY, dx = e.deltaX;
+    if (Math.abs(dy) >= Math.abs(dx) && dy !== 0) {
+      var stepV = Math.max(-240, Math.min(240, Math.round(-dy * (e.deltaMode === 1 ? 40 : 1.2))));
+      if (stepV === 0) stepV = dy > 0 ? -120 : 120;
+      sendInput({ type: 'scroll', delta: stepV });
+    } else if (dx !== 0) {
+      var stepH = Math.max(-240, Math.min(240, Math.round(dx * (e.deltaMode === 1 ? 40 : 1.2))));
+      if (stepH === 0) stepH = dx > 0 ? 120 : -120;
+      sendInput({ type: 'scroll_h', delta: stepH });
     }
   }, { passive: false });
 
-  var SPECIAL_KEYS = {
-    'Enter': 'enter', 'Backspace': 'backspace', 'Delete': 'delete', 'Tab': 'tab',
-    'Escape': 'esc', 'ArrowUp': 'up', 'ArrowDown': 'down', 'ArrowLeft': 'left', 'ArrowRight': 'right',
-    'Home': 'home', 'End': 'end', 'PageUp': 'pgup', 'PageDown': 'pgdn', 'Insert': 'insert',
-    'F1': 'f1', 'F2': 'f2', 'F3': 'f3', 'F4': 'f4', 'F5': 'f5', 'F6': 'f6',
-    'F7': 'f7', 'F8': 'f8', 'F9': 'f9', 'F10': 'f10', 'F11': 'f11', 'F12': 'f12'
+  var MOD_CODE_MAP = {
+    'ControlLeft': 'ctrl', 'ControlRight': 'ctrl',
+    'AltLeft': 'alt', 'AltRight': 'alt',
+    'ShiftLeft': 'shift', 'ShiftRight': 'shift',
+    'MetaLeft': 'win', 'MetaRight': 'win'
   };
-  var CTRL_SHORTCUTS = {
-    'c': 'copy', 'v': 'paste', 'x': 'cut', 'z': 'undo', 'y': 'redo',
-    'a': 'select_all', 's': 'save', 'f': 'find', 'w': 'close_tab', 't': 'new_tab'
+  var CODE_TO_VK = {
+    'Backspace': 8, 'Tab': 9, 'Enter': 13, 'NumpadEnter': 13, 'Escape': 27, 'Space': 32,
+    'PageUp': 33, 'PageDown': 34, 'End': 35, 'Home': 36,
+    'ArrowLeft': 37, 'ArrowUp': 38, 'ArrowRight': 39, 'ArrowDown': 40,
+    'PrintScreen': 44, 'Insert': 45, 'Delete': 46, 'CapsLock': 20, 'NumLock': 144, 'ScrollLock': 145, 'ContextMenu': 93,
+    'Minus': 189, 'Equal': 187, 'BracketLeft': 219, 'BracketRight': 221, 'Backslash': 220,
+    'Semicolon': 186, 'Quote': 222, 'Backquote': 192, 'Comma': 188, 'Period': 190, 'Slash': 191,
+    'NumpadMultiply': 106, 'NumpadAdd': 107, 'NumpadSubtract': 109, 'NumpadDecimal': 110, 'NumpadDivide': 111
   };
+  for (var ci = 65; ci <= 90; ci++) CODE_TO_VK['Key' + String.fromCharCode(ci)] = ci;
+  for (var di = 0; di <= 9; di++) { CODE_TO_VK['Digit' + di] = 48 + di; CODE_TO_VK['Numpad' + di] = 96 + di; }
+  for (var fi = 1; fi <= 12; fi++) CODE_TO_VK['F' + fi] = 111 + fi;
+
+  var heldModsLocal = {};
+  var heldVkLocal = {};
+
+  function releaseAllRemoteKeys() {
+    for (var k in heldVkLocal) {
+      if (heldVkLocal[k]) sendInput({ type: 'key_up', key: 'vk:' + k });
+    }
+    heldVkLocal = {};
+    heldModsLocal = {};
+    sendInput({ type: 'mod_reset' });
+  }
 
   window.addEventListener('keydown', function (e) {
     if (remoteView.classList.contains('hidden')) return;
     if (e.key === 'F11') return;
     e.preventDefault();
-    var kLow = (e.key || '').toLowerCase();
-    if (e.ctrlKey && !e.altKey && CTRL_SHORTCUTS[kLow]) {
-      sendInput({ type: 'key', key: CTRL_SHORTCUTS[kLow] });
+
+    var modName = MOD_CODE_MAP[e.code];
+    if (modName) {
+      if (!heldModsLocal[modName]) {
+        heldModsLocal[modName] = true;
+        sendInput({ type: 'key_down', key: modName });
+      }
       return;
     }
-    if (e.altKey && e.key === 'Tab') { sendInput({ type: 'key', key: 'alt_tab' }); return; }
-    if (e.altKey && e.key === 'F4') { sendInput({ type: 'key', key: 'alt_f4' }); return; }
-    if (SPECIAL_KEYS[e.key]) {
-      sendInput({ type: 'key', key: SPECIAL_KEYS[e.key] });
-      return;
-    }
-    if (e.key === ' ') { sendInput({ type: 'key', key: 'space' }); return; }
-    if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+
+    var hasAccel = e.ctrlKey || e.altKey || e.metaKey;
+    var vk = CODE_TO_VK[e.code] || 0;
+
+    // Regular printable text (English, Arabic, symbols) when no Ctrl/Alt/Win is held (except Space which uses VK_SPACE for media/UI shortcuts)
+    if (!hasAccel && e.code !== 'Space' && e.key && e.key.length === 1) {
       sendInput({ type: 'text', text: e.key });
+      return;
+    }
+
+    // All shortcuts (Ctrl+C/V/A/Z/Shift+T/Arrow/etc., Alt+Tab, Win+D) and navigation/function keys (Enter, Backspace, Shift+Arrows, F1-F12)
+    if (vk > 0) {
+      heldVkLocal[vk] = true;
+      sendInput({ type: 'key_down', key: 'vk:' + vk });
     }
   });
+
+  window.addEventListener('keyup', function (e) {
+    if (remoteView.classList.contains('hidden')) return;
+    if (e.key === 'F11') return;
+    e.preventDefault();
+
+    var modName = MOD_CODE_MAP[e.code];
+    if (modName) {
+      heldModsLocal[modName] = false;
+      sendInput({ type: 'key_up', key: modName });
+      return;
+    }
+    var vk = CODE_TO_VK[e.code] || 0;
+    if (vk > 0 && heldVkLocal[vk]) {
+      heldVkLocal[vk] = false;
+      sendInput({ type: 'key_up', key: 'vk:' + vk });
+    }
+  });
+
   window.addEventListener('blur', function () {
-    if (!remoteView.classList.contains('hidden')) sendInput({ type: 'mod_reset' });
+    if (!remoteView.classList.contains('hidden')) releaseAllRemoteKeys();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && !remoteView.classList.contains('hidden')) releaseAllRemoteKeys();
   });
 
   document.getElementById('qualSelect').onchange = sendStreamCfg;
