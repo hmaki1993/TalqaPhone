@@ -194,7 +194,8 @@ const webSessions = new Map();
 function isAllowedWebRemoteOrigin(req) {
   const origin = String((req && req.headers && req.headers.origin) || '').trim();
   if (!origin) return true;
-  if (/^https?:\/\/(127\.0\.0\.1|localhost):8780$/i.test(origin)) return true;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
+  if (/^https?:\/\/(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):8780$/i.test(origin)) return true;
   if (/^https:\/\/hmaki1993\.github\.io$/i.test(origin)) return true;
   if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin)) return true;
   return false;
