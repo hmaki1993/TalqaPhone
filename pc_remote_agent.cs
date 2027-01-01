@@ -42,6 +42,12 @@ class PcRemoteAgent
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int dwProcessId);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -53,6 +59,17 @@ class PcRemoteAgent
 
     [StructLayout(LayoutKind.Sequential)]
     struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WINDOWPLACEMENT
+    {
+        public int length;
+        public int flags;
+        public int showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct GUITHREADINFO
@@ -1103,6 +1120,7 @@ class PcRemoteAgent
     {
         IntPtr fg = GetForegroundWindow();
         var items = new System.Collections.Generic.List<string>();
+        string activeItem = null;
         EnumWindows((hWnd, lParam) =>
         {
             try
@@ -1110,6 +1128,15 @@ class PcRemoteAgent
                 if (!IsWindowVisible(hWnd)) return true;
                 int ex = GetWindowLong(hWnd, -20);
                 if ((ex & WS_EX_TOOLWINDOW) != 0) return true;
+                if ((ex & 0x08000000) != 0) return true; // WS_EX_NOACTIVATE
+                IntPtr owner = GetWindow(hWnd, 4); // GW_OWNER
+                if (owner != IntPtr.Zero && (ex & 0x00040000) == 0) return true; // skip owned popups unless WS_EX_APPWINDOW
+                if (!IsIconic(hWnd))
+                {
+                    RECT wr;
+                    if (GetWindowRect(hWnd, out wr) && ((wr.Right - wr.Left) <= 1 || (wr.Bottom - wr.Top) <= 1))
+                        return true;
+                }
                 int len = GetWindowTextLength(hWnd);
                 if (len <= 0) return true;
                 int cloaked = 0;
@@ -1127,13 +1154,17 @@ class PcRemoteAgent
                     return true;
                 string titleB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(title));
                 string procB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(proc));
-                string isAct = (hWnd == fg) ? "1" : "0";
+                bool isFg = (hWnd == fg);
+                string isAct = isFg ? "1" : "0";
                 string isMin = IsIconic(hWnd) ? "1" : "0";
-                items.Add(hWnd.ToInt64() + "," + pid + "," + procB64 + "," + titleB64 + "," + isAct + "," + isMin);
+                string row = hWnd.ToInt64() + "," + pid + "," + procB64 + "," + titleB64 + "," + isAct + "," + isMin;
+                if (isFg && activeItem == null) activeItem = row;
+                else items.Add(row);
             }
             catch { }
             return items.Count < 35;
         }, IntPtr.Zero);
+        if (activeItem != null) items.Insert(0, activeItem);
         return "WINS|" + string.Join(";", items.ToArray());
     }
 
@@ -1157,24 +1188,55 @@ class PcRemoteAgent
         }
         if (a == "focus")
         {
-            if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
-            else ShowWindow(hWnd, 5);
+            if (!IsWindow(hWnd)) return "ERR|NoWindow";
+            IntPtr target = hWnd;
+            if (GetWindow(hWnd, 4) != IntPtr.Zero)
+            {
+                IntPtr rootOwner = GetAncestor(hWnd, 3);
+                if (rootOwner != IntPtr.Zero && IsWindow(rootOwner) && IsWindowVisible(rootOwner))
+                {
+                    target = rootOwner;
+                }
+            }
+            if (IsIconic(target))
+            {
+                int restoreCmd = 9;
+                try
+                {
+                    WINDOWPLACEMENT wp = new WINDOWPLACEMENT();
+                    wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+                    if (GetWindowPlacement(target, ref wp) && (wp.flags & 2) != 0) restoreCmd = 3;
+                }
+                catch { }
+                ShowWindowAsync(target, restoreCmd);
+            }
+            else if (!IsWindowVisible(target))
+            {
+                ShowWindowAsync(target, 5);
+            }
+
+            AllowSetForegroundWindow(-1);
             IntPtr fg = GetForegroundWindow();
             uint dummy = 0;
             uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
-            uint targetTid = GetWindowThreadProcessId(hWnd, out dummy);
+            uint targetTid = GetWindowThreadProcessId(target, out dummy);
             uint curTid = GetCurrentThreadId();
             if (fgTid != 0 && fgTid != curTid) AttachThreadInput(curTid, fgTid, true);
             if (targetTid != 0 && targetTid != curTid) AttachThreadInput(curTid, targetTid, true);
             try
             {
-                BringWindowToTop(hWnd);
-                SetForegroundWindow(hWnd);
-                if (GetForegroundWindow() != hWnd)
+                BringWindowToTop(target);
+                SetForegroundWindow(target);
+                if (GetForegroundWindow() != target)
                 {
-                    TapVk(0x12); // Unlock Windows foreground lock only if needed
-                    BringWindowToTop(hWnd);
-                    SetForegroundWindow(hWnd);
+                    bool wasTopMost = (GetWindowLong(target, -20) & 0x00000008) != 0;
+                    SetWindowPos(target, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                    if (!wasTopMost)
+                    {
+                        SetWindowPos(target, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                    }
+                    BringWindowToTop(target);
+                    SetForegroundWindow(target);
                 }
             }
             finally

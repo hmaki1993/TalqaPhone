@@ -6611,6 +6611,7 @@ public class RemotePcActivity extends Activity {
                             notifyUserActivity();
                             lastFrameHash = "";
                             wakeScreenLoopNow();
+                            try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
                             refreshDrawerWindowsAsync();
                         }
                     });
@@ -6739,7 +6740,7 @@ public class RemotePcActivity extends Activity {
                 if (swipingIdx >= 0 && swipingIdx < stackWins.size() && !longMaxFired) {
                     float dx = lx - swipeStartX;
                     float dy = ly - swipeStartY;
-                    if (!swipeHorizontal && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                    if (!swipeHorizontal && Math.abs(dx) > dp(44) && Math.abs(dx) > Math.abs(dy) * 2.2f) {
                         swipeHorizontal = true;
                         removeCallbacks(longMaxTask);
                     }
@@ -6764,16 +6765,16 @@ public class RemotePcActivity extends Activity {
                 }
                 if (swipingIdx >= 0) {
                     if (swipeHorizontal && swipingIdx < stackWins.size()) {
-                        if (swipeDx >= dp(148)) {
+                        if (swipeDx >= dp(165)) {
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 3);
-                        } else if (swipeDx >= dp(52)) {
+                        } else if (swipeDx >= dp(70)) {
                             confirmCloseIdx = swipingIdx;
                             triggerTaptic(HAPTIC_TICK, this);
-                        } else if (swipeDx <= -dp(64)) {
+                        } else if (swipeDx <= -dp(95)) {
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 1);
-                        } else if (Math.abs(swipeDx) < dp(28)) {
+                        } else if (Math.abs(swipeDx) < dp(36)) {
                             confirmCloseIdx = -1;
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 0);
