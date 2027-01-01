@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<title>TalqaPhone Web — Remote PC</title>
+<title>TalqaPhone — Remote PC</title>
 <link rel="icon" href="./logo_talqaphone.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,17 +11,14 @@
 <script src="./qrcode.min.js"></script>
 <style>
   :root {
-    --bg: #06070B;
-    --surface: rgba(15, 17, 25, 0.78);
-    --surface-2: rgba(255, 255, 255, 0.04);
+    --bg: #0c0d11;
+    --surface: #15171e;
     --stroke: rgba(255, 255, 255, 0.10);
-    --stroke-strong: rgba(255, 255, 255, 0.18);
-    --text: #F8FAFC;
-    --muted: #94A3B8;
-    --accent: #E50914;
-    --accent-soft: rgba(229, 9, 20, 0.18);
-    --green: #22C55E;
-    --amber: #F59E0B;
+    --text: #f4f5f7;
+    --muted: #94a3b8;
+    --accent: #e50914;
+    --green: #22c55e;
+    --amber: #f59e0b;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -33,198 +30,96 @@
   }
   .hidden { display: none !important; }
 
-  /* Ambient Background */
-  .bg-canvas {
-    position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
-    background:
-      radial-gradient(900px 520px at 15% -10%, rgba(229, 9, 20, 0.16), transparent 62%),
-      radial-gradient(760px 460px at 88% 110%, rgba(79, 70, 229, 0.14), transparent 60%),
-      var(--bg);
-  }
-  .bg-dots {
-    position: fixed; inset: 0; z-index: 0; pointer-events: none;
-    background-image: radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px);
-    background-size: 24px 24px;
-    mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 35%, transparent 100%);
-    -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 35%, transparent 100%);
-  }
-
-  /* Login Shell */
+  /* Minimal Borderless Login Shell */
   #loginView {
-    position: relative; z-index: 1;
     min-height: 100vh; width: 100%;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 20px 18px 28px;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 26px 28px 34px;
   }
   .topbar-login {
-    width: 100%; max-width: 960px;
+    width: 100%; max-width: 860px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 18px;
   }
-  .brand-lockup {
-    display: flex; align-items: center; gap: 12px;
-  }
+  .brand-lockup { display: flex; align-items: center; }
   .brand-lockup img {
-    height: 32px; width: auto; object-fit: contain; display: block;
-    filter: drop-shadow(0 4px 12px rgba(229,9,20,0.28));
-  }
-  .brand-badge {
-    font-family: "Plus Jakarta Sans", sans-serif;
-    font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
-    text-transform: uppercase; color: #E2E8F0;
-    padding: 4px 10px; border-radius: 99px;
-    background: rgba(255,255,255,0.06); border: 1px solid var(--stroke);
-  }
-  .topbar-actions { display: flex; align-items: center; gap: 10px; }
-  .sec-badge {
-    display: inline-flex; align-items: center; gap: 6px;
-    font-family: "Plus Jakarta Sans", "Cairo", sans-serif;
-    font-size: 12px; font-weight: 700; color: #86EFAC;
-    padding: 6px 12px; border-radius: 99px;
-    background: rgba(34, 197, 94, 0.10); border: 1px solid rgba(34, 197, 94, 0.24);
+    height: 28px; width: auto; object-fit: contain; display: block;
   }
   .lang-btn {
-    border: 1px solid var(--stroke); background: rgba(255,255,255,0.06); color: var(--text);
-    border-radius: 99px; padding: 6px 14px; font-size: 12.5px; font-weight: 700;
-    cursor: pointer; transition: background 0.18s ease, border-color 0.18s ease;
+    border: none; background: transparent; color: var(--muted);
+    padding: 6px 10px; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: color 0.16s ease;
     font-family: inherit;
   }
-  .lang-btn:hover { background: rgba(255,255,255,0.12); border-color: var(--stroke-strong); }
+  .lang-btn:hover { color: var(--text); }
 
-  /* Split Glass Card */
-  .split-card {
-    width: 100%; max-width: 960px;
-    display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 28px; align-items: center;
-    padding: 34px; border-radius: 28px;
-    background: var(--surface);
-    border: 1px solid var(--stroke);
-    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255,255,255,0.07);
-    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  /* Open Borderless Split Layout */
+  .split-main {
+    width: 100%; max-width: 860px;
+    display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 56px; align-items: center;
+    margin: auto 0;
+    padding: 24px 0;
   }
 
-  .info-col { display: flex; flex-direction: column; gap: 18px; }
-  .pill-tag {
-    display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
-    padding: 5px 12px; border-radius: 99px;
-    background: var(--accent-soft); border: 1px solid rgba(229, 9, 20, 0.35);
-    color: #FCA5A5; font-size: 12px; font-weight: 700;
-  }
+  .info-col { display: flex; flex-direction: column; gap: 16px; }
   .hero-title {
-    margin: 0; font-size: clamp(26px, 3.2vw, 34px); font-weight: 800; line-height: 1.22;
-    letter-spacing: -0.015em;
-    background: linear-gradient(135deg, #FFFFFF 0%, #CBD5E1 100%);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
+    margin: 0; font-size: clamp(26px, 3.2vw, 34px); font-weight: 800; line-height: 1.25;
+    color: #ffffff;
   }
   .hero-sub {
-    margin: 0; font-size: 15px; line-height: 1.65; color: var(--muted); max-width: 44ch;
+    margin: 0; font-size: 15px; line-height: 1.7; color: var(--muted); max-width: 44ch;
   }
 
-  .steps-list { display: flex; flex-direction: column; gap: 11px; margin-top: 4px; }
+  .steps-list {
+    display: flex; flex-direction: column; gap: 12px; margin-top: 8px;
+  }
   .step-item {
-    display: flex; align-items: center; gap: 13px;
-    padding: 12px 14px; border-radius: 16px;
-    background: var(--surface-2); border: 1px solid rgba(255,255,255,0.06);
+    display: flex; align-items: baseline; gap: 12px;
   }
   .step-num {
-    flex: 0 0 auto; width: 32px; height: 32px; border-radius: 10px;
-    display: flex; align-items: center; justify-content: center;
-    background: rgba(229, 9, 20, 0.16); border: 1px solid rgba(229, 9, 20, 0.34);
-    color: #FCA5A5; font-family: "Plus Jakarta Sans", sans-serif; font-weight: 800; font-size: 14px;
+    flex: 0 0 auto;
+    font-family: "Plus Jakarta Sans", sans-serif;
+    font-size: 13px; font-weight: 800; color: var(--accent);
+    min-width: 18px;
   }
-  .step-txt { font-size: 13.5px; line-height: 1.5; color: #E2E8F0; }
-  .step-txt b { color: #FFFFFF; font-weight: 700; }
+  .step-txt { font-size: 14.5px; line-height: 1.6; color: #cbd5e1; }
+  .step-txt b { color: #ffffff; font-weight: 700; }
 
-  .cap-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-  .cap-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 6px 11px; border-radius: 10px;
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
-    font-size: 12px; font-weight: 600; color: #CBD5E1;
-    font-family: "Plus Jakarta Sans", "Cairo", sans-serif;
+  /* Clean Borderless QR Column */
+  .qr-col {
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
   }
-
-  /* QR Stage */
-  .qr-stage {
-    display: flex; flex-direction: column; align-items: center;
-    padding: 24px 22px 20px; border-radius: 24px;
-    background: rgba(9, 11, 17, 0.72);
-    border: 1px solid rgba(255,255,255,0.09);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
-  }
-  .qr-frame {
-    position: relative; padding: 14px; border-radius: 24px;
-    background: rgba(255,255,255,0.03);
-    margin-bottom: 16px;
-  }
-  .qr-corner {
-    position: absolute; width: 22px; height: 22px;
-    border-color: var(--accent); border-style: solid; pointer-events: none;
-    border-radius: 4px;
-  }
-  .qr-corner.tl { top: 0; left: 0; border-width: 3px 0 0 3px; border-top-left-radius: 14px; }
-  .qr-corner.tr { top: 0; right: 0; border-width: 3px 3px 0 0; border-top-right-radius: 14px; }
-  .qr-corner.bl { bottom: 0; left: 0; border-width: 0 0 3px 3px; border-bottom-left-radius: 14px; }
-  .qr-corner.br { bottom: 0; right: 0; border-width: 0 3px 3px 0; border-bottom-right-radius: 14px; }
-
   .qr-box {
-    position: relative; width: 252px; height: 252px;
+    width: 244px; height: 244px;
     display: flex; align-items: center; justify-content: center;
-    padding: 12px; border-radius: 18px; background: #FFFFFF;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
-    overflow: hidden;
+    padding: 14px; border-radius: 20px; background: #ffffff;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
   }
-  #qrCanvas { width: 228px; height: 228px; display: block; image-rendering: pixelated; }
-  .scan-line {
-    position: absolute; left: 10px; right: 10px; height: 2px;
-    background: linear-gradient(90deg, transparent, rgba(229,9,20,0.85), transparent);
-    box-shadow: 0 0 10px rgba(229,9,20,0.7);
-    animation: scanMove 2.8s ease-in-out infinite;
-    pointer-events: none;
-  }
-  @keyframes scanMove {
-    0%, 100% { top: 14px; opacity: 0.25; }
-    50% { top: calc(100% - 16px); opacity: 0.9; }
-  }
+  #qrCanvas { width: 216px; height: 216px; display: block; image-rendering: pixelated; }
 
-  .status-pill {
-    display: inline-flex; align-items: center; gap: 9px;
-    padding: 7px 14px; border-radius: 99px;
-    background: rgba(255,255,255,0.06); border: 1px solid var(--stroke);
-    font-size: 13px; font-weight: 700; color: #F1F5F9;
+  .status-line {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600; color: var(--muted);
+    margin-top: 2px;
   }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); flex: 0 0 auto; }
-  .dot.pulse { animation: dotPulse 1.4s ease-in-out infinite; }
-  .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); animation: none; }
-  .dot.err { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: none; }
-  @keyframes dotPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
-
-  .timer-bar-wrap {
-    width: 100%; max-width: 252px; height: 4px; border-radius: 99px;
-    background: rgba(255,255,255,0.08); overflow: hidden; margin: 12px 0 14px;
-  }
-  .timer-bar-fill {
-    height: 100%; width: 100%; border-radius: 99px;
-    background: linear-gradient(90deg, var(--accent), #FB7185);
-    transition: width 0.95s linear;
-  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: 0 0 auto; }
+  .dot.ok { background: var(--green); }
+  .dot.err { background: var(--accent); }
 
   .btn-refresh {
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.07);
-    color: #FFFFFF; font-weight: 700; font-size: 13px; font-family: inherit;
-    padding: 9px 18px; border-radius: 12px; cursor: pointer;
-    transition: background 0.18s ease, transform 0.12s ease;
+    display: inline-flex; align-items: center; gap: 6px;
+    border: none; background: transparent; color: #cbd5e1;
+    font-weight: 700; font-size: 13px; font-family: inherit;
+    padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    transition: color 0.16s ease, background 0.16s ease;
   }
-  .btn-refresh:hover { background: rgba(229,9,20,0.85); border-color: rgba(229,9,20,0.9); }
-  .btn-refresh:active { transform: scale(0.97); }
+  .btn-refresh:hover { color: #ffffff; background: rgba(255,255,255,0.06); }
 
-  @media (max-width: 840px) {
-    .split-card { grid-template-columns: 1fr; padding: 24px 20px; gap: 22px; }
-    .info-col { text-align: center; align-items: center; }
-    .pill-tag { align-self: center; }
-    .step-item { width: 100%; text-align: start; }
-    .cap-row { justify-content: center; }
-    .sec-badge { display: none; }
+  .footer-spacer { height: 12px; }
+
+  @media (max-width: 820px) {
+    .split-main { grid-template-columns: 1fr; gap: 32px; text-align: center; }
+    .info-col { align-items: center; }
+    .steps-list { text-align: start; }
   }
 
   /* Remote PC View */
@@ -241,7 +136,7 @@
     position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
     z-index: 40; display: flex; align-items: center; gap: 7px; flex-wrap: nowrap;
     padding: 7px 11px; border-radius: 99px;
-    background: rgba(13, 15, 23, 0.86); border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(15, 17, 24, 0.88); border: 1px solid rgba(255,255,255,0.12);
     backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: 0 14px 40px rgba(0,0,0,0.62);
     transition: opacity 0.22s ease, transform 0.22s ease;
@@ -253,116 +148,93 @@
   }
   .tb-chip {
     display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 99px;
-    background: rgba(255,255,255,0.08); color: #F8FAFC; border: 0;
+    background: rgba(255,255,255,0.08); color: #f8fafc; border: 0;
     font-size: 12px; font-weight: 700; font-family: inherit;
     cursor: pointer; white-space: nowrap; transition: background 0.16s ease;
   }
   .tb-chip:hover { background: rgba(255,255,255,0.16); }
-  .tb-chip.on { background: rgba(34,197,94,0.22); color: #86EFAC; }
-  .tb-chip.pin-on { background: rgba(99,102,241,0.26); color: #C7D2FE; }
+  .tb-chip.on { background: rgba(34,197,94,0.22); color: #86efac; }
+  .tb-chip.pin-on { background: rgba(255,255,255,0.18); color: #ffffff; }
   .tb-chip.danger { background: rgba(229,9,20,0.88); color: #fff; }
-  .tb-chip.danger:hover { background: #E50914; }
+  .tb-chip.danger:hover { background: #e50914; }
   .tb-sep { width: 1px; height: 18px; background: rgba(255,255,255,0.14); }
   select.tb-chip { outline: none; background: rgba(255,255,255,0.10); }
   select.tb-chip option { background: #141620; color: #fff; }
 
   .disc-overlay {
     position: fixed; inset: 0; z-index: 50;
-    background: rgba(6, 7, 11, 0.82); backdrop-filter: blur(12px);
+    background: rgba(12, 13, 17, 0.88); backdrop-filter: blur(12px);
     display: flex; align-items: center; justify-content: center; padding: 20px;
   }
   .disc-card {
-    max-width: 380px; width: 100%; padding: 26px; border-radius: 22px; text-align: center;
+    max-width: 360px; width: 100%; padding: 26px; border-radius: 20px; text-align: center;
     background: var(--surface); border: 1px solid var(--stroke);
   }
   .disc-card h3 { margin: 0 0 8px; font-size: 19px; }
   .disc-card p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+  .disc-btn {
+    border: 0; background: var(--accent); color: #fff; font-weight: 700; font-size: 13.5px;
+    padding: 10px 20px; border-radius: 10px; cursor: pointer; font-family: inherit;
+  }
 
   #toast {
     position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
     z-index: 60; padding: 9px 18px; border-radius: 99px; font-size: 13px; font-weight: 700;
-    background: rgba(15,17,25,0.95); border: 1px solid var(--stroke-strong); color: #fff;
+    background: var(--surface); border: 1px solid var(--stroke); color: #fff;
     opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
   }
   #toast.show { opacity: 1; }
 </style>
 </head>
 <body>
 
-<div class="bg-canvas"></div>
-<div class="bg-dots"></div>
-
 <div id="loginView">
   <div class="topbar-login">
     <div class="brand-lockup">
       <img src="./logo_talqaphone.png" alt="TalqaPhone" />
-      <span class="brand-badge">WEB REMOTE</span>
     </div>
-    <div class="topbar-actions">
-      <span class="sec-badge" id="secBadge">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span id="secBadgeTxt">تشفير AES-256 مباشر</span>
-      </span>
-      <button class="lang-btn" id="langToggleBtn" type="button">EN</button>
-    </div>
+    <button class="lang-btn" id="langToggleBtn" type="button">EN</button>
   </div>
 
-  <div class="split-card">
+  <div class="split-main">
     <div class="info-col">
-      <span class="pill-tag" id="pillTag">بدون تثبيت أي برامج على اللابتوب</span>
-      <h1 class="hero-title" id="heroTitle">افتح كمبيوترك الشخصي من أي متصفح بالـ QR</h1>
-      <p class="hero-sub" id="loginSub">صوّر الكود ده بموبايلك من داخل تطبيق TalqaPhone وهيتفتحلك كمبيوترك هنا فوراً بصوت وشاشة وتحكم كامل.</p>
+      <h1 class="hero-title" id="heroTitle">افتح كمبيوترك الشخصي بالـ QR</h1>
+      <p class="hero-sub" id="loginSub">صوّر الكود ده بموبايلك من داخل تطبيق TalqaPhone وهيفتحلك كمبيوترك هنا فوراً.</p>
 
       <div class="steps-list" id="loginSteps">
         <div class="step-item">
-          <div class="step-num">1</div>
-          <div class="step-txt">افتح تطبيق <b>TalqaPhone</b> على موبايلك</div>
+          <span class="step-num">1.</span>
+          <span class="step-txt">افتح تطبيق <b>TalqaPhone</b> على موبايلك</span>
         </div>
         <div class="step-item">
-          <div class="step-num">2</div>
-          <div class="step-txt">من كارت <b>Live Screen</b> اضغط <b>فتح على لابتوب (QR)</b></div>
+          <span class="step-num">2.</span>
+          <span class="step-txt">اضغط <b>فتح على لابتوب (QR)</b></span>
         </div>
         <div class="step-item">
-          <div class="step-num">3</div>
-          <div class="step-txt">وجّه الكاميرا على الكود واضغط <b>موافق</b> لبدء الجلسة</div>
+          <span class="step-num">3.</span>
+          <span class="step-txt">وجّه الكاميرا على الكود واضغط <b>موافق</b></span>
         </div>
-      </div>
-
-      <div class="cap-row" id="capRow">
-        <span class="cap-chip">60 FPS · H.264</span>
-        <span class="cap-chip">AES-256-GCM E2EE</span>
-        <span class="cap-chip" id="capPeripherals">صوت + كيبورد + ماوس</span>
       </div>
     </div>
 
-    <div class="qr-stage">
-      <div class="qr-frame">
-        <span class="qr-corner tl"></span>
-        <span class="qr-corner tr"></span>
-        <span class="qr-corner bl"></span>
-        <span class="qr-corner br"></span>
-        <div class="qr-box" id="qrBox">
-          <canvas id="qrCanvas"></canvas>
-          <div class="scan-line" id="scanLine"></div>
-        </div>
+    <div class="qr-col">
+      <div class="qr-box" id="qrBox">
+        <canvas id="qrCanvas"></canvas>
       </div>
 
-      <div class="status-pill">
-        <span class="dot pulse" id="loginDot"></span>
+      <div class="status-line">
+        <span class="dot" id="loginDot"></span>
         <span id="loginStatusTxt">في انتظار المسح من الموبايل...</span>
       </div>
 
-      <div class="timer-bar-wrap">
-        <div class="timer-bar-fill" id="timerBarFill"></div>
-      </div>
-
       <button class="btn-refresh" id="refreshQrBtn" type="button">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
-        <span id="refreshLbl">تحديث الكود</span> (<span id="qrTimer">180</span>s)
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+        <span id="refreshLbl">تحديث الكود</span> · <span id="qrTimer">180</span>s
       </button>
     </div>
   </div>
+
+  <div class="footer-spacer"></div>
 </div>
 
 <div id="remoteView" class="hidden">
@@ -393,7 +265,7 @@
     <div class="disc-card">
       <h3 id="discTitle">تم قطع الاتصال</h3>
       <p id="discSub">انتهت جلسة التحكم عن بُعد أو انقطع الاتصال بالكمبيوتر.</p>
-      <button class="btn-refresh" id="newQrAfterDiscBtn" type="button">إنشاء كود QR جديد</button>
+      <button class="disc-btn" id="newQrAfterDiscBtn" type="button">إنشاء كود QR جديد</button>
     </div>
   </div>
 </div>
@@ -455,20 +327,17 @@
     document.documentElement.lang = isAr ? 'ar' : 'en';
     document.documentElement.dir = isAr ? 'rtl' : 'ltr';
     document.getElementById('langToggleBtn').textContent = isAr ? 'EN' : 'عربي';
-    document.getElementById('secBadgeTxt').textContent = isAr ? 'تشفير AES-256 مباشر' : 'AES-256 Direct E2EE';
-    document.getElementById('pillTag').textContent = isAr ? 'بدون تثبيت أي برامج على اللابتوب' : 'Zero install on any browser';
-    document.getElementById('heroTitle').textContent = isAr ? 'افتح كمبيوترك الشخصي من أي متصفح بالـ QR' : 'Open your PC in any browser via QR';
+    document.getElementById('heroTitle').textContent = isAr ? 'افتح كمبيوترك الشخصي بالـ QR' : 'Open your PC via QR';
     document.getElementById('loginSub').textContent = isAr
-      ? 'صوّر الكود ده بموبايلك من داخل تطبيق TalqaPhone وهيتفتحلك كمبيوترك هنا فوراً بصوت وشاشة وتحكم كامل.'
-      : 'Scan this code with TalqaPhone on your phone to unlock live screen, audio, keyboard, and mouse right here.';
+      ? 'صوّر الكود ده بموبايلك من داخل تطبيق TalqaPhone وهيفتحلك كمبيوترك هنا فوراً.'
+      : 'Scan this code with TalqaPhone on your phone to open your PC right here.';
     document.getElementById('loginSteps').innerHTML = isAr
-      ? '<div class="step-item"><div class="step-num">1</div><div class="step-txt">افتح تطبيق <b>TalqaPhone</b> على موبايلك</div></div>'
-        + '<div class="step-item"><div class="step-num">2</div><div class="step-txt">من كارت <b>Live Screen</b> اضغط <b>فتح على لابتوب (QR)</b></div></div>'
-        + '<div class="step-item"><div class="step-num">3</div><div class="step-txt">وجّه الكاميرا على الكود واضغط <b>موافق</b> لبدء الجلسة</div></div>'
-      : '<div class="step-item"><div class="step-num">1</div><div class="step-txt">Open <b>TalqaPhone</b> on your phone</div></div>'
-        + '<div class="step-item"><div class="step-num">2</div><div class="step-txt">Tap <b>Open PC on Laptop (QR)</b> in the Live Screen card</div></div>'
-        + '<div class="step-item"><div class="step-num">3</div><div class="step-txt">Scan this QR code and tap <b>Allow</b></div></div>';
-    document.getElementById('capPeripherals').textContent = isAr ? 'صوت + كيبورد + ماوس' : 'Audio + Keyboard + Mouse';
+      ? '<div class="step-item"><span class="step-num">1.</span><span class="step-txt">افتح تطبيق <b>TalqaPhone</b> على موبايلك</span></div>'
+        + '<div class="step-item"><span class="step-num">2.</span><span class="step-txt">اضغط <b>فتح على لابتوب (QR)</b></span></div>'
+        + '<div class="step-item"><span class="step-num">3.</span><span class="step-txt">وجّه الكاميرا على الكود واضغط <b>موافق</b></span></div>'
+      : '<div class="step-item"><span class="step-num">1.</span><span class="step-txt">Open <b>TalqaPhone</b> on your phone</span></div>'
+        + '<div class="step-item"><span class="step-num">2.</span><span class="step-txt">Tap <b>Open PC on Laptop (QR)</b></span></div>'
+        + '<div class="step-item"><span class="step-num">3.</span><span class="step-txt">Scan this code and tap <b>Allow</b></span></div>';
     document.getElementById('refreshLbl').textContent = isAr ? 'تحديث الكود' : 'Refresh QR';
     document.getElementById('discBtn').textContent = isAr ? 'إنهاء' : 'Disconnect';
     document.getElementById('fsBtn').textContent = isAr ? 'ملء الشاشة' : 'Fullscreen';
@@ -497,7 +366,7 @@
       var count = qr.getModuleCount();
       var margin = 2;
       var total = count + margin * 2;
-      var cssSize = 228;
+      var cssSize = 216;
       var dpr = Math.min(window.devicePixelRatio || 2, 3);
       var pxSize = Math.round(cssSize * dpr);
       qrCanvas.width = pxSize;
@@ -509,7 +378,7 @@
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, pxSize, pxSize);
       var cell = pxSize / total;
-      ctx.fillStyle = '#090B11';
+      ctx.fillStyle = '#0B0C10';
       for (var r = 0; r < count; r++) {
         for (var c = 0; c < count; c++) {
           if (qr.isDark(r, c)) {
@@ -535,8 +404,8 @@
         var svg = wrap.querySelector('svg');
         if (svg) {
           svg.classList.add('qr-fallback');
-          svg.style.width = '228px';
-          svg.style.height = '228px';
+          svg.style.width = '216px';
+          svg.style.height = '216px';
           svg.style.display = 'block';
           box.insertBefore(svg, qrCanvas);
           return true;
@@ -604,8 +473,7 @@
 
     qrExpireSec = 180;
     document.getElementById('qrTimer').textContent = qrExpireSec;
-    document.getElementById('timerBarFill').style.width = '100%';
-    document.getElementById('loginDot').className = 'dot pulse';
+    document.getElementById('loginDot').className = 'dot';
     document.getElementById('loginStatusTxt').textContent = isAr ? 'في انتظار المسح من الموبايل...' : 'Waiting for phone scan...';
 
     qrTimerId = setInterval(function () {
@@ -614,7 +482,6 @@
         generateNewQr();
       } else {
         document.getElementById('qrTimer').textContent = qrExpireSec;
-        document.getElementById('timerBarFill').style.width = Math.max(0, (qrExpireSec / 180) * 100) + '%';
       }
     }, 1000);
 
