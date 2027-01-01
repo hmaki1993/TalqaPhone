@@ -6369,7 +6369,7 @@
     <div class="brand">
       <h1>Talqa<span class="brand-sub">Phone</span></h1>
       <div class="brand-actions">
-        <div class="pill" id="connPill" style="cursor:pointer;" onclick="fullAppRefresh()" title="تحديث الاتصال والتطبيق بالكامل (F5)"><span id="connTxt"><svg class="ico" viewBox="0 0 24 24"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span></div>
+        <div class="pill" id="connPill" style="cursor:pointer;" onclick="fullAppRefresh()" data-title-ar="تحديث الاتصال والتطبيق بالكامل (F5)" data-title-en="Refresh connection & app (F5)"><span id="connTxt"><svg class="ico" viewBox="0 0 24 24"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span></div>
         <button class="icon-btn brand-guide-btn" onclick="openGuideModal()" title="Feature Guide">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           
@@ -6394,7 +6394,7 @@
           <svg class="ico ico-sm" id="connToggleIco" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           <span id="connToggleTxt" data-i18n="connectBtn">اتصال</span>
         </button>
-        <button class="action-btn btn-usb" id="screenMirrorBtn" style="padding:9px 8px;font-size:12px;" onclick="openPhoneScreenMirror()" title="شاشة الموبايل">
+        <button class="action-btn btn-usb" id="screenMirrorBtn" style="padding:9px 8px;font-size:12px;" onclick="openPhoneScreenMirror()" data-title-ar="شاشة الموبايل" data-title-en="Phone Screen">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           <span data-i18n="screenBtn">الشاشة</span>
         </button>
@@ -6442,7 +6442,7 @@
           <svg class="ico ico-sm" style="color:var(--text-strong);flex-shrink:0;" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           <span class="device-name" id="devModelName">—</span>
         </div>
-        <span class="dev-bat-pill" id="devBatteryPill" style="display:none;" title="شحن بطارية الموبايل / Phone Battery">
+        <span class="dev-bat-pill" id="devBatteryPill" style="display:none;" data-title-ar="شحن بطارية الموبايل" data-title-en="Phone Battery">
           <span class="ios-bat-ico"><span class="ios-bat-fill" id="devBatFill" style="width:50%;"></span></span>
           <span id="devBatTxt">—</span>
         </span>
@@ -6461,19 +6461,19 @@
         </div>
       </div>
       <div class="dev-ctrl-row" id="devCtrlRow">
-        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_prev')" title="المقطع السابق على الكمبيوتر / Previous PC Track">
+        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_prev')" data-title-ar="المقطع السابق على الكمبيوتر" data-title-en="Previous PC Track">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" id="devCtrlPlayBtn" onclick="sendPcMediaControl('media_play')" title="تشغيل / إيقاف ميديا الكمبيوتر / Play / Pause PC">
+        <button type="button" class="dev-ctrl-btn" id="devCtrlPlayBtn" onclick="sendPcMediaControl('media_play')" data-title-ar="تشغيل / إيقاف ميديا الكمبيوتر" data-title-en="Play / Pause PC Media">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_next')" title="المقطع التالي على الكمبيوتر / Next PC Track">
+        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_next')" data-title-ar="المقطع التالي على الكمبيوتر" data-title-en="Next PC Track">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" id="devCtrlRingBtn" onclick="toggleRingMyPhone()" title="رنّ موبايلي (حتى لو صامت)">
+        <button type="button" class="dev-ctrl-btn" id="devCtrlRingBtn" onclick="toggleRingMyPhone()" data-title-ar="رنّ موبايلي (حتى لو صامت)" data-title-en="Ring My Phone (even on silent)">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" id="devCtrlBackupBtn" onclick="openAutoBackupModal()" title="نسخ احتياطي تلقائي للكاميرا">
+        <button type="button" class="dev-ctrl-btn" id="devCtrlBackupBtn" onclick="openAutoBackupModal()" data-title-ar="نسخ احتياطي تلقائي للكاميرا" data-title-en="Auto Camera Backup">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
           <span class="dev-ctrl-dot"></span>
         </button>
@@ -6503,7 +6503,7 @@
         <button class="icon-btn" id="backNavBtn" style="padding:7px;" onclick="goUp()" title="Back (Backspace)">
           <svg class="ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
         </button>
-        <button class="icon-btn" id="refreshNavBtn" style="padding:7px;" onclick="fullAppRefresh()" title="تحديث التطبيق بالكامل (F5)">
+        <button class="icon-btn" id="refreshNavBtn" style="padding:7px;" onclick="fullAppRefresh()" data-title-ar="تحديث التطبيق بالكامل (F5)" data-title-en="Refresh App (F5)">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
         <div class="path-text" id="pathText">/sdcard/DCIM/Camera</div>
@@ -6557,16 +6557,16 @@
         <div class="ctrl-group" id="viewToggle">
           <div class="seg-hover-thumb" id="viewHoverThumb"></div>
           <div class="seg-thumb" id="viewThumb"></div>
-          <button id="btnViewList" onclick="setViewMode('list')" title="List (قائمة)">
+          <button id="btnViewList" onclick="setViewMode('list')" data-title-ar="قائمة" data-title-en="List">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
           </button>
-          <button id="btnViewCompact" onclick="setViewMode('compact')" title="Compact Grid (شبكة صغيرة)">
+          <button id="btnViewCompact" onclick="setViewMode('compact')" data-title-ar="شبكة صغيرة" data-title-en="Compact Grid">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/><rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/></svg>
           </button>
-          <button id="btnViewGrid" onclick="setViewMode('grid')" title="Medium Grid (شبكة متوسطة)">
+          <button id="btnViewGrid" onclick="setViewMode('grid')" data-title-ar="شبكة متوسطة" data-title-en="Medium Grid">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
           </button>
-          <button id="btnViewLarge" onclick="setViewMode('large')" title="Large Gallery (عرض كبير)">
+          <button id="btnViewLarge" onclick="setViewMode('large')" data-title-ar="عرض كبير" data-title-en="Large Gallery">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="11" rx="2"/><rect x="3" y="17" width="8" height="4" rx="1.2"/><rect x="13" y="17" width="8" height="4" rx="1.2"/></svg>
           </button>
         </div>
@@ -6580,10 +6580,10 @@
           </button>
         </div>
 
-        <button class="icon-btn" style="padding:7px;" onclick="openClipHistoryModal()" title="سجل الحافظة وإرسال رابط للموبايل (Clipboard & Link)">
+        <button class="icon-btn" style="padding:7px;" onclick="openClipHistoryModal()" data-title-ar="سجل الحافظة وإرسال رابط للموبايل" data-title-en="Clipboard & Send Link to Phone">
           <svg class="ico" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
         </button>
-        <button class="icon-btn top-badge-btn" id="notifTopBtn" style="padding:7px;" onclick="openNotifDrawer()" title="إشعارات الموبايل والرد السريع (Notifications)">
+        <button class="icon-btn top-badge-btn" id="notifTopBtn" style="padding:7px;" onclick="openNotifDrawer()" data-title-ar="إشعارات الموبايل والرد السريع" data-title-en="Phone Notifications & Quick Reply">
           <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <span class="top-badge-cnt" id="notifBadgeCnt">0</span>
         </button>
@@ -6917,13 +6917,13 @@
         <!-- Left Rail: Sleek Filmstrip -->
         <div class="scan-pages-rail">
           <div class="scan-rail-acts">
-            <button type="button" class="scan-ico-act primary" onclick="relaunchPhoneScanner(true)" id="scanRetryBtn" data-tip="كاميرا الموبايل">
+            <button type="button" class="scan-ico-act primary" onclick="relaunchPhoneScanner(true)" id="scanRetryBtn" data-title-ar="كاميرا الموبايل" data-title-en="Phone Camera">
               <svg class="ico ico-sm" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
             </button>
-            <button type="button" class="scan-ico-act" onclick="openScanPhoneImportModal()" id="scanImportPhoneBtn" data-tip="من معرض الموبايل">
+            <button type="button" class="scan-ico-act" onclick="openScanPhoneImportModal()" id="scanImportPhoneBtn" data-title-ar="من معرض الموبايل" data-title-en="From Phone Gallery">
               <svg class="ico ico-sm" style="width:15px;height:15px;" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             </button>
-            <button type="button" class="scan-ico-act" onclick="document.getElementById('scanPcImportInp').click()" id="scanImportPcBtn" data-tip="استيراد من الكمبيوتر">
+            <button type="button" class="scan-ico-act" onclick="document.getElementById('scanPcImportInp').click()" id="scanImportPcBtn" data-title-ar="استيراد من الكمبيوتر" data-title-en="Import from PC">
               <svg class="ico ico-sm" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             </button>
             <input type="file" id="scanPcImportInp" accept="image/*" multiple style="display:none" onchange="importScanFilesFromPc(this.files); this.value='';" />
@@ -7295,7 +7295,7 @@
                 <button type="button" class="pe-ratio-btn" data-tool="pixel" onclick="setPeDrawTool('pixel')" id="peToolPixel">بكسلة</button>
               </div>
               <div id="peTextWrap" style="display:none;flex-direction:column;gap:6px;margin-top:4px;">
-                <input type="text" id="peTextInput" placeholder="اكتب النص واضغط على الصورة..." style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--pill-bg);color:var(--text-strong);font-size:12.5px;outline:none;" />
+                <input type="text" id="peTextInput" data-ph-ar="اكتب النص واضغط على الصورة..." data-ph-en="Type text and click on the image..." placeholder="Type text and click on the image..." style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--pill-bg);color:var(--text-strong);font-size:12.5px;outline:none;" />
                 <div style="font-size:11px;color:var(--meta-text);" id="peTextHint">اضغط في أي مكان على الصورة لوضع النص</div>
               </div>
               <div class="scan-sec-lbl" style="margin-top:4px;" id="peLblColor">اللون</div>
@@ -7419,10 +7419,10 @@
           <span class="ios-drawer-title" id="notifDrawerTitle">إشعارات الموبايل</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="notif-clear-all-btn" id="notifClearAllBtn" onclick="clearAllNotifs()" title="مسح جميع الإشعارات / Clear All">
+          <button type="button" class="notif-clear-all-btn" id="notifClearAllBtn" onclick="clearAllNotifs()" data-title-ar="مسح جميع الإشعارات" data-title-en="Clear All Notifications">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
           </button>
-          <button class="icon-btn" style="padding:6px;" onclick="loadNotifications(true)" title="تحديث">
+          <button class="icon-btn" style="padding:6px;" onclick="loadNotifications(true)" data-title-ar="تحديث" data-title-en="Refresh">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
           <button class="icon-btn" style="padding:6px;" onclick="closeNotifDrawer()">
@@ -7453,7 +7453,7 @@
         </div>
       </div>
       <div class="clip-quick-bar">
-        <input type="text" class="clip-quick-inp" id="clipQuickInput" placeholder="اكتب نص أو الصق رابط لفتحه على الموبايل..." onkeydown="if(event.key==='Enter') sendQuickClipOrUrl(true)" />
+        <input type="text" class="clip-quick-inp" id="clipQuickInput" data-ph-ar="اكتب نص أو الصق رابط لفتحه على الموبايل..." data-ph-en="Type text or paste a link to open on phone..." placeholder="Type text or paste a link to open on phone..." onkeydown="if(event.key==='Enter') sendQuickClipOrUrl(true)" />
         <button type="button" class="notif-reply-btn" onclick="sendQuickClipOrUrl(false)" id="clipSendTxtBtn">نسخ للموبايل</button>
         <button type="button" class="clip-act-btn" style="height:32px;padding:0 11px;border-radius:999px;" onclick="sendQuickClipOrUrl(true)" id="clipOpenUrlBtn">فتح الرابط ↗</button>
       </div>
@@ -7865,6 +7865,22 @@
       document.querySelectorAll('[data-i18n]').forEach(el => {
         const key = el.getAttribute('data-i18n');
         if (key && I18N[currentLang][key]) el.textContent = I18N[currentLang][key];
+      });
+      document.querySelectorAll('[data-title-en]').forEach(el => {
+        const val = currentLang === 'ar'
+          ? (el.getAttribute('data-title-ar') || el.getAttribute('data-title-en'))
+          : el.getAttribute('data-title-en');
+        if (val) {
+          el.dataset.tip = val;
+          el.setAttribute('aria-label', val);
+          el.removeAttribute('title');
+        }
+      });
+      document.querySelectorAll('[data-ph-en]').forEach(el => {
+        const val = currentLang === 'ar'
+          ? (el.getAttribute('data-ph-ar') || el.getAttribute('data-ph-en'))
+          : el.getAttribute('data-ph-en');
+        if (val) el.setAttribute('placeholder', val);
       });
       const lt = document.getElementById('langTxt');
       if (lt) lt.textContent = t('langSwitchBtn');
