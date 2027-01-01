@@ -1637,8 +1637,7 @@ public class RemotePcActivity extends Activity {
 
         if (radialOrbBtn != null && radialOrbBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) radialOrbBtn.getLayoutParams();
-            int orbW = (radialOrbBtn.getWidth() > 0) ? radialOrbBtn.getWidth() : dp(48);
-            int wantRm = Math.max(dp(6), (railW - orbW) / 2);
+            int wantRm = dp(10) + Math.max(0, lastInsetRight);
             if (olp.gravity != (Gravity.RIGHT | Gravity.CENTER_VERTICAL) || olp.rightMargin != wantRm) {
                 olp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
                 olp.rightMargin = wantRm;
@@ -2157,16 +2156,17 @@ public class RemotePcActivity extends Activity {
         bottomStatusPill = new LinearLayout(this);
         bottomStatusPill.setOrientation(LinearLayout.HORIZONTAL);
         bottomStatusPill.setGravity(Gravity.CENTER_VERTICAL);
-        bottomStatusPill.setPadding(dp(12), dp(7), dp(11), dp(7));
+        bottomStatusPill.setPadding(dp(12), dp(7), dp(12), dp(7));
         bottomStatusPill.setAlpha(0.96f);
         bottomStatusPill.setBackground(TalqaTheme.ripple(
-                TalqaTheme.strokeCard(this, Color.parseColor("#E6161822"), Color.parseColor("#16FFFFFF"), 99),
-                Color.parseColor("#22FFFFFF")));
+                makeCard("#CC141722", 99),
+                Color.parseColor("#24FFFFFF")));
+        if (Build.VERSION.SDK_INT >= 21) bottomStatusPill.setElevation(dp(8));
 
         bottomStatusDot = new View(this);
         bottomStatusDot.setBackground(makeCard("#F59E0B", 99));
         LinearLayout.LayoutParams bsdLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        bsdLp.setMarginEnd(dp(5));
+        bsdLp.setMarginEnd(dp(6));
         bottomStatusPill.addView(bottomStatusDot, bsdLp);
 
         bottomStatusTxt = new TextView(this);
@@ -2176,12 +2176,6 @@ public class RemotePcActivity extends Activity {
         bottomStatusTxt.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
         bottomStatusTxt.setSingleLine(true);
         bottomStatusPill.addView(bottomStatusTxt);
-
-        android.widget.ImageView bChev = new android.widget.ImageView(this);
-        bChev.setImageDrawable(TalqaTheme.icon(this, "down", 10, Color.parseColor("#9CA3AF")));
-        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        bcLp.setMarginStart(dp(4));
-        bottomStatusPill.addView(bChev, bcLp);
 
         bottomStatusPill.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -2260,12 +2254,12 @@ public class RemotePcActivity extends Activity {
         // ─── Signature iOS Radial Orb (Press & Slide Semi-Circle Menu in BOTH Portrait & Landscape) ───
         radialOrbBtn = new FrameLayout(this);
         radialOrbBtn.setBackground(TalqaTheme.ripple(
-                TalqaTheme.strokeCard(this, Color.parseColor("#EB1A1D29"), Color.parseColor("#22FFFFFF"), 99),
+                TalqaTheme.strokeCard(this, Color.parseColor("#F0151720"), pal.accentBg, 99),
                 Color.parseColor("#24FFFFFF")));
         if (Build.VERSION.SDK_INT >= 21) radialOrbBtn.setElevation(dp(18));
         radialOrbIco = new android.widget.ImageView(this);
-        radialOrbIco.setImageDrawable(TalqaTheme.icon(this, "display", 20, Color.WHITE));
-        radialOrbBtn.addView(radialOrbIco, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        radialOrbIco.setImageDrawable(TalqaTheme.icon(this, "display", 22, Color.WHITE));
+        radialOrbBtn.addView(radialOrbIco, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
         radialOrbBtn.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
@@ -2273,7 +2267,7 @@ public class RemotePcActivity extends Activity {
                 return radialPieOverlay.handleOrbTouch(v, ev);
             }
         });
-        FrameLayout.LayoutParams orbLp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams orbLp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         orbLp.bottomMargin = dp(12);
         screenTabWrap.addView(radialOrbBtn, orbLp);
 
@@ -6672,6 +6666,7 @@ public class RemotePcActivity extends Activity {
         private float swipeStartX = 0f, swipeStartY = 0f, swipeDx = 0f;
         private boolean swipeHorizontal = false;
         private boolean longMaxFired = false;
+        private boolean pillCloseTap = false;
         private long pillDownMs = 0L;
         private float pillDownRawX = 0f, pillDownRawY = 0f;
         private final Runnable longMaxTask = new Runnable() {
@@ -6944,11 +6939,19 @@ public class RemotePcActivity extends Activity {
                 pillDownRawX = ev.getRawX();
                 pillDownRawY = ev.getRawY();
                 if (open && lockedOpen) {
+                    pillCloseTap = true;
                     close(true);
                     return true;
                 }
+                pillCloseTap = false;
                 openAtPill(pillView);
                 triggerTaptic(HAPTIC_OPEN, pillView);
+                return true;
+            }
+            if (pillCloseTap) {
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    pillCloseTap = false;
+                }
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
@@ -6973,7 +6976,7 @@ public class RemotePcActivity extends Activity {
                     int chosen = hoveredIdx;
                     triggerTaptic(HAPTIC_CONFIRM, pillView);
                     executeSlot(chosen, 0);
-                } else if (act == MotionEvent.ACTION_UP && dur < 260L && moveDist < dp(14)) {
+                } else if (act == MotionEvent.ACTION_UP && dur < 450L && moveDist < dp(20)) {
                     lockedOpen = true;
                     setClickable(true);
                     invalidate();
@@ -7033,13 +7036,13 @@ public class RemotePcActivity extends Activity {
                 if (swipingIdx >= 0 && swipingIdx < stackWins.size() && !longMaxFired) {
                     float dx = lx - swipeStartX;
                     float dy = ly - swipeStartY;
-                    if (!swipeHorizontal && Math.abs(dx) > dp(44) && Math.abs(dx) > Math.abs(dy) * 2.2f) {
+                    if (!swipeHorizontal && Math.abs(dx) > dp(18) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                         swipeHorizontal = true;
                         removeCallbacks(longMaxTask);
                     }
                     if (swipeHorizontal) {
                         float base = (confirmCloseIdx == swipingIdx) ? dp(62) : 0f;
-                        swipeDx = Math.max(-dp(115), Math.min(dp(190), base + dx));
+                        swipeDx = Math.max(-dp(115), Math.min(dp(170), base + dx));
                         invalidate();
                         return true;
                     }
@@ -7058,16 +7061,21 @@ public class RemotePcActivity extends Activity {
                 }
                 if (swipingIdx >= 0) {
                     if (swipeHorizontal && swipingIdx < stackWins.size()) {
-                        if (swipeDx >= dp(165)) {
-                            triggerTaptic(HAPTIC_CONFIRM, this);
-                            executeSlot(swipingIdx, 3);
-                        } else if (swipeDx >= dp(70)) {
+                        float gestureDx = lx - swipeStartX;
+                        if (confirmCloseIdx == swipingIdx) {
+                            if (gestureDx >= dp(36)) {
+                                triggerTaptic(HAPTIC_CONFIRM, this);
+                                executeSlot(swipingIdx, 3);
+                            } else if (gestureDx <= -dp(24)) {
+                                confirmCloseIdx = -1;
+                            }
+                        } else if (swipeDx >= dp(32)) {
                             confirmCloseIdx = swipingIdx;
                             triggerTaptic(HAPTIC_TICK, this);
                         } else if (swipeDx <= -dp(95)) {
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 1);
-                        } else if (Math.abs(swipeDx) < dp(36)) {
+                        } else if (Math.abs(swipeDx) < dp(24)) {
                             confirmCloseIdx = -1;
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 0);
@@ -7143,7 +7151,7 @@ public class RemotePcActivity extends Activity {
                     float trashW = Math.min(dp(56), rowSwipe - dp(4));
                     if (trashW >= dp(28)) {
                         glossRect.set(tmpRowRect.left, curY - curH * 0.5f, tmpRowRect.left + trashW, curY + curH * 0.5f);
-                        boolean armed = rowSwipe >= dp(148);
+                        boolean armed = (idx == confirmCloseIdx && rowSwipe > dp(82));
                         pillBgPaint.setColor(Color.argb(Math.round((armed ? 248f : 226f) * cItemP), 229, 9, 20));
                         canvas.drawRoundRect(glossRect, curH * 0.5f, curH * 0.5f, pillBgPaint);
                         int tSz = dp(armed ? 20 : 17);
@@ -7963,7 +7971,7 @@ public class RemotePcActivity extends Activity {
                     } else if (dragHoldActive) {
                         if (dragDirectMode) {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 0L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 8L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
@@ -7997,7 +8005,7 @@ public class RemotePcActivity extends Activity {
                         accRelX += dx * gain;
                         accRelY += dy * gain;
                         boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                        long moveStepMs = isRem ? 6L : 4L;
+                        long moveStepMs = isRem ? 12L : 8L;
                         if ((Math.abs(accRelX) >= 1.0f || Math.abs(accRelY) >= 1.0f) && now - lastMoveSendTs >= moveStepMs) {
                             int sx = Math.round(accRelX);
                             int sy = Math.round(accRelY);
@@ -8047,7 +8055,7 @@ public class RemotePcActivity extends Activity {
                             invalidate();
                         } else {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 0L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 8L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
