@@ -165,11 +165,11 @@
     }
     html[data-theme="light"] .nav-active-pill::before { background: #18181b; opacity: 0.85; }
     html[data-theme="light"] .device-card {
-      background: rgba(255, 255, 255, 0.18);
-      border: 1px solid rgba(15, 23, 42, 0.065);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.50);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
     html[data-theme="light"] .pill {
       background: #ebeff5;
@@ -691,20 +691,19 @@
     }
     .nav-item.active .ico { color: var(--accent); stroke-width: 2.1; transform: scale(1.06); }
 
-    /* Sleek Plain Glass Device & Storage Card in Sidebar */
+    /* Borderless Device & Storage Section in Sidebar */
     .device-card {
       margin-top: 12px;
-      padding: 12px 13px;
-      border-radius: 15px;
-      background: rgba(255, 255, 255, 0.016);
-      border: 1px solid rgba(255, 255, 255, 0.055);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      padding: 6px 4px;
+      border-radius: 0;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
       display: none;
       flex-direction: column;
       gap: 8px;
-      transition: background 0.16s ease, border-color 0.16s ease;
     }
     .device-card.show { display: flex; }
     .device-top {
@@ -6462,13 +6461,13 @@
         </div>
       </div>
       <div class="dev-ctrl-row" id="devCtrlRow">
-        <button type="button" class="dev-ctrl-btn" onclick="sendPhoneControl('media_prev')" title="المقطع السابق / Previous Track">
+        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_prev')" title="المقطع السابق على الكمبيوتر / Previous PC Track">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" id="devCtrlPlayBtn" onclick="sendPhoneControl('media_play_pause')" title="تشغيل / إيقاف ميديا الموبايل">
+        <button type="button" class="dev-ctrl-btn" id="devCtrlPlayBtn" onclick="sendPcMediaControl('media_play')" title="تشغيل / إيقاف ميديا الكمبيوتر / Play / Pause PC">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
         </button>
-        <button type="button" class="dev-ctrl-btn" onclick="sendPhoneControl('media_next')" title="المقطع التالي / Next Track">
+        <button type="button" class="dev-ctrl-btn" onclick="sendPcMediaControl('media_next')" title="المقطع التالي على الكمبيوتر / Next PC Track">
           <svg class="ico ico-sm" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
         </button>
         <button type="button" class="dev-ctrl-btn" id="devCtrlRingBtn" onclick="toggleRingMyPhone()" title="رنّ موبايلي (حتى لو صامت)">
@@ -20786,6 +20785,15 @@
           npWrap.classList.remove('show', 'is-playing');
         }
       }
+    }
+
+    async function sendPcMediaControl(key) {
+      try {
+        await fetch('/api/pc-remote/input', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'key', key })
+        });
+      } catch (_) {}
     }
 
     async function sendPhoneControl(action) {
