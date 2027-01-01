@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -344,6 +345,7 @@ class MtpBridge
         }
         finally
         {
+            if (item != null) { try { Marshal.ReleaseComObject(item); } catch { } }
             try { Directory.Delete(tmpDir, true); } catch { }
         }
     }
@@ -387,6 +389,10 @@ class MtpBridge
                 {
                     long sz = 0;
                     try { sz = Convert.ToInt64(item.Size); } catch { }
+                    if (sz == 0 && expectedSize > 0)
+                    {
+                        try { sz = Convert.ToInt64(item.ExtendedProperty("System.Size")); } catch { }
+                    }
                     if (existedBefore)
                     {
                         DateTime newMtime = DateTime.MinValue;

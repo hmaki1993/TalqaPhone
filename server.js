@@ -176,6 +176,37 @@ function isAllowedOrigin(req) {
   return /^https?:\/\/(127\.0\.0\.1|localhost):8780$/i.test(origin);
 }
 
+function isAllowedHost(req) {
+  const host = String((req && req.headers && req.headers.host) || '').trim().toLowerCase();
+  if (!host) return true;
+  const h = host.replace(/^\[([^\]]+)\](:\d+)?$/, '$1').replace(/:\d+$/, '');
+  if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+function isAuthorizedPcWs(req) {
+  if (req && req.headers && req.headers.origin && !isAllowedOrigin(req)) return false;
+  const reqUrl = String((req && req.url) || '');
+  let qTok = '';
+  try { qTok = new URL(reqUrl, 'http://127.0.0.1').searchParams.get('token') || ''; } catch (_) {}
+  const tok = (req && req.headers && req.headers['x-talqa-token']) || qTok || '';
+  if (safeTokenEqual(tok, companionState.token)) return true;
+  return isLocalRequest(req) && isAllowedHost(req) && isAllowedOrigin(req);
+}
+
+function isProtectedPcDeletePath(resolved) {
+  const lower = String(resolved || '').toLowerCase().replace(/[\\/]+$/, '');
+  if (!lower || lower.length <= 2 || /^[a-z]:$/.test(lower)) return true;
+  const home = os.homedir().toLowerCase().replace(/[\\/]+$/, '');
+  if (lower === home || lower === 'c:\\users') return true;
+  const blockedPrefixes = ['c:\\windows', 'c:\\program files', 'c:\\program files (x86)', 'c:\\programdata'];
+  return blockedPrefixes.some(bp => lower === bp || lower.startsWith(bp + '\\'));
+}
+
 function safeTokenEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
   const ba = Buffer.from(a, 'utf8');
@@ -429,9 +460,11 @@ function ensurePcAudioCapture() {
             cloudBuf = Buffer.allocUnsafe(outSamples * 2);
             for (let i = 0; i < outSamples; i++) {
               const off = i * 8;
-              const l = lanBuf.readInt16LE(off);
-              const r = lanBuf.readInt16LE(off + 2);
-              cloudBuf.writeInt16LE((l + r) >> 1, i * 2);
+              const l0 = lanBuf.readInt16LE(off);
+              const r0 = lanBuf.readInt16LE(off + 2);
+              const l1 = lanBuf.readInt16LE(off + 4);
+              const r1 = lanBuf.readInt16LE(off + 6);
+              cloudBuf.writeInt16LE((l0 + r0 + l1 + r1) >> 2, i * 2);
             }
           }
           if ((c.ws.writableLength || 0) < 32768) {
@@ -491,11 +524,13 @@ function ensurePcRemoteDaemon() {
     }
   });
   proc.on('error', () => {
-    if (pcRemoteDaemon === proc) pcRemoteDaemon = null;
+    if (pcRemoteDaemon !== proc) return;
+    pcRemoteDaemon = null;
     if (pcRemoteWaiter) { const w = pcRemoteWaiter; pcRemoteWaiter = null; w(''); }
   });
   proc.on('exit', () => {
-    if (pcRemoteDaemon === proc) pcRemoteDaemon = null;
+    if (pcRemoteDaemon !== proc) return;
+    pcRemoteDaemon = null;
     if (pcRemoteWaiter) { const w = pcRemoteWaiter; pcRemoteWaiter = null; w(''); }
   });
   pcRemoteDaemon = proc;
@@ -564,11 +599,13 @@ function ensurePcInputDaemon() {
     }
   });
   proc.on('error', () => {
-    if (pcInputDaemon === proc) pcInputDaemon = null;
+    if (pcInputDaemon !== proc) return;
+    pcInputDaemon = null;
     if (pcInputWaiter) { const w = pcInputWaiter; pcInputWaiter = null; w(''); }
   });
   proc.on('exit', () => {
-    if (pcInputDaemon === proc) pcInputDaemon = null;
+    if (pcInputDaemon !== proc) return;
+    pcInputDaemon = null;
     if (pcInputWaiter) { const w = pcInputWaiter; pcInputWaiter = null; w(''); }
   });
   pcInputDaemon = proc;
@@ -654,6 +691,13 @@ function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
         last.timeoutMs = effTimeout;
         return;
       }
+      if (typeof cmdLine === 'string' && cmdLine.startsWith('SET_VOL|') && last.cmdLine.startsWith('SET_VOL|')) {
+        try { last.resolve('OK'); } catch (_) {}
+        last.cmdLine = cmdLine;
+        last.resolve = resolve;
+        last.timeoutMs = effTimeout;
+        return;
+      }
       if (typeof cmdLine === 'string' && cmdLine.startsWith('EDIT|') && last.cmdLine.startsWith('EDIT|')) {
         const p1 = last.cmdLine.split('|');
         const p2 = cmdLine.split('|');
@@ -661,10 +705,12 @@ function sendPcInputCmd(cmdLine, timeoutMs = 2500) {
         let t1 = p1[2] ? Buffer.from(p1[2], 'base64').toString('utf8') : '';
         let bs2 = parseInt(p2[1] || '0', 10) || 0;
         const t2 = p2[2] ? Buffer.from(p2[2], 'base64').toString('utf8') : '';
-        while (bs2 > 0 && t1.length > 0) {
-          t1 = t1.slice(0, -1);
+        const chars1 = Array.from(t1);
+        while (bs2 > 0 && chars1.length > 0) {
+          chars1.pop();
           bs2--;
         }
+        t1 = chars1.join('');
         const totalBs = Math.min(64, bs1 + bs2);
         const totalTxt = (t1 + t2).slice(0, 500);
         const totalB64 = totalTxt ? Buffer.from(totalTxt, 'utf8').toString('base64') : '';
@@ -695,7 +741,10 @@ function sendPcRemoteCmd(cmdLine, timeoutMs = 4000) {
     cmdLine.startsWith('MOVE_ABS|') ||
     cmdLine.startsWith('MOVE_REL|') ||
     cmdLine.startsWith('SCROLL|') ||
-    cmdLine.startsWith('SCROLL_H|')
+    cmdLine.startsWith('SCROLL_H|') ||
+    cmdLine.startsWith('VOL_STEP|') ||
+    cmdLine.startsWith('SET_VOL|') ||
+    cmdLine === 'GET_VOL'
   );
   if (isInput) return sendPcInputCmd(cmdLine, timeoutMs);
   return new Promise((resolve) => {
@@ -772,6 +821,20 @@ async function execPcRemoteInputObj(body) {
   } else if (type === 'key') {
     const key = String(body.key || '');
     if (key) out = await sendPcRemoteCmd('KEY|' + sanitizePipeArg(key), 2500);
+  } else if (type === 'vol_step') {
+    const steps = Math.max(-15, Math.min(15, Math.round(Number(body.steps) || 0)));
+    if (steps !== 0) out = await sendPcRemoteCmd(`VOL_STEP|${steps}`, 1500);
+    else out = 'OK';
+  } else if (type === 'get_vol') {
+    out = await sendPcRemoteCmd('GET_VOL', 1500);
+    if (out && out.startsWith('OK|')) {
+      const ps = out.split('|');
+      const vol = Math.max(0, Math.min(100, parseInt(ps[1], 10) || 0));
+      return { ok: true, caret: false, vol, muted: ps[2] === '1' };
+    }
+  } else if (type === 'set_vol') {
+    const vol = Math.max(0, Math.min(100, Math.round(Number(body.vol) || 0)));
+    out = await sendPcRemoteCmd(`SET_VOL|${vol}`, 1500);
   }
   return { ok: !!(out && out.startsWith('OK')), caret };
 }
@@ -801,11 +864,13 @@ function ensureClipDaemon() {
     }
   });
   proc.on('error', () => {
-    if (clipDaemon === proc) clipDaemon = null;
+    if (clipDaemon !== proc) return;
+    clipDaemon = null;
     if (clipPendingWaiter) { const w = clipPendingWaiter; clipPendingWaiter = null; w(''); }
   });
   proc.on('exit', () => {
-    if (clipDaemon === proc) clipDaemon = null;
+    if (clipDaemon !== proc) return;
+    clipDaemon = null;
     if (clipPendingWaiter) { const w = clipPendingWaiter; clipPendingWaiter = null; w(''); }
   });
   clipDaemon = proc;
@@ -831,11 +896,13 @@ function ensureThumbDaemon() {
     }
   });
   proc.on('error', () => {
-    if (thumbDaemon === proc) thumbDaemon = null;
+    if (thumbDaemon !== proc) return;
+    thumbDaemon = null;
     if (thumbPendingWaiter) { const w = thumbPendingWaiter; thumbPendingWaiter = null; w(''); }
   });
   proc.on('exit', () => {
-    if (thumbDaemon === proc) thumbDaemon = null;
+    if (thumbDaemon !== proc) return;
+    thumbDaemon = null;
     if (thumbPendingWaiter) { const w = thumbPendingWaiter; thumbPendingWaiter = null; w(''); }
   });
   thumbDaemon = proc;
@@ -1342,7 +1409,7 @@ async function handleNewScreenshot(serial, dirPath, filename) {
   const baseDir = (dirPath || '/sdcard/Pictures/Screenshots').replace(/\/+$/, '');
   const remote = `${baseDir}/${filename}`;
   const local = path.join(DOWNLOAD_DIR, sanitizeWinName(filename));
-  const ok = await fastPullFile(serial, remote, local);
+  const ok = serial ? await fastPullFile(serial, remote, local) : await conn.companionDownloadToFile(remote, local);
   if (ok && fs.existsSync(local)) {
     const buf = await fsp.readFile(local).catch(() => null);
     if (!buf || isRecentShot(null, buf)) return;
@@ -1366,6 +1433,8 @@ ensureThumbDaemon();
 
 // INSTANT kernel-level inotifyd watcher (<0.2s latency, 0% CPU polling!)
 let lastWatcherCheckAt = 0;
+let lastWatcherFailAt = 0;
+let watcherBackoffMs = 3000;
 async function ensureScreenshotWatcher() {
   if (!autoSyncScreenshots) {
     if (inotifyProc) { try { inotifyProc.kill(); } catch (_) {} inotifyProc = null; }
@@ -1374,6 +1443,7 @@ async function ensureScreenshotWatcher() {
   const now = Date.now();
   // When Wi-Fi Companion is active, skip spawning adb.exe every 3s (only check every 15s)
   if (conn.isCompanionAlive() && (now - lastWatcherCheckAt < 15000)) return;
+  if (now - lastWatcherFailAt < watcherBackoffMs) return;
   lastWatcherCheckAt = now;
 
   const serial = await getActiveSerial();
@@ -1410,8 +1480,21 @@ async function ensureScreenshotWatcher() {
       }
     }
   });
-  proc.on('error', () => { if (inotifyProc === proc) inotifyProc = null; });
-  proc.on('exit', () => { if (inotifyProc === proc) inotifyProc = null; });
+  const procStartedAt = Date.now();
+  proc.on('error', () => {
+    if (inotifyProc === proc) inotifyProc = null;
+    lastWatcherFailAt = Date.now();
+    watcherBackoffMs = Math.min(60000, watcherBackoffMs * 2);
+  });
+  proc.on('exit', () => {
+    if (inotifyProc === proc) inotifyProc = null;
+    if (Date.now() - procStartedAt < 4000) {
+      lastWatcherFailAt = Date.now();
+      watcherBackoffMs = Math.min(60000, watcherBackoffMs * 2);
+    } else {
+      watcherBackoffMs = 3000;
+    }
+  });
 }
 
 // Companion Fallback Screenshot Watcher (guaranteed delivery even if OEM freezes Android FileObserver!)
@@ -1697,7 +1780,7 @@ async function bulkSyncDirThumbs(serial, dir, items) {
       await ensureVideoMap(serial);
       const missingVids = new Map();
       for (const it of vidItems) {
-        const cacheKey = 'vth_' + Buffer.from(it.name).toString('base64url');
+        const cacheKey = 'vth_' + Buffer.from(it.path || it.name).toString('base64url');
         const diskPath = path.join(CACHE_DIR, cacheKey + '.jpg');
         if (thumbMemCache.has(cacheKey) || fs.existsSync(diskPath)) {
           if (!thumbMemCache.has(cacheKey)) readCachedThumb(cacheKey, diskPath);
@@ -2139,7 +2222,11 @@ function findFfmpegForPcStream() {
   global.__cachedPcFfmpegInfo = fallbackInfo;
   return fallbackInfo;
 }
-setTimeout(() => { try { findFfmpegForPcStream(); } catch (_) {} }, 500);
+setTimeout(() => {
+  try {
+    setImmediate(() => { try { findFfmpegForPcStream(); } catch (_) {} });
+  } catch (_) {}
+}, 1500);
 
 const server = http.createServer((req, res) => {
   handleHttpRequest(req, res).catch((err) => {
@@ -2164,7 +2251,7 @@ async function handleHttpRequest(req, res) {
     res.end('Forbidden');
     return;
   }
-  if (isLocalRequest(req) && !isAllowedOrigin(req)) {
+  if (isLocalRequest(req) && (!isAllowedOrigin(req) || !isAllowedHost(req))) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('Forbidden Origin');
     return;
@@ -2261,7 +2348,7 @@ async function handleHttpRequest(req, res) {
 
   if (p === '/api/qr-info') {
     const pcIp = getPcLanIp();
-    const local = isLocalRequest(req);
+    const local = isLocalRequest(req) && isAllowedHost(req) && isAllowedOrigin(req);
     const verInfo = getVersionInfo();
     let apkVer = 2;
     let remoteApkUrl = 'https://github.com/hmaki1993/TalqaPhone/releases/latest/download/TalqaPhone.apk';
@@ -2641,16 +2728,12 @@ async function handleHttpRequest(req, res) {
 
     const isSkippedPcEntry = (name) => !name || name === '$RECYCLE.BIN' || name === 'System Volume Information' || name === 'pagefile.sys' || name === 'hiberfil.sys' || name === 'swapfile.sys';
 
-    const safeCountDir = (dirPath) => {
+    const safeCountDirAsync = async (dirPath) => {
       try {
-        const names = fs.readdirSync(dirPath);
+        const names = await fsp.readdir(dirPath);
         let cnt = 0;
         for (const nm of names) {
-          if (isSkippedPcEntry(nm)) continue;
-          try {
-            fs.statSync(path.join(dirPath, nm));
-            cnt++;
-          } catch (_) {}
+          if (!isSkippedPcEntry(nm)) cnt++;
         }
         return cnt;
       } catch (_) { return -1; }
@@ -2680,7 +2763,7 @@ async function handleHttpRequest(req, res) {
       const quick = [];
       for (const q of quickDefs) {
         if (fs.existsSync(q.path)) {
-          quick.push({ id: q.id, name: q.name, icon: q.icon, path: q.path, count: safeCountDir(q.path) });
+          quick.push({ id: q.id, name: q.name, icon: q.icon, path: q.path, count: await safeCountDirAsync(q.path) });
         }
       }
       const drives = [];
@@ -2719,6 +2802,7 @@ async function handleHttpRequest(req, res) {
         const items = [];
         const maxItems = 600;
         let idx = 0;
+        const dirToCount = [];
         for (const ent of raw) {
           if (idx >= maxItems) break;
           const name = ent.name;
@@ -2728,20 +2812,28 @@ async function handleHttpRequest(req, res) {
           try { st = await fsp.stat(full); } catch (_) { continue; }
           const isDir = st.isDirectory();
           const ext = isDir ? '' : path.extname(name).toLowerCase();
-          let itemCount = -1;
-          if (isDir && idx < 300) {
-            itemCount = safeCountDir(full);
-          }
-          items.push({
+          const item = {
             name,
             path: full,
             isDir,
             size: isDir ? 0 : (st.size || 0),
             mtime: Math.round(st.mtimeMs || 0),
             ext,
-            itemCount
-          });
+            itemCount: -1
+          };
+          if (isDir && idx < 300) dirToCount.push(item);
+          items.push(item);
           idx++;
+        }
+        if (dirToCount.length > 0) {
+          let cIdx = 0;
+          const countWorkers = Array.from({ length: Math.min(12, dirToCount.length) }, async () => {
+            while (cIdx < dirToCount.length) {
+              const it = dirToCount[cIdx++];
+              it.itemCount = await safeCountDirAsync(it.path);
+            }
+          });
+          await Promise.all(countWorkers);
         }
         items.sort((a, b) => {
           if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
@@ -2788,7 +2880,7 @@ async function handleHttpRequest(req, res) {
           return json(res, { ok: false, error: 'Image too large for direct thumb' }, 413);
         }
         const mime = getMimeForExt(ext);
-        const disp = `inline; filename="${encodeURIComponent(path.basename(resolved))}"`;
+        const disp = contentDispositionHeader(path.basename(resolved)).replace(/^attachment;/, 'inline;');
         const cacheHdr = p === '/api/pc-files/thumb' ? 'public, max-age=300' : 'no-store';
         if (req.method === 'HEAD') {
           res.writeHead(200, {
@@ -2870,13 +2962,16 @@ async function handleHttpRequest(req, res) {
         const stem = path.basename(rawName, ext);
         dest = path.join(resolvedDir, `${stem}_${Date.now()}${ext}`);
       }
+      let abortedUp = false;
       await new Promise((resolve, reject) => {
         const ws = fs.createWriteStream(dest);
+        req.on('aborted', () => { abortedUp = true; try { ws.destroy(); } catch (_) {} reject(new Error('Upload aborted')); });
+        req.on('close', () => { if (!req.complete && !abortedUp) { abortedUp = true; try { ws.destroy(); } catch (_) {} reject(new Error('Upload closed')); } });
         req.pipe(ws);
         ws.on('finish', resolve);
         ws.on('error', reject);
         req.on('error', reject);
-      });
+      }).catch((err) => { try { fs.unlinkSync(dest); } catch (_) {} throw err; });
       const st = await fsp.stat(dest).catch(() => null);
       return json(res, { ok: true, path: dest, name: path.basename(dest), size: st ? st.size : 0 });
     }
@@ -2887,7 +2982,7 @@ async function handleHttpRequest(req, res) {
       let targetDir = String(urlObj.searchParams.get('dir') || '').trim();
       if (!targetDir) targetDir = path.join(os.homedir(), 'Desktop', 'TalqaPhone');
       const offset = parseInt(urlObj.searchParams.get('offset') || '0', 10);
-      if (Number.isNaN(offset) || offset < 0) return json(res, { ok: false, error: 'Invalid offset' }, 400);
+      if (Number.isNaN(offset) || offset < 0 || offset > 16 * 1024 * 1024 * 1024) return json(res, { ok: false, error: 'Invalid offset' }, 400);
       const resolvedDir = path.resolve(targetDir);
       await fsp.mkdir(resolvedDir, { recursive: true });
       const partPath = path.join(resolvedDir, `.talqa_pc_up_${upId}.part`);
@@ -2968,8 +3063,7 @@ async function handleHttpRequest(req, res) {
       const target = String(body.path || '').trim();
       if (!target) return json(res, { ok: false, error: 'Missing path' }, 400);
       const resolved = path.resolve(target);
-      const lower = resolved.toLowerCase();
-      if (resolved.length <= 3 || lower === 'c:\\windows' || lower === 'c:\\users' || lower === 'c:\\program files') {
+      if (isProtectedPcDeletePath(resolved)) {
         return json(res, { ok: false, error: 'Protected system path' }, 403);
       }
       await fsp.rm(resolved, { recursive: true, force: true });
@@ -3071,19 +3165,33 @@ async function handleHttpRequest(req, res) {
         `  }`,
         `}`
       ].filter(Boolean).join('\n');
+      if ((global.__talqaWinIconActive || 0) >= 2) {
+        res.writeHead(429);
+        return res.end();
+      }
+      global.__talqaWinIconActive = (global.__talqaWinIconActive || 0) + 1;
       const enc = Buffer.from(psScript, 'utf16le').toString('base64');
       const b64 = await new Promise(resolve => {
         execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc],
           { timeout: 6000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
           (err, stdout) => resolve(err ? '' : String(stdout || '').trim()));
+      }).finally(() => {
+        global.__talqaWinIconActive = Math.max(0, (global.__talqaWinIconActive || 1) - 1);
       });
+      const setIconCache = (val) => {
+        if (pcWinIconCache.size >= 128) {
+          const oldest = pcWinIconCache.keys().next().value;
+          if (oldest !== undefined) pcWinIconCache.delete(oldest);
+        }
+        pcWinIconCache.set(key, val);
+      };
       const buf = b64 ? Buffer.from(b64, 'base64') : null;
       if (buf && buf.length > 32) {
-        pcWinIconCache.set(key, { buf, ts: Date.now() });
+        setIconCache({ buf, ts: Date.now() });
         res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600' });
         return res.end(buf);
       }
-      pcWinIconCache.set(key, { buf: null, ts: Date.now() });
+      setIconCache({ buf: null, ts: Date.now() });
       res.writeHead(404);
       return res.end();
     }
@@ -3166,7 +3274,7 @@ async function handleHttpRequest(req, res) {
       res.writeHead(401); res.end(); return;
     }
     try {
-      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const body = await readJsonBody(req);
       const txt = typeof body.text === 'string' ? body.text : '';
       if (txt && txt.length <= 65536) {
         lastSyncedClipText = txt;
@@ -3188,7 +3296,7 @@ async function handleHttpRequest(req, res) {
       res.writeHead(401); res.end(); return;
     }
     try {
-      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const body = await readJsonBody(req);
       const ev = body.event || 'posted';
       const n = body.notif || {};
       if (ev === 'removed' && n.key) {
@@ -3455,18 +3563,16 @@ async function handleHttpRequest(req, res) {
       } else {
         const parentDir = path.posix.dirname(remotePath) || '/sdcard/Movies';
         const uploadName = (dest === 'replace' && !isGif) ? path.posix.basename(remotePath) : outName;
-        const outBuf = await fsp.readFile(outTmp);
-        try { await fsp.unlink(outTmp); } catch (_) {}
         let upOk = false;
-        if (comp) {
-          const ur = await companionReq('POST', `/upload?dir=${encodeURIComponent(parentDir)}&name=${encodeURIComponent(uploadName)}`, outBuf, { 'Content-Type': 'application/octet-stream' }, 180000);
-          upOk = !!(ur && ur.ok);
-        } else if (serial) {
-          const tmpPush = path.join(CACHE_DIR, 'vp_push_' + Date.now() + outExt);
-          await fsp.writeFile(tmpPush, outBuf);
-          const pr = await runAdb(['-s', serial, 'push', tmpPush, `${parentDir}/${uploadName}`], 180000);
-          upOk = pr.ok;
-          try { await fsp.unlink(tmpPush); } catch (_) {}
+        try {
+          if (comp) {
+            upOk = await companionUploadFile(outTmp, parentDir, uploadName);
+          } else if (serial) {
+            const pr = await runAdb(['-s', serial, 'push', outTmp, `${parentDir}/${uploadName}`], 180000);
+            upOk = pr.ok;
+          }
+        } finally {
+          try { await fsp.unlink(outTmp); } catch (_) {}
         }
         if (!upOk) return json(res, { ok: false, error: 'تعذر رفع الفيديو المعدّل للموبايل' });
         const finalRemote = `${parentDir}/${uploadName}`;
@@ -3511,17 +3617,35 @@ async function handleHttpRequest(req, res) {
     if (!comp) return json(res, { ok: false, error: 'الموبايل غير متصل' }, 503);
     const fileName = `${label}.apk`;
     const dstPath = path.join(DOWNLOAD_DIR, fileName);
-    const dl = await companionReq('GET', `/app-apk?pkg=${encodeURIComponent(pkg)}`, null, {}, 180000);
-    if (!dl || !dl.ok || !dl.body || dl.body.length < 1024) {
+    const dlOk = await new Promise((resolve) => {
+      const partPath = dstPath + '.part';
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const handle = conn.openCompanionStream(`/app-apk?pkg=${encodeURIComponent(pkg)}`, {}, (phoneRes) => {
+        if (phoneRes.statusCode !== 200) { phoneRes.resume(); return done(false); }
+        const ws = fs.createWriteStream(partPath);
+        phoneRes.pipe(ws);
+        ws.on('finish', () => {
+          try {
+            if (fs.existsSync(dstPath)) fs.unlinkSync(dstPath);
+            fs.renameSync(partPath, dstPath);
+            done(true);
+          } catch (_) { done(false); }
+        });
+        ws.on('error', () => { try { fs.unlinkSync(partPath); } catch (_) {} done(false); });
+        phoneRes.on('error', () => { try { ws.destroy(); fs.unlinkSync(partPath); } catch (_) {} done(false); });
+      }, () => done(false));
+      setTimeout(() => { if (!settled) { try { handle.abort(); } catch (_) {} done(false); } }, 180000).unref();
+    });
+    if (!dlOk || !fs.existsSync(dstPath) || fs.statSync(dstPath).size < 1024) {
       return json(res, { ok: false, error: 'تعذر سحب ملف APK من الموبايل' }, 500);
     }
-    await fsp.writeFile(dstPath, dl.body);
     if (savePc) {
       return json(res, { ok: true, fileName, savedTo: dstPath, size: fs.statSync(dstPath).size });
     }
     res.writeHead(200, {
       'Content-Type': 'application/vnd.android.package-archive',
-      'Content-Disposition': `attachment; filename="${fileName}"`,
+      'Content-Disposition': contentDispositionHeader(fileName),
       'Content-Length': fs.statSync(dstPath).size
     });
     safeStreamFile(res, dstPath);
@@ -3772,9 +3896,15 @@ async function handleHttpRequest(req, res) {
   if (p === '/api/update/apply' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const downloadUrl = String(body.downloadUrl || '').trim();
-    const expectedRepo = getVersionInfo().repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const allowedRe = new RegExp(`^https:\\/\\/github\\.com\\/${expectedRepo}\\/releases\\/download\\/`, 'i');
-    if (!downloadUrl || !allowedRe.test(downloadUrl)) {
+    const expectedRepo = getVersionInfo().repo;
+    let urlValid = false;
+    try {
+      const u = new URL(downloadUrl);
+      urlValid = u.protocol === 'https:' && u.hostname.toLowerCase() === 'github.com'
+        && !u.pathname.includes('..')
+        && u.pathname.toLowerCase().startsWith(`/${expectedRepo.toLowerCase()}/releases/download/`);
+    } catch (_) {}
+    if (!urlValid) {
       return json(res, { ok: false, error: 'Invalid update URL' }, 400);
     }
     if (updateState.stage === 'downloading' || updateState.stage === 'extracting' || updateState.stage === 'installing') {
@@ -3807,7 +3937,7 @@ async function handleHttpRequest(req, res) {
         const escPs = s => s.replace(/'/g, "''");
         const psScript = [
           'Start-Sleep -Milliseconds 1000',
-          'Get-Process TalqaPhone,clip_img,pc_remote_agent,wpd_usb,mtp_bridge,cloudflared,adb -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue',
+          'Get-Process TalqaPhone,clip_img,pc_remote_agent,wpd_usb,mtp_bridge,wasapi_capture,scrcpy,cloudflared,adb -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue',
           'Start-Sleep -Milliseconds 800',
           `Copy-Item -Path '${escPs(tmpDir)}\\*' -Destination '${escPs(appDir)}' -Recurse -Force -ErrorAction SilentlyContinue`,
           'Start-Sleep -Milliseconds 300',
@@ -3902,14 +4032,14 @@ async function handleHttpRequest(req, res) {
   }
 
   if (p === '/api/autoshot' && req.method === 'POST') {
-    const body = JSON.parse((await readBody(req)).toString() || '{}');
+    const body = await readJsonBody(req);
     autoSyncScreenshots = !!body.enabled;
     json(res, { ok: true, autoSyncScreenshots });
     return;
   }
 
   if (p === '/api/connect' && req.method === 'POST') {
-    const body = JSON.parse((await readBody(req)).toString() || '{}');
+    const body = await readJsonBody(req);
     const mode = body.mode || 'wifi';
     let ip = (body.ip || '').trim();
     const opts = body.options || {};
@@ -4014,11 +4144,19 @@ async function handleHttpRequest(req, res) {
         if (!/^(connected to|already connected)/i.test((cr.out || '').trim())) {
           return json(res, { ok: false, error: 'تعذر فتح قناة الشاشة السحابية — حاول مرة أخرى' });
         }
-        // Brief wait if adbd reports offline during first RSA auth handshake
-        for (let w = 0; w < 10; w++) {
+        let bridgeDeviceReady = false;
+        for (let w = 0; w < 14; w++) {
           const checkDevs = (await runAdb(['devices'], 2000)).out;
-          if (checkDevs.includes(`${bridgeAddr}\tdevice`)) break;
+          if (checkDevs.includes(`${bridgeAddr}\tdevice`)) { bridgeDeviceReady = true; break; }
           await new Promise(r => setTimeout(r, 250));
+        }
+        if (!bridgeDeviceReady) {
+          return json(res, {
+            ok: false,
+            code: 'ADB_BRIDGE_OFFLINE',
+            fallbackCompanion: true,
+            error: 'تعذر إتمام مصادقة الشاشة السحابية — جاري التحويل التلقائي للبث المباشر'
+          });
         }
         targetSerial = bridgeAddr;
         usingRemoteBridge = true;
@@ -4026,7 +4164,18 @@ async function handleHttpRequest(req, res) {
     }
 
     if (body.launchMirror !== false) {
-      await new Promise(r => execFile('taskkill', ['/F', '/IM', 'scrcpy.exe'], { windowsHide: true }, () => r()));
+      if (!fs.existsSync(SCRCPY_EXE)) {
+        return json(res, {
+          ok: false,
+          code: 'SCRCPY_MISSING',
+          fallbackCompanion: true,
+          error: 'برنامج scrcpy غير موجود — جاري التحويل للبث المباشر'
+        });
+      }
+      if (global.__talqaLastScrcpyPid) {
+        await new Promise(r => execFile('taskkill', ['/F', '/PID', String(global.__talqaLastScrcpyPid)], { windowsHide: true }, () => r()));
+        global.__talqaLastScrcpyPid = 0;
+      }
       const scArgs = [
         '-s', targetSerial,
         '--window-title', usingRemoteBridge ? 'TalqaPhone Screen (Cloud)' : 'TalqaPhone Screen',
@@ -4048,11 +4197,11 @@ async function handleHttpRequest(req, res) {
         else scArgs.push('--max-size=1080', '--max-fps=60', '--video-bit-rate=6M');
       }
 
-      const wsProc = spawn('wscript.exe', ['//B', path.join(SCRCPY_DIR, 'scrcpy-noconsole.vbs'), ...scArgs], {
-        cwd: SCRCPY_DIR,
-        stdio: 'ignore',
-        windowsHide: true
-      });
+      const vbsLauncher = path.join(SCRCPY_DIR, 'scrcpy-noconsole.vbs');
+      const wsProc = fs.existsSync(vbsLauncher)
+        ? spawn('wscript.exe', ['//B', vbsLauncher, ...scArgs], { cwd: SCRCPY_DIR, stdio: 'ignore', windowsHide: true, detached: true })
+        : spawn(SCRCPY_EXE, scArgs, { cwd: SCRCPY_DIR, stdio: 'ignore', windowsHide: true, detached: true });
+      if (!fs.existsSync(vbsLauncher) && wsProc.pid) global.__talqaLastScrcpyPid = wsProc.pid;
       wsProc.on('error', () => {});
       wsProc.unref();
     }
@@ -4068,7 +4217,7 @@ async function handleHttpRequest(req, res) {
   }
 
   if (p === '/api/pair' && req.method === 'POST') {
-    const body = JSON.parse((await readBody(req)).toString() || '{}');
+    const body = await readJsonBody(req);
     const pairAddr = (body.pairAddr || '').trim();
     const code = (body.code || '').trim();
     const connAddr = (body.connAddr || '').trim();
@@ -5493,13 +5642,16 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
         });
         proxyReq.on('timeout', () => { try { proxyReq.destroy(); } catch (_) {} if (!res.headersSent) { res.writeHead(504); res.end(); } });
         proxyReq.on('error', () => {
-          if (!gotHdr && usedTunnel && !skipTunnel && companionState.phoneIp) {
+          if (!gotHdr && usedTunnel && !skipTunnel && companionState.phoneIp && companionState.phoneIp !== 'remote') {
             proxyStream(true);
             return;
           }
           if (!res.headersSent) { res.writeHead(502); res.end(); }
         });
-        req.on('close', () => { try { proxyReq.destroy(); } catch (_) {} });
+        req.on('close', () => {
+          try { proxyReq.destroy(); } catch (_) {}
+          if (cacheWs) { try { cacheWs.destroy(); } catch (_) {} try { fs.unlinkSync(cachePart); } catch (_) {} cacheWs = null; }
+        });
         proxyReq.end();
       };
       proxyStream(false);
@@ -5843,9 +5995,11 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
       const task = (async () => {
         try {
           const base = sanitizeWinName(path.posix.basename(rp));
-          const dst = path.join(stageDir, base);
-          if (fs.existsSync(dst) && fs.statSync(dst).size > 0) return dst;
           const b64 = Buffer.from(rp).toString('base64url');
+          const subDir = path.join(stageDir, b64.slice(-12));
+          try { fs.mkdirSync(subDir, { recursive: true }); } catch (_) {}
+          const dst = path.join(subDir, base);
+          if (fs.existsSync(dst) && fs.statSync(dst).size > 0) return dst;
           const cached = path.join(CACHE_DIR, b64 + path.extname(rp));
           if (fs.existsSync(cached) && fs.statSync(cached).size > 0) {
             try { fs.linkSync(cached, dst); } catch (_) { try { fs.copyFileSync(cached, dst); } catch (__) {} }
@@ -5986,6 +6140,8 @@ Write-Output (@{ ok = $true; lang = $usedLang; text = $outText } | ConvertTo-Jso
         const tmpFile = path.join(tmpDir, name);
         const streamedOk = await new Promise((resolve) => {
           const ws = fs.createWriteStream(tmpFile, { highWaterMark: 1024 * 1024 });
+          req.on('aborted', () => { try { ws.destroy(); } catch (_) {} resolve(false); });
+          req.on('close', () => { if (!req.complete) { try { ws.destroy(); } catch (_) {} resolve(false); } });
           req.pipe(ws);
           ws.on('finish', () => resolve(true));
           ws.on('error', () => resolve(false));
@@ -6389,11 +6545,12 @@ function sendWs(sock, opcode, buf) {
   try { sock.write(makeWsFrame(opcode, buf)); } catch (_) {}
 }
 
-function parseWsFrames(buf, onMessage) {
+function parseWsFrames(buf, onMessage, fragState) {
   let offset = 0;
   while (offset + 2 <= buf.length) {
     const b0 = buf[offset];
     const b1 = buf[offset + 1];
+    const fin = (b0 & 0x80) !== 0;
     const opcode = b0 & 0x0f;
     const masked = (b1 & 0x80) !== 0;
     let len = b1 & 0x7f;
@@ -6422,11 +6579,43 @@ function parseWsFrames(buf, onMessage) {
     } else {
       buf.copy(payload, 0, offset + hdrLen, offset + hdrLen + len);
     }
-    onMessage(opcode, payload);
+    if (opcode >= 0x8) {
+      onMessage(opcode, payload);
+    } else if (fragState) {
+      if (opcode !== 0x0) {
+        if (fin) {
+          fragState.opcode = 0;
+          fragState.chunks = [];
+          fragState.total = 0;
+          onMessage(opcode, payload);
+        } else {
+          fragState.opcode = opcode;
+          fragState.chunks = [payload];
+          fragState.total = payload.length;
+        }
+      } else if (fragState.opcode) {
+        fragState.total += payload.length;
+        if (fragState.total > 16 * 1024 * 1024) throw new Error('WS fragmented message too large');
+        fragState.chunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(fragState.chunks, fragState.total);
+          const op = fragState.opcode;
+          fragState.opcode = 0;
+          fragState.chunks = [];
+          fragState.total = 0;
+          onMessage(op, full);
+        }
+      }
+    } else {
+      onMessage(opcode, payload);
+    }
     offset += hdrLen + maskLen + len;
   }
   return buf.subarray(offset);
 }
+
+const activeStreamProcs = new Set();
+let activeScreenSessionId = 0;
 
 let activePcStreamKickFn = null;
 
@@ -6660,8 +6849,7 @@ server.on('upgrade', async (req, socket) => {
     return;
   }
   if (req.url && req.url.startsWith('/ws-pc-input')) {
-    const tok = req.headers['x-talqa-token'] || '';
-    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+    if (!isAuthorizedPcWs(req)) {
       try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       socket.destroy();
       return;
@@ -6690,6 +6878,9 @@ server.on('upgrade', async (req, socket) => {
             if (resObj && resObj.caret && !ws.destroyed && !ws._closed) {
               try { ws.write('{"event":"caret"}\n'); } catch (_) {}
             }
+            if (resObj && typeof resObj.vol === 'number' && !ws.destroyed && !ws._closed) {
+              try { ws.write(JSON.stringify({ event: 'vol', vol: resObj.vol, muted: !!resObj.muted }) + '\n'); } catch (_) {}
+            }
           }).catch(() => {});
         } catch (_) {}
       }
@@ -6701,8 +6892,7 @@ server.on('upgrade', async (req, socket) => {
     return;
   }
   if (req.url && req.url.startsWith('/ws-pc-audio')) {
-    const tok = req.headers['x-talqa-token'] || '';
-    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+    if (!isAuthorizedPcWs(req)) {
       try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       socket.destroy();
       return;
@@ -6726,8 +6916,7 @@ server.on('upgrade', async (req, socket) => {
   }
 
   if (req.url && req.url.startsWith('/ws-pc-agy')) {
-    const tok = req.headers['x-talqa-token'] || '';
-    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+    if (!isAuthorizedPcWs(req)) {
       try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       socket.destroy();
       return;
@@ -6839,8 +7028,7 @@ server.on('upgrade', async (req, socket) => {
   }
 
   if (req.url && req.url.startsWith('/ws-pc-remote')) {
-    const tok = req.headers['x-talqa-token'] || '';
-    if (!isLocalRequest(req) && !safeTokenEqual(tok, companionState.token)) {
+    if (!isAuthorizedPcWs(req)) {
       try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       socket.destroy();
       return;
@@ -6881,6 +7069,9 @@ server.on('upgrade', async (req, socket) => {
     let h264Failed = false;
     let h264WaitingIdr = true;
     let lastKfRestartAt = 0;
+    let lastIdrAt = 0;
+    let sessionNoNvenc = false;
+    let midSessionRestarts = 0;
 
     const stopH264Proc = () => {
       ffGen++;
@@ -6889,6 +7080,7 @@ server.on('upgrade', async (req, socket) => {
       if (ffProc) {
         const p = ffProc;
         ffProc = null;
+        activeStreamProcs.delete(p);
         try { p.stdout && p.stdout.removeAllListeners(); } catch (_) {}
         try { p.stderr && p.stderr.removeAllListeners(); } catch (_) {}
         try { p.removeAllListeners(); } catch (_) {}
@@ -6912,7 +7104,8 @@ server.on('upgrade', async (req, socket) => {
         schedulePush(0);
       }
     };
-    activePcStreamKickFn = () => kickPusher(false);
+    const myKickFn = () => kickPusher(false);
+    activePcStreamKickFn = myKickFn;
 
     const startH264Stream = async (cfg) => {
       const ffInfo = findFfmpegForPcStream();
@@ -6924,18 +7117,12 @@ server.on('upgrade', async (req, socket) => {
         return;
       }
 
+      const canNvenc = ffInfo.hasNvenc && !sessionNoNvenc;
       const rawFps = Math.max(24, Math.min(120, parseInt(cfg.fps, 10) || 120));
-      const fps = (!ffInfo.hasNvenc && rawFps > 40) ? 40 : rawFps;
       const cq = Math.max(18, Math.min(34, parseInt(cfg.cq, 10) || 22));
       const maxKbps = Math.max(600, Math.min(12000, parseInt(cfg.maxKbps, 10) || 8500));
-      const gop = Math.max(30, Math.min(90, parseInt(cfg.gop, 10) || Math.min(60, fps)));
+      const gop = Math.max(24, Math.min(60, parseInt(cfg.gop, 10) || Math.min(60, rawFps)));
       const reqW = parseInt(cfg.w, 10) || 0;
-      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${reqW}`;
-      if (ffProc && ffKey === nextKey) return;
-
-      stopH264Proc();
-      clearTimeout(pushTimer);
-      const myGen = ++ffGen;
 
       let sw = 1440, sh = 900;
       try {
@@ -6950,24 +7137,34 @@ server.on('upgrade', async (req, socket) => {
           }
         }
       } catch (_) {}
+      if (closed || !streamCfg.active || !useH264) return;
+
+      const isSwFast = (!canNvenc && sw > 1280 && maxKbps < 7000);
+      const useScale = (maxKbps <= 1500 && reqW >= 720 && reqW < Math.round(sw * 0.85)) || isSwFast;
+      const targetScaleW = (maxKbps <= 1500 && reqW >= 720) ? reqW : 1280;
+      const outW = useScale ? (Math.min(sw, targetScaleW) & ~1) : sw;
+      const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
+      const fps = (!canNvenc && outW > 1280 && rawFps > 45) ? 45 : rawFps;
+      const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}`;
+      if (ffProc && ffKey === nextKey) return;
+
+      stopH264Proc();
+      clearTimeout(pushTimer);
+      const myGen = ++ffGen;
       if (closed || !streamCfg.active || !useH264 || myGen !== ffGen) return;
 
-      const useScale = (maxKbps <= 1200 && reqW >= 720 && reqW < Math.round(sw * 0.85));
-      const outW = useScale ? (reqW & ~1) : sw;
-      const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
-
       const isLowBw = (maxKbps <= 3000);
-      const effMaxKbps = isLowBw ? Math.max(maxKbps, 2600) : maxKbps;
-      const effCq = isLowBw ? Math.min(cq, 22) : cq;
-      const effGop = isLowBw ? Math.min(Math.max(gop, 90), 150) : gop;
-      const useVfrDda = isLowBw && ffInfo.hasDdaDup;
+      const effMaxKbps = isLowBw ? Math.max(maxKbps, 2200) : maxKbps;
+      const effCq = isLowBw ? Math.min(cq, 21) : cq;
+      const effGop = isLowBw ? Math.min(Math.max(gop, 36), 60) : gop;
+      const useVfrDda = false;
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=${isLowBw ? 0 : 1}`
+        ? `ddagrab=framerate=${fps}:draw_mouse=1:dup_frames=1`
         : `ddagrab=framerate=${fps}:draw_mouse=1`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=fast_bilinear` : '';
 
       let args;
-      if (ffInfo.hasDda && ffInfo.hasNvenc) {
+      if (ffInfo.hasDda && canNvenc) {
         const bufKbps = isLowBw ? Math.max(1200, Math.round(effMaxKbps * 0.75)) : Math.max(1200, Math.round(effMaxKbps / 2));
         const prof = isLowBw ? 'high' : 'baseline';
         const nvPreset = isLowBw ? 'p2' : 'p1';
@@ -6975,6 +7172,7 @@ server.on('upgrade', async (req, socket) => {
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
+          ...(outW < sw ? ['-vf', `hwdownload,format=bgra${scaleFilter},format=nv12`] : []),
           ...(isLowBw ? ['-fps_mode', 'vfr'] : []),
           '-c:v', 'h264_nvenc', '-profile:v', prof, '-preset', nvPreset, '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '2', '-dpb_size', '1', '-rc-lookahead', '0',
@@ -6987,30 +7185,30 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(320, Math.round(maxKbps / 4));
+        const bufKbps = Math.max(800, Math.round(maxKbps / 2));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1',
-          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
+          '-crf', String(effCq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
-        const bufKbps = (maxKbps <= 3000) ? Math.max(220, Math.round(maxKbps / 6)) : Math.max(320, Math.round(maxKbps / 4));
+        const bufKbps = Math.max(800, Math.round(maxKbps / 2));
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=fast_bilinear,` : ''}format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1',
-          '-crf', String(cq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
+          '-crf', String(effCq), '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
@@ -7040,9 +7238,7 @@ server.on('upgrade', async (req, socket) => {
 
       ffKey = nextKey;
       h264WaitingIdr = true;
-      const pktW = (ffInfo.hasDda && ffInfo.hasNvenc) ? sw : outW;
-      const pktH = (ffInfo.hasDda && ffInfo.hasNvenc) ? sh : outH;
-      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: pktW, h: pktH, fps } }), 'utf8'));
+      sendPacket(0x01, Buffer.from(JSON.stringify({ video: { codec: 'h264', w: outW, h: outH, fps } }), 'utf8'));
 
       const proc = spawn(ffInfo.exe, args, {
         cwd: ffInfo.cwd,
@@ -7050,6 +7246,7 @@ server.on('upgrade', async (req, socket) => {
         stdio: ['ignore', 'pipe', 'pipe']
       });
       ffProc = proc;
+      activeStreamProcs.add(proc);
 
       let acc = Buffer.alloc(0);
       let flvHeaderSkipped = false;
@@ -7135,7 +7332,14 @@ server.on('upgrade', async (req, socket) => {
           if (!slices.length) continue;
           if (isIdr) {
             gotFirstFrame = true;
+            lastIdrAt = Date.now();
+            midSessionRestarts = 0;
             h264WaitingIdr = false;
+            const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
+            if (qBytes > 384 * 1024) {
+              h264WaitingIdr = true;
+              continue;
+            }
             const parts = [Buffer.from([0x03])];
             if (cachedSps) parts.push(cachedSps);
             if (cachedPps) parts.push(cachedPps);
@@ -7143,7 +7347,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 3000) ? 256 * 1024 : 768 * 1024;
+            const maxQ = (maxKbps && maxKbps <= 3000) ? 80 * 1024 : 140 * 1024;
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
@@ -7158,23 +7362,43 @@ server.on('upgrade', async (req, socket) => {
       proc.stdout.on('data', (chunk) => {
         if (closed || myGen !== ffGen) return;
         acc = acc.length === 0 ? chunk : Buffer.concat([acc, chunk]);
+        if (acc.length > 6 * 1024 * 1024) {
+          acc = Buffer.alloc(0);
+          h264WaitingIdr = true;
+          return;
+        }
         drainFlv();
       });
 
       proc.stderr.on('data', () => {});
 
       const onProcGone = () => {
+        activeStreamProcs.delete(proc);
         if (ffProc === proc) {
           ffProc = null;
           ffKey = '';
         }
-        if (!closed && myGen === ffGen && streamCfg.active && useH264 && !gotFirstFrame) {
-          if (ffInfo.hasNvenc && (ffInfo.hasX264 || ffInfo.hasMf)) {
-            ffInfo.hasNvenc = false;
+        if (closed || myGen !== ffGen || !streamCfg.active || !useH264) return;
+        if (!gotFirstFrame) {
+          if (canNvenc && (ffInfo.hasX264 || ffInfo.hasMf)) {
+            sessionNoNvenc = true;
             ffKey = '';
             startH264Stream(cfg);
             return;
           }
+          h264Failed = true;
+          useH264 = false;
+          sendPacket(0x01, Buffer.from('{"video":{"codec":"jpeg"}}', 'utf8'));
+          kickPusher(true);
+        } else if (midSessionRestarts < 6) {
+          midSessionRestarts++;
+          ffKey = '';
+          setTimeout(() => {
+            if (!closed && myGen === ffGen && streamCfg.active && useH264) {
+              startH264Stream(streamCfg);
+            }
+          }, 220);
+        } else {
           h264Failed = true;
           useH264 = false;
           sendPacket(0x01, Buffer.from('{"video":{"codec":"jpeg"}}', 'utf8'));
@@ -7280,7 +7504,7 @@ server.on('upgrade', async (req, socket) => {
           if (obj.type === 'keyframe') {
             if (streamCfg.active && useH264 && !h264Failed) {
               const nowKf = Date.now();
-              if (nowKf - lastKfRestartAt >= 4000) {
+              if ((!ffProc || (nowKf - lastIdrAt >= 2500)) && (nowKf - lastKfRestartAt >= 4000)) {
                 lastKfRestartAt = nowKf;
                 ffKey = '';
                 startH264Stream(streamCfg);
@@ -7337,6 +7561,7 @@ server.on('upgrade', async (req, socket) => {
       closed = true;
       streamCfg.active = false;
       useH264 = false;
+      if (activePcStreamKickFn === myKickFn) activePcStreamKickFn = null;
       stopH264Proc();
       clearTimeout(pushTimer);
     };
@@ -7349,13 +7574,14 @@ server.on('upgrade', async (req, socket) => {
     socket.destroy();
     return;
   }
-  if (!isLocalRequest(req) || !isAllowedOrigin(req)) {
+  if (!isLocalRequest(req) || !isAllowedHost(req) || !isAllowedOrigin(req)) {
     try { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); } catch (_) {}
     socket.destroy();
     return;
   }
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
+  const myScreenSessionId = ++activeScreenSessionId;
 
   const accept = crypto
     .createHash('sha1')
@@ -7405,13 +7631,16 @@ server.on('upgrade', async (req, socket) => {
     let closed = false;
     let streamHandle = null;
     let inputQueue = Promise.resolve();
+    let dropUntilKey = false;
 
     const cleanupCompanion = () => {
       if (closed) return;
       closed = true;
       try { if (streamHandle) streamHandle.abort(); } catch (_) {}
       streamHandle = null;
-      conn.companionJson('POST', '/screen-stop', {}, 2500).catch(() => {});
+      if (myScreenSessionId === activeScreenSessionId) {
+        conn.companionJson('POST', '/screen-stop', {}, 2500).catch(() => {});
+      }
     };
 
     const queueInput = (cmd) => {
@@ -7422,11 +7651,12 @@ server.on('upgrade', async (req, socket) => {
     };
 
     let wsAcc = Buffer.alloc(0);
+    const wsFragA = { opcode: 0, chunks: [], total: 0 };
     socket.on('data', (chunk) => {
       try {
         wsAcc = parseWsFrames(Buffer.concat([wsAcc, chunk]), (opcode, payload) => {
           if (opcode === 0x8) { cleanupCompanion(); socket.end(); return; }
-          if (opcode === 0x9) { sendWs(socket, 0xA, Buffer.alloc(0)); return; }
+          if (opcode === 0x9) { sendWs(socket, 0xA, payload); return; }
           if (opcode === 0x1) {
             try {
               const cmd = JSON.parse(payload.toString('utf8'));
@@ -7435,7 +7665,7 @@ server.on('upgrade', async (req, socket) => {
               }
             } catch (_) {}
           }
-        });
+        }, wsFragA);
       } catch (_) {
         cleanupCompanion();
         try { socket.destroy(); } catch (__) {}
@@ -7479,12 +7709,21 @@ server.on('upgrade', async (req, socket) => {
           while (fBuf.length >= 5) {
             const flag = fBuf[0];
             const len = fBuf.readUInt32BE(1);
-            if (len > 12 * 1024 * 1024) { fBuf = Buffer.alloc(0); break; }
+            if (len > 12 * 1024 * 1024) {
+              cleanupCompanion();
+              try { socket.end(); } catch (_) {}
+              return;
+            }
             if (fBuf.length < 5 + len) break;
             const payload = fBuf.subarray(5, 5 + len);
             fBuf = fBuf.subarray(5 + len);
 
             if (flag === 0 || flag === 1 || flag === 2) {
+              if (flag === 0 && (dropUntilKey || (socket.writableLength || 0) > 256 * 1024)) {
+                dropUntilKey = true;
+                continue;
+              }
+              if (flag === 1) dropUntilKey = false;
               const out = Buffer.allocUnsafe(1 + len);
               out[0] = flag;
               payload.copy(out, 1);
@@ -7532,9 +7771,16 @@ server.on('upgrade', async (req, socket) => {
   }
 
   // ===== ENGINE B: LOCAL ADB SCRCPY-SERVER (ZERO PROMPT, 120 FPS, ULTRA BITRATE ON HOME WI-FI / USB) =====
+  if (!fs.existsSync(SCRCPY_SERVER)) {
+    sendWs(socket, 0x1, Buffer.from(JSON.stringify({ type: 'error', msg: 'ملف scrcpy-server غير موجود على الجهاز' })));
+    socket.end();
+    return;
+  }
   let screenW = 720, screenH = 1576;
   const wm = await runAdb(['-s', serial, 'shell', 'wm size'], 4000);
-  const m = wm.out.match(/(\d+)x(\d+)/);
+  const ovM = wm.out.match(/Override size:\s*(\d+)x(\d+)/i);
+  const phM = wm.out.match(/Physical size:\s*(\d+)x(\d+)/i);
+  const m = ovM || phM || wm.out.match(/(\d+)x(\d+)/);
   if (m) { screenW = parseInt(m[1], 10); screenH = parseInt(m[2], 10); }
   sendWs(socket, 0x1, Buffer.from(JSON.stringify({
     type: 'info',
@@ -7555,9 +7801,14 @@ server.on('upgrade', async (req, socket) => {
   const scid = ((0x10000000 + (global._wsScreenSeq * 7919)) >>> 0).toString(16).padStart(8, '0').slice(-8);
   await runAdb(['-s', serial, 'shell', 'pkill -f scrcpy.Server || true'], 3000);
   await runAdb(['-s', serial, 'shell', 'rm -f /data/local/tmp/scrcpy-server.jar'], 3000);
-  await runAdb(['-s', serial, 'push', SCRCPY_SERVER, '/data/local/tmp/scrcpy-server.jar'], 8000);
+  const pushRes = await runAdb(['-s', serial, 'push', SCRCPY_SERVER, '/data/local/tmp/scrcpy-server.jar'], 8000);
   await runAdb(['-s', serial, 'shell', 'chmod 444 /data/local/tmp/scrcpy-server.jar'], 3000);
-  await runAdb(['-s', serial, 'forward', `tcp:${fwdPort}`, `localabstract:scrcpy_${scid}`], 4000);
+  const fwdRes = await runAdb(['-s', serial, 'forward', `tcp:${fwdPort}`, `localabstract:scrcpy_${scid}`], 4000);
+  if (!pushRes.ok || !fwdRes.ok) {
+    sendWs(socket, 0x1, Buffer.from(JSON.stringify({ type: 'error', msg: 'تعذر تجهيز قناة ADB للشاشة' })));
+    socket.end();
+    return;
+  }
 
   const scArgs = [
     '-s', serial, 'shell',
@@ -7570,13 +7821,20 @@ server.on('upgrade', async (req, socket) => {
   if (adbMaxSize > 0) scArgs.push(`max_size=${adbMaxSize}`);
 
   const serverProc = spawn(ADB_EXE, scArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  activeStreamProcs.add(serverProc);
   serverProc.stdout.resume();
-  serverProc.stderr.resume();
+  let scErr = '';
+  serverProc.stderr.on('data', (d) => { if (scErr.length < 1024) scErr += d.toString('utf8'); });
   serverProc.on('error', () => {});
 
   let videoSock = null;
   let ctrlSock = null;
   let closed = false;
+  let dropUntilKey = false;
+  let initTimer = null;
+  let retryTimer = null;
+  let ctrlTimer = null;
+  let clipSeq = 1;
 
   const sendTouch = (action, x, y) => {
     if (!ctrlSock || ctrlSock.destroyed || !ctrlSock.writable) return;
@@ -7628,12 +7886,26 @@ server.on('upgrade', async (req, socket) => {
 
   const sendTextMsg = (text) => {
     if (!ctrlSock || ctrlSock.destroyed || !ctrlSock.writable || !text) return;
-    const utf8 = Buffer.from(String(text), 'utf8');
-    const b = Buffer.alloc(5 + utf8.length);
-    b.writeUInt8(1, 0);            // type = INJECT_TEXT
-    b.writeUInt32BE(utf8.length, 1);
-    utf8.copy(b, 5);
-    try { ctrlSock.write(b); } catch (_) {}
+    const str = String(text);
+    if (/^[\x20-\x7E]+$/.test(str)) {
+      const utf8 = Buffer.from(str, 'utf8');
+      const b = Buffer.alloc(5 + utf8.length);
+      b.writeUInt8(1, 0);            // type = INJECT_TEXT (ASCII)
+      b.writeUInt32BE(utf8.length, 1);
+      utf8.copy(b, 5);
+      try { ctrlSock.write(b); } catch (_) {}
+    } else {
+      // scrcpy 2.0-3.x SET_CLIPBOARD (type 9) with paste=1 -> instant Arabic / Unicode / Emoji typing!
+      const utf8 = Buffer.from(str, 'utf8');
+      const b = Buffer.alloc(14 + utf8.length);
+      b.writeUInt8(9, 0);            // type = SC_CONTROL_MSG_TYPE_SET_CLIPBOARD
+      b.writeUInt32BE(0, 1);         // sequence hi
+      b.writeUInt32BE(clipSeq++, 5); // sequence lo
+      b.writeUInt8(1, 9);            // paste = true
+      b.writeUInt32BE(utf8.length, 10);
+      utf8.copy(b, 14);
+      try { ctrlSock.write(b); } catch (_) {}
+    }
   };
 
   const sendDisplayPower = (on) => {
@@ -7645,19 +7917,38 @@ server.on('upgrade', async (req, socket) => {
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    clearTimeout(initTimer);
+    clearTimeout(retryTimer);
+    clearTimeout(ctrlTimer);
+    activeStreamProcs.delete(serverProc);
     try { if (videoSock) videoSock.destroy(); } catch (_) {}
     try { if (ctrlSock) ctrlSock.destroy(); } catch (_) {}
     try { serverProc.kill(); } catch (_) {}
-    runAdb(['-s', serial, 'shell', 'pkill -f scrcpy.Server || true'], 2000);
+    if (myScreenSessionId === activeScreenSessionId) {
+      runAdb(['-s', serial, 'shell', 'pkill -f scrcpy.Server || true'], 2000);
+    }
     runAdb(['-s', serial, 'forward', '--remove', `tcp:${fwdPort}`], 2000);
   };
 
+  serverProc.on('exit', () => {
+    activeStreamProcs.delete(serverProc);
+    if (!closed) {
+      sendWs(socket, 0x1, Buffer.from(JSON.stringify({
+        type: 'error',
+        msg: scErr.trim() ? ('توقف بث ADB: ' + scErr.trim().slice(0, 120)) : 'توقف خادم الشاشة على الموبايل'
+      })));
+      cleanup();
+      try { socket.end(); } catch (_) {}
+    }
+  });
+
   let wsAcc = Buffer.alloc(0);
+  const wsFragB = { opcode: 0, chunks: [], total: 0 };
   socket.on('data', (chunk) => {
     try {
       wsAcc = parseWsFrames(Buffer.concat([wsAcc, chunk]), (opcode, payload) => {
         if (opcode === 0x8) { cleanup(); socket.end(); return; }
-        if (opcode === 0x9) { sendWs(socket, 0xA, Buffer.alloc(0)); return; }
+        if (opcode === 0x9) { sendWs(socket, 0xA, payload); return; }
         if (opcode === 0x1) {
           try {
             const cmd = JSON.parse(payload.toString());
@@ -7666,9 +7957,14 @@ server.on('upgrade', async (req, socket) => {
             else if (cmd.type === 'key') sendKeyEvent(parseInt(cmd.code, 10));
             else if (cmd.type === 'text') sendTextMsg(cmd.text);
             else if (cmd.type === 'power') sendDisplayPower(!!cmd.on);
+            else if (cmd.type === 'resize') {
+              const nw = parseInt(cmd.w, 10);
+              const nh = parseInt(cmd.h, 10);
+              if (nw >= 200 && nh >= 200) { screenW = nw; screenH = nh; }
+            }
           } catch (_) {}
         }
-      });
+      }, wsFragB);
     } catch (_) {
       cleanup();
       try { socket.destroy(); } catch (_) {}
@@ -7678,7 +7974,6 @@ server.on('upgrade', async (req, socket) => {
   socket.on('close', cleanup);
   socket.on('error', cleanup);
 
-  let retryTimer = null;
   const connectSockets = (attempt = 0) => {
     if (closed) return;
     const v = net.connect(fwdPort, '127.0.0.1');
@@ -7687,14 +7982,23 @@ server.on('upgrade', async (req, socket) => {
     let retried = false;
     let frameBuf = Buffer.alloc(0);
     const scheduleRetry = () => {
-      if (closed || gotData || retried || attempt >= 15) return;
+      if (closed || gotData || retried) return;
       retried = true;
+      clearTimeout(ctrlTimer);
+      if (attempt >= 15) {
+        sendWs(socket, 0x1, Buffer.from(JSON.stringify({ type: 'error', msg: 'تعذر الاتصال ببث شاشة الموبايل' })));
+        cleanup();
+        try { socket.end(); } catch (_) {}
+        return;
+      }
       retryTimer = setTimeout(() => connectSockets(attempt + 1), 200);
     };
 
     v.on('connect', () => {
-      setTimeout(() => {
-        if (closed) return;
+      clearTimeout(ctrlTimer);
+      ctrlTimer = setTimeout(() => {
+        if (closed || retried || videoSock !== v || v.destroyed) return;
+        if (ctrlSock) { try { ctrlSock.destroy(); } catch (_) {} ctrlSock = null; }
         const c = net.connect(fwdPort, '127.0.0.1');
         c.setNoDelay(true);
         c.on('error', () => {});
@@ -7702,24 +8006,33 @@ server.on('upgrade', async (req, socket) => {
           sendKeyEvent(224);
         });
         ctrlSock = c;
-      }, 120);
+      }, 140);
     });
 
     v.on('data', (chunk) => {
       gotData = true;
-      frameBuf = Buffer.concat([frameBuf, chunk]);
+      frameBuf = frameBuf.length ? Buffer.concat([frameBuf, chunk]) : chunk;
       while (frameBuf.length >= 12) {
         const hi = frameBuf.readUInt32BE(0);
         const len = frameBuf.readUInt32BE(8);
-        if (len > 10 * 1024 * 1024) { frameBuf = Buffer.alloc(0); break; }
+        if (len > 10 * 1024 * 1024) {
+          cleanup();
+          try { socket.end(); } catch (_) {}
+          return;
+        }
         if (frameBuf.length < 12 + len) break;
         const isCfg = (hi & 0x80000000) !== 0;
         const isKey = (hi & 0x40000000) !== 0;
         const flag = isCfg ? 2 : (isKey ? 1 : 0);
-        const out = Buffer.allocUnsafe(1 + len);
-        out[0] = flag;
-        frameBuf.copy(out, 1, 12, 12 + len);
-        sendWs(socket, 0x2, out);
+        if (flag === 0 && (dropUntilKey || (socket.writableLength || 0) > 256 * 1024)) {
+          dropUntilKey = true;
+        } else {
+          if (flag === 1) dropUntilKey = false;
+          const out = Buffer.allocUnsafe(1 + len);
+          out[0] = flag;
+          frameBuf.copy(out, 1, 12, 12 + len);
+          sendWs(socket, 0x2, out);
+        }
         frameBuf = frameBuf.subarray(12 + len);
       }
     });
@@ -7729,7 +8042,7 @@ server.on('upgrade', async (req, socket) => {
     videoSock = v;
   };
 
-  setTimeout(() => connectSockets(0), 250);
+  initTimer = setTimeout(() => connectSockets(0), 250);
  } catch (_) { try { socket.destroy(); } catch (__) {} }
 });
 
@@ -7795,6 +8108,10 @@ async function armPhoneAdbTcp5555Silently(localSerial) {
 }
 
 function cleanupDaemons() {
+  for (const p of activeStreamProcs) {
+    try { if (p && !p.killed) p.kill('SIGKILL'); } catch (_) {}
+  }
+  activeStreamProcs.clear();
   try { if (remoteAdbBridgeServer) remoteAdbBridgeServer.close(); } catch (_) {}
   for (const s of remoteAdbBridgeSockets) { try { s.destroy(); } catch (_) {} }
   remoteAdbBridgeSockets.clear();

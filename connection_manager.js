@@ -41,6 +41,33 @@ function createConnectionManager(opts) {
     try { fs.writeFileSync(companionFile, JSON.stringify(companionState, null, 2)); } catch (_) {}
   }
 
+  function safeTokenEqual(a, b) {
+    const sa = String(a || '');
+    const sb = String(b || '');
+    if (!sa || !sb) return false;
+    const ha = crypto.createHash('sha256').update(sa, 'utf8').digest();
+    const hb = crypto.createHash('sha256').update(sb, 'utf8').digest();
+    return crypto.timingSafeEqual(ha, hb);
+  }
+
+  function udpMac(token, msg) {
+    if (!token) return '';
+    return crypto.createHmac('sha256', String(token)).update(String(msg)).digest('hex').slice(0, 16);
+  }
+
+  function isPrivateLanIp(ip) {
+    const s = String(ip || '').replace(/^::ffff:/, '').trim();
+    const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+
   function readSavedIp() {
     try { return fs.readFileSync(ipFile, 'utf8').trim(); } catch (_) { return ''; }
   }
@@ -432,11 +459,13 @@ function createConnectionManager(opts) {
       }
     });
     proc.on('error', () => {
-      if (mtpDaemon === proc) mtpDaemon = null;
+      if (mtpDaemon !== proc) return;
+      mtpDaemon = null;
       if (mtpPendingWaiter) { const w = mtpPendingWaiter; mtpPendingWaiter = null; w(''); }
     });
     proc.on('exit', () => {
-      if (mtpDaemon === proc) mtpDaemon = null;
+      if (mtpDaemon !== proc) return;
+      mtpDaemon = null;
       if (mtpPendingWaiter) { const w = mtpPendingWaiter; mtpPendingWaiter = null; w(''); }
     });
     mtpDaemon = proc;
@@ -515,7 +544,8 @@ function createConnectionManager(opts) {
       }
     });
     const onDie = () => {
-      if (wpdDaemon === proc) wpdDaemon = null;
+      if (wpdDaemon !== proc) return;
+      wpdDaemon = null;
       wpdUsbReady = false;
       if (wpdPendingWaiter) {
         const w = wpdPendingWaiter;
@@ -792,7 +822,7 @@ function createConnectionManager(opts) {
         });
         ws.on('error', () => finish(false));
       });
-      req.on('timeout', () => { try { req.destroy(); } catch (_) {} finish(false); });
+      req.on('timeout', () => { try { if (ws) ws.destroy(); } catch (_) {} try { req.destroy(); } catch (_) {} finish(false); });
       req.on('error', () => finish(false));
       req.end();
     });
@@ -915,6 +945,7 @@ function createConnectionManager(opts) {
           });
         });
         res.on('end', () => { ended = true; checkDone(); });
+        res.on('close', () => { ended = true; if (pendingWrites === 0) finish(written === expected); });
         res.on('error', () => { ended = true; if (pendingWrites === 0) finish(false); });
         res.on('aborted', () => { ended = true; if (pendingWrites === 0) finish(false); });
       });
@@ -1039,7 +1070,7 @@ function createConnectionManager(opts) {
     if (total === 0 || (total < 512 * 1024 && !isCloud)) {
       const r = await companionUploadLegacy(localPath, remoteDir, remoteName, preferDirect, onProgress);
       if (r.ok) return true;
-      const r2 = await companionUploadLegacy(localPath, remoteDir, remoteName, !preferDirect ? false : true, onProgress);
+      const r2 = await companionUploadLegacy(localPath, remoteDir, remoteName, !preferDirect, onProgress);
       return !!r2.ok;
     }
 
@@ -1228,7 +1259,9 @@ function createConnectionManager(opts) {
           return companionState;
         }
         activeChannel = prev;
-        purgeTunnelPool();
+        if (!isCloud || companionFailStreak >= 1) {
+          purgeTunnelPool();
+        }
       }
 
       companionFailStreak++;
@@ -1335,6 +1368,14 @@ function createConnectionManager(opts) {
   // ==================== BIDIRECTIONAL UDP LAN AUTO-DISCOVERY ====================
   let udpSock = null;
   let lastFindBroadcastAt = 0;
+  const issuedUdpNonces = new Map();
+
+  function pruneUdpNonces() {
+    const cutoff = Date.now() - 25000;
+    for (const [k, ts] of issuedUdpNonces) {
+      if (ts < cutoff) issuedUdpNonces.delete(k);
+    }
+  }
 
   function broadcastFindPhone() {
     if (!udpSock || !companionState.token) return;
@@ -1344,7 +1385,11 @@ function createConnectionManager(opts) {
     try {
       const pcIp = getPcLanIp();
       if (!pcIp || pcIp === '127.0.0.1') return;
-      const msg = Buffer.from(`TALQA_FIND_PHONE|${tokenHash16()}|${port}|${pcIp}`, 'utf8');
+      pruneUdpNonces();
+      const nonce = crypto.randomBytes(6).toString('hex');
+      issuedUdpNonces.set(nonce, now);
+      const mac = udpMac(companionState.token, `FIND|${port}|${pcIp}|${nonce}`);
+      const msg = Buffer.from(`TALQA_FIND_PHONE|${tokenHash16()}|${port}|${pcIp}|${nonce}|${mac}`, 'utf8');
       for (const bcast of getLanBroadcastAddresses()) {
         udpSock.send(msg, UDP_PHONE_PORT, bcast, () => {});
       }
@@ -1356,28 +1401,40 @@ function createConnectionManager(opts) {
       const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
       s.on('error', () => {});
       s.on('message', (msg, rinfo) => {
+        if (!isPrivateLanIp(rinfo && rinfo.address)) return;
         const txt = msg.toString('utf8').trim();
-        // 1. Phone searching for PC: TALQA_DISCOVER|<tokenHash16>
+        // 1. Phone searching for PC: TALQA_DISCOVER|<tokenHash16>|<nonce>|<mac>
         if (txt.startsWith('TALQA_DISCOVER|')) {
-          const hash = txt.slice('TALQA_DISCOVER|'.length).trim();
-          if (hash !== tokenHash16()) return;
+          const parts = txt.split('|');
+          const hash = (parts[1] || '').trim();
+          const nonce = (parts[2] || '').trim();
+          const mac = (parts[3] || '').trim();
+          if (!nonce || !mac || !safeTokenEqual(hash, tokenHash16())) return;
+          const expectedMac = udpMac(companionState.token, `DISCOVER|${nonce}`);
+          if (!safeTokenEqual(mac, expectedMac)) return;
           const pcIp = getPcLanIp();
           if (rinfo.address && rinfo.address !== '127.0.0.1' && rinfo.address !== companionState.phoneIp) {
             companionState.phoneIp = rinfo.address;
             saveCompanionState();
           }
-          const reply = Buffer.from(`TALQA_HERE|${port}|${getPcDisplayName()}|${pcIp}|${tokenHash16()}`, 'utf8');
+          const replyMac = udpMac(companionState.token, `HERE|${port}|${pcIp}|${nonce}`);
+          const reply = Buffer.from(`TALQA_HERE|${port}|${getPcDisplayName()}|${pcIp}|${nonce}|${replyMac}`, 'utf8');
           s.send(reply, rinfo.port, rinfo.address, () => {});
           return;
         }
-        // 2. Phone replying to PC's TALQA_FIND_PHONE: TALQA_PHONE_HERE|<port>|<phoneName>|<phoneIp>|<tokenHash16>
+        // 2. Phone replying to PC's TALQA_FIND_PHONE: TALQA_PHONE_HERE|<port>|<phoneName>|<phoneIp>|<nonce>|<mac>
         if (txt.startsWith('TALQA_PHONE_HERE|')) {
           const parts = txt.split('|');
-          const pHash = (parts[4] || '').trim();
-          if (companionState.token && pHash !== tokenHash16()) return;
+          if (parts.length < 6) return;
           const pPort = parseInt(parts[1] || '8790', 10) || 8790;
           const pName = (parts[2] || '').trim();
           const pIp = (parts[3] || rinfo.address || '').trim();
+          const nonce = (parts[4] || '').trim();
+          const mac = (parts[5] || '').trim();
+          if (!isPrivateLanIp(pIp) || !nonce || !issuedUdpNonces.has(nonce)) return;
+          const expectedMac = udpMac(companionState.token, `PHONE|${pPort}|${pIp}|${nonce}`);
+          if (!safeTokenEqual(mac, expectedMac)) return;
+          issuedUdpNonces.delete(nonce);
           if (pIp && pIp !== '127.0.0.1' && pIp !== '::1') {
             let changed = false;
             if (companionState.phoneIp !== pIp || companionState.phonePort !== pPort) {
@@ -1448,7 +1505,7 @@ function createConnectionManager(opts) {
   // ==================== HTTP ENDPOINT HANDLERS ====================
   function handleTunnelUpgrade(req, socket) {
     const tok = req.headers['x-talqa-token'] || '';
-    if (companionState.token && tok !== companionState.token) {
+    if (!safeTokenEqual(tok, companionState.token)) {
       try { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       socket.destroy();
       return;
@@ -1498,7 +1555,7 @@ function createConnectionManager(opts) {
 
   function handleWsTunnelUpgrade(req, rawSocket, upgradeToWsDuplex) {
     const tok = req.headers['x-talqa-token'] || '';
-    if (companionState.token && tok !== companionState.token) {
+    if (!safeTokenEqual(tok, companionState.token)) {
       try { rawSocket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (_) {}
       rawSocket.destroy();
       return;
@@ -1541,7 +1598,7 @@ function createConnectionManager(opts) {
 
   async function handleHeartbeat(req, res, readJsonBody, extraInfo) {
     const tok = req.headers['x-talqa-token'] || '';
-    if (companionState.token && tok !== companionState.token) {
+    if (!safeTokenEqual(tok, companionState.token)) {
       res.writeHead(401); res.end(); return;
     }
     const body = await readJsonBody(req).catch(() => ({}));
@@ -1584,7 +1641,7 @@ function createConnectionManager(opts) {
 
   async function handlePair(req, res, readJsonBody) {
     const body = await readJsonBody(req);
-    if (companionState.token && body.token !== companionState.token) {
+    if (!safeTokenEqual(body && body.token, companionState.token)) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Invalid pairing token' }));
       return;
@@ -1616,7 +1673,7 @@ function createConnectionManager(opts) {
   async function handleUnpair(req, res, isLocal) {
     if (!isLocal) {
       const tok = req.headers['x-talqa-token'] || '';
-      if (companionState.token && tok !== companionState.token) {
+      if (!safeTokenEqual(tok, companionState.token)) {
         res.writeHead(401); res.end(); return;
       }
     }
@@ -1712,7 +1769,9 @@ function createConnectionManager(opts) {
 
     let aborted = false;
     let gotResponse = false;
+    let activeRes = null;
     const req = http.request(reqOpts, (res) => {
+      activeRes = res;
       gotResponse = true;
       clearTimeout(hdrTimer);
       lastCompanionRxAt = Date.now();
@@ -1739,6 +1798,7 @@ function createConnectionManager(opts) {
       abort: () => {
         aborted = true;
         clearTimeout(hdrTimer);
+        try { if (activeRes && !activeRes.destroyed) activeRes.destroy(); } catch (_) {}
         try { req.destroy(); } catch (_) {}
       }
     };

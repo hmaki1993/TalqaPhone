@@ -19,17 +19,28 @@ public class ClipProvider extends ContentProvider {
 
     private static String safeFileName(Uri uri) {
         String seg = uri != null ? uri.getLastPathSegment() : null;
-        if (seg == null || seg.isEmpty()) return "pc_clip_latest.png";
+        if (seg == null || seg.isEmpty()) return null;
         String base = new File(seg).getName();
         if (!base.matches("[A-Za-z0-9._-]+") || base.contains("..")) {
-            return "pc_clip_latest.png";
+            return null;
         }
         return base;
     }
 
     @Override
     public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
-        return new String[]{ getType(uri) };
+        String mime = getType(uri);
+        if (mime == null) return new String[0];
+        if (mimeTypeFilter == null || "*/*".equals(mimeTypeFilter) || mime.equalsIgnoreCase(mimeTypeFilter)) {
+            return new String[]{ mime };
+        }
+        if (mimeTypeFilter.endsWith("/*")) {
+            String prefix = mimeTypeFilter.substring(0, mimeTypeFilter.length() - 1).toLowerCase(java.util.Locale.US);
+            if (mime.toLowerCase(java.util.Locale.US).startsWith(prefix)) {
+                return new String[]{ mime };
+            }
+        }
+        return new String[0];
     }
 
     @Override
@@ -51,6 +62,7 @@ public class ClipProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (getContext() == null) throw new FileNotFoundException("No context");
         String name = safeFileName(uri);
+        if (name == null) throw new FileNotFoundException("Invalid filename");
         File f = new File(getContext().getCacheDir(), name);
         if (!f.exists() || !f.isFile()) throw new FileNotFoundException("Not found");
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
@@ -59,12 +71,13 @@ public class ClipProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         String name = safeFileName(uri);
-        File f = getContext() != null ? new File(getContext().getCacheDir(), name) : null;
-        long size = (f != null && f.exists()) ? f.length() : 0L;
+        File f = (name != null && getContext() != null) ? new File(getContext().getCacheDir(), name) : null;
         String[] cols = (projection != null && projection.length > 0)
                 ? projection
                 : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         MatrixCursor mc = new MatrixCursor(cols);
+        if (f == null || !f.exists() || !f.isFile()) return mc;
+        long size = f.length();
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
             if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = name;

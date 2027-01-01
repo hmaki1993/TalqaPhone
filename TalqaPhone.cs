@@ -52,6 +52,8 @@ class TalqaMainWindow : Form
     private volatile bool isNativeDragging = false;
     private volatile bool previewOpen = false;
     private volatile bool isRecovering = false;
+    private int navRecoveryCount = 0;
+    private string pendingNotifKey = null;
     private bool isFullScreen = false;
     private FormBorderStyle prevBorderStyle = FormBorderStyle.Sizable;
     private FormWindowState prevWindowState = FormWindowState.Normal;
@@ -154,7 +156,9 @@ class TalqaMainWindow : Form
                 "TalqaPhoneWebView2"
             );
             var env = await CoreWebView2Environment.CreateAsync(null, userData);
+            if (IsDisposed) return;
             await webView.EnsureCoreWebView2Async(env);
+            if (IsDisposed || webView.CoreWebView2 == null) return;
             initialized = true;
 
             var s = webView.CoreWebView2.Settings;
@@ -166,16 +170,41 @@ class TalqaMainWindow : Form
 
             webView.CoreWebView2.NavigationCompleted += (sender, args) =>
             {
-                if (!args.IsSuccess && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                previewOpen = false;
+                if (args.IsSuccess)
                 {
+                    navRecoveryCount = 0;
+                    if (pendingNotifKey != null)
+                    {
+                        string pk = pendingNotifKey;
+                        pendingNotifKey = null;
+                        try { webView.CoreWebView2.PostWebMessageAsString("OPEN_NOTIF:" + pk); } catch { }
+                    }
+                }
+                else if (args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled && navRecoveryCount < 5)
+                {
+                    navRecoveryCount++;
                     var _ = RecoverAndNavigateAsync();
+                }
+            };
+
+            webView.CoreWebView2.ProcessFailed += (sender, args) =>
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        try { if (!IsDisposed && webView != null && webView.CoreWebView2 != null) webView.CoreWebView2.Reload(); } catch { }
+                    }));
                 }
             };
 
             webView.CoreWebView2.ContainsFullScreenElementChanged += (sender, args) =>
             {
+                if (IsDisposed || !IsHandleCreated) return;
                 BeginInvoke((Action)(() =>
                 {
+                    if (IsDisposed) return;
                     bool wantFs = webView != null && webView.CoreWebView2 != null && webView.CoreWebView2.ContainsFullScreenElement;
                     SetWindowFullScreen(wantFs);
                 }));
@@ -186,21 +215,24 @@ class TalqaMainWindow : Form
                 try
                 {
                     string src = args.Source ?? "";
-                    if (!string.IsNullOrEmpty(src) &&
-                        !src.StartsWith("http://127.0.0.1:8780", StringComparison.OrdinalIgnoreCase) &&
-                        !src.StartsWith("http://localhost:8780", StringComparison.OrdinalIgnoreCase))
+                    Uri srcUri;
+                    if (string.IsNullOrEmpty(src) || !Uri.TryCreate(src, UriKind.Absolute, out srcUri) ||
+                        !string.Equals(srcUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+                        srcUri.Port != 8780 ||
+                        (!string.Equals(srcUri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) &&
+                         !string.Equals(srcUri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
                     {
                         return;
                     }
                     string msg = args.TryGetWebMessageAsString();
                     if (string.IsNullOrEmpty(msg)) return;
-                    if (msg == "THEME:dark") BeginInvoke((Action)(() => { if (!IsDisposed) ApplyTitleBarTheme(true); }));
-                    else if (msg == "THEME:light") BeginInvoke((Action)(() => { if (!IsDisposed) ApplyTitleBarTheme(false); }));
+                    if (msg == "THEME:dark") { if (!IsDisposed && IsHandleCreated) BeginInvoke((Action)(() => { if (!IsDisposed) ApplyTitleBarTheme(true); })); }
+                    else if (msg == "THEME:light") { if (!IsDisposed && IsHandleCreated) BeginInvoke((Action)(() => { if (!IsDisposed) ApplyTitleBarTheme(false); })); }
                     else if (msg == "PREVIEW:open") previewOpen = true;
                     else if (msg == "PREVIEW:close") previewOpen = false;
                     else if (msg.StartsWith("DRAG_FILES:"))
                     {
-                        if (isNativeDragging) return;
+                        if (isNativeDragging || IsDisposed || !IsHandleCreated) return;
                         string payload = msg.Substring("DRAG_FILES:".Length);
                         string[] rawFiles;
                         if (payload.StartsWith("["))
@@ -221,30 +253,34 @@ class TalqaMainWindow : Form
                         if (files.Length > 0)
                         {
                             isNativeDragging = true;
-                            BeginInvoke((Action)(() =>
+                            try
                             {
-                                DragDropEffects dropResult = DragDropEffects.None;
-                                try
+                                BeginInvoke((Action)(() =>
                                 {
-                                    if (!IsDisposed && (GetAsyncKeyState(0x01) & 0x8000) != 0)
+                                    DragDropEffects dropResult = DragDropEffects.None;
+                                    try
                                     {
-                                        ReleaseCapture();
-                                        var data = new DataObject();
-                                        data.SetData(DataFormats.FileDrop, files);
-                                        data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy)));
-                                        dropResult = DoDragDrop(data, DragDropEffects.Copy);
+                                        if (!IsDisposed && (GetAsyncKeyState(0x01) & 0x8000) != 0)
+                                        {
+                                            ReleaseCapture();
+                                            var data = new DataObject();
+                                            data.SetData(DataFormats.FileDrop, files);
+                                            data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy)));
+                                            dropResult = DoDragDrop(data, DragDropEffects.Copy);
+                                        }
                                     }
-                                }
-                                catch { }
-                                finally
-                                {
-                                    isNativeDragging = false;
-                                    string doneMsg = (dropResult != DragDropEffects.None) ? "DRAG_DONE:ok" : "DRAG_DONE:cancel";
-                                    try { if (!IsDisposed && webView != null && webView.CoreWebView2 != null) webView.CoreWebView2.PostWebMessageAsString(doneMsg); } catch { }
-                                }
-                            }));
+                                    catch { }
+                                    finally
+                                    {
+                                        isNativeDragging = false;
+                                        string doneMsg = (dropResult != DragDropEffects.None) ? "DRAG_DONE:ok" : "DRAG_DONE:cancel";
+                                        try { if (!IsDisposed && webView != null && webView.CoreWebView2 != null) webView.CoreWebView2.PostWebMessageAsString(doneMsg); } catch { }
+                                    }
+                                }));
+                            }
+                            catch { isNativeDragging = false; }
                         }
-                        else
+                        else if (!IsDisposed && IsHandleCreated)
                         {
                             BeginInvoke((Action)(() =>
                             {
@@ -268,7 +304,9 @@ class TalqaMainWindow : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show("WebView2 failed to start: " + ex.Message, "TalqaPhone", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            initStarted = false;
+            if (!IsDisposed)
+                MessageBox.Show("WebView2 failed to start: " + ex.Message, "TalqaPhone", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -279,9 +317,16 @@ class TalqaMainWindow : Form
             using (var c = new TcpClient())
             {
                 var r = c.BeginConnect("127.0.0.1", port, null, null);
-                bool ok = r.AsyncWaitHandle.WaitOne(120);
-                if (ok) c.EndConnect(r);
-                return ok;
+                try
+                {
+                    bool ok = r.AsyncWaitHandle.WaitOne(120);
+                    if (ok) c.EndConnect(r);
+                    return ok;
+                }
+                finally
+                {
+                    try { r.AsyncWaitHandle.Close(); } catch { }
+                }
             }
         }
         catch { return false; }
@@ -388,6 +433,10 @@ class TalqaMainWindow : Form
             if (initialized && webView != null && webView.CoreWebView2 != null)
             {
                 webView.CoreWebView2.PostWebMessageAsString("OPEN_NOTIF:" + (notifKey ?? ""));
+            }
+            else
+            {
+                pendingNotifKey = notifKey ?? "";
             }
         }
         catch { }
@@ -545,13 +594,14 @@ class TalqaPhoneTray : ApplicationContext
                     var req = (HttpWebRequest)WebRequest.Create(Url + "/api/events");
                     req.Proxy = null;
                     req.Timeout = 10000;
-                    req.ReadWriteTimeout = Timeout.Infinite;
+                    req.ReadWriteTimeout = 60000;
                     req.KeepAlive = true;
                     using (var resp = req.GetResponse())
                     using (var stream = resp.GetResponseStream())
                     using (var reader = new StreamReader(stream, Encoding.UTF8))
                     {
                         string curEvent = "";
+                        var dataBuf = new StringBuilder();
                         string line;
                         while (!exiting && (line = reader.ReadLine()) != null)
                         {
@@ -561,14 +611,17 @@ class TalqaPhoneTray : ApplicationContext
                             }
                             else if (line.StartsWith("data:"))
                             {
-                                string jsonStr = line.Substring(5).Trim();
+                                if (dataBuf.Length > 0) dataBuf.Append('\n');
+                                dataBuf.Append(line.Substring(5).Trim());
+                            }
+                            else if (line.Length == 0)
+                            {
+                                string jsonStr = dataBuf.ToString();
+                                dataBuf.Clear();
                                 if (curEvent == "notification" && !string.IsNullOrEmpty(jsonStr))
                                 {
                                     HandleNotifSseJson(ser, jsonStr);
                                 }
-                            }
-                            else if (line.Length == 0)
-                            {
                                 curEvent = "";
                             }
                         }
@@ -739,8 +792,15 @@ class TalqaPhoneTray : ApplicationContext
                 Task.Run(async () =>
                 {
                     await Task.Delay(15000);
-                    if (!exiting && serverProcess == startedProc && !startedProc.HasExited)
-                        serverRestarts = 0;
+                    lock (serverLock)
+                    {
+                        try
+                        {
+                            if (!exiting && serverProcess == startedProc && startedProc != null && !startedProc.HasExited)
+                                serverRestarts = 0;
+                        }
+                        catch { }
+                    }
                 });
             }
             catch { }
@@ -753,7 +813,11 @@ class TalqaPhoneTray : ApplicationContext
         {
             try
             {
-                if (!IsPortOpen(8780)) StartServerProcess();
+                if (!IsPortOpen(8780))
+                {
+                    StartServerProcess();
+                    for (int i = 0; i < 35 && !exiting && !IsPortOpen(8780); i++) Thread.Sleep(90);
+                }
                 var req = (HttpWebRequest)WebRequest.Create(Url + endpoint);
                 req.Proxy = null;
                 req.Method = "POST";
@@ -782,9 +846,16 @@ class TalqaPhoneTray : ApplicationContext
             using (var c = new TcpClient())
             {
                 var r = c.BeginConnect("127.0.0.1", port, null, null);
-                bool ok = r.AsyncWaitHandle.WaitOne(150);
-                if (ok) c.EndConnect(r);
-                return ok;
+                try
+                {
+                    bool ok = r.AsyncWaitHandle.WaitOne(150);
+                    if (ok) c.EndConnect(r);
+                    return ok;
+                }
+                finally
+                {
+                    try { r.AsyncWaitHandle.Close(); } catch { }
+                }
             }
         }
         catch { return false; }
@@ -824,6 +895,7 @@ class TalqaPhoneTray : ApplicationContext
             {
                 var toast = activeToast;
                 activeToast = null;
+                toast.AllowRealClose = true;
                 try { toast.Dispatcher.Invoke(() => { try { toast.Close(); } catch { } }); } catch { }
             }
         }
@@ -872,6 +944,7 @@ class TalqaPhoneTray : ApplicationContext
     [STAThread]
     static void Main(string[] args)
     {
+        try { ServicePointManager.DefaultConnectionLimit = 32; } catch { }
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
 
         bool startHidden = false;

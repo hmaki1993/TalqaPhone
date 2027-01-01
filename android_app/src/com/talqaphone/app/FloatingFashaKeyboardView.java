@@ -1948,4 +1948,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         VARIATIONS.put("?", Arrays.asList("?", "؟", "¿"));
         VARIATIONS.put("؟", Arrays.asList("؟", "?", "¿"));
     }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        uiHandler.removeCallbacksAndMessages(null);
+        super.onDetachedFromWindow();
+    }
 }

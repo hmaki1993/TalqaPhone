@@ -137,6 +137,7 @@ public class HttpFileServer {
     };
 
     private static final Semaphore VIDEO_THUMB_SEM = new Semaphore(4);
+    private static final Semaphore UNAUTH_SOCK_SEM = new Semaphore(16);
 
     public HttpFileServer(Context context, String token) {
         this.ctx = context.getApplicationContext();
@@ -196,6 +197,7 @@ public class HttpFileServer {
 
     public synchronized void stop() {
         running = false;
+        stopRingInternal();
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
         serverSocket = null;
         try { pool.shutdownNow(); } catch (Exception ignored) {}
@@ -213,14 +215,22 @@ public class HttpFileServer {
     }
 
     private void handleClient(Socket sock) {
+        if (!UNAUTH_SOCK_SEM.tryAcquire()) {
+            try { sock.close(); } catch (Exception ignored) {}
+            return;
+        }
         try {
-            handleClientStream(sock, sock.getInputStream());
+            handleClientStream(sock, sock.getInputStream(), true);
         } catch (Exception e) {
             try { sock.close(); } catch (Exception ignored) {}
         }
     }
 
     public void handleClientStream(Socket sock, InputStream rawIn) {
+        handleClientStream(sock, rawIn, false);
+    }
+
+    private void handleClientStream(Socket sock, InputStream rawIn, boolean holdsUnauthPermit) {
         try {
             try { sock.setTcpNoDelay(true); } catch (Exception ignored) {}
             try { sock.setKeepAlive(true); } catch (Exception ignored) {}
@@ -304,6 +314,10 @@ public class HttpFileServer {
                 }
 
                 boolean authed = isTokenValid(headers.get("x-talqa-token"));
+                if (authed && holdsUnauthPermit) {
+                    holdsUnauthPermit = false;
+                    UNAUTH_SOCK_SEM.release();
+                }
                 if (!"/ping".equals(path) && !authed) {
                     sendJson(out, 401, "{\"ok\":false,\"error\":\"Unauthorized\"}", false);
                     break;
@@ -372,7 +386,7 @@ public class HttpFileServer {
                     } else if ("POST".equals(method) && "/clip-image".equals(path)) {
                         try { sock.setSoTimeout(60000); } catch (Exception ignored) {}
                         long contentLen = parseContentLength(headers.get("content-length"));
-                        handleClipImage(in, contentLen, headers.get("content-type"), out, keepAlive);
+                        keepAlive = handleClipImage(in, contentLen, headers.get("content-type"), out, keepAlive);
                     } else if ("POST".equals(method) && "/install-apk-upload".equals(path)) {
                         sendJson(out, 410, "{\"ok\":false,\"error\":\"Use PC ADB installer\"}", false);
                         keepAlive = false;
@@ -421,7 +435,11 @@ public class HttpFileServer {
                         else if ("/install-apk".equals(path)) sendJson(out, 410, "{\"ok\":false,\"error\":\"Use PC ADB installer\"}", keepAlive);
                         else if ("/screen-input".equals(path)) handleScreenInput(json, out, keepAlive);
                         else if ("/screen-stop".equals(path)) {
-                            ScreenMirrorService.pauseActiveStream();
+                            if ("1".equals(query.get("release"))) {
+                                ScreenMirrorService.stopProjectionCompletely(ctx);
+                            } else {
+                                ScreenMirrorService.pauseActiveStream();
+                            }
                             sendJson(out, 200, "{\"ok\":true}", keepAlive);
                         }
                         else if ("/disconnect".equals(path)) {
@@ -446,6 +464,7 @@ public class HttpFileServer {
         } catch (Exception e) {
             Log.w(TAG, "Client err: " + e.getMessage());
         } finally {
+            if (holdsUnauthPermit) UNAUTH_SOCK_SEM.release();
             try { sock.close(); } catch (Exception ignored) {}
         }
     }
@@ -704,6 +723,25 @@ public class HttpFileServer {
     }
 
     // ==================== UNIVERSAL ALL-FILE DUPLICATE FINDER ====================
+    private String fullSha256(File f) {
+        FileInputStream fis = null;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            fis = new FileInputStream(f);
+            byte[] buf = new byte[65536];
+            int rd;
+            while ((rd = fis.read(buf)) > 0) md.update(buf, 0, rd);
+            byte[] dig = md.digest();
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Exception ignored) {}
+        }
+    }
+
     private String fastFileFingerprint(File f, long len) {
         RandomAccessFile raf = null;
         try {
@@ -809,7 +847,21 @@ public class HttpFileServer {
                 hb.add(f);
             }
             for (Map.Entry<String, ArrayList<File>> he : byHash.entrySet()) {
-                ArrayList<File> dupFiles = he.getValue();
+                ArrayList<File> candFiles = he.getValue();
+                if (candFiles.size() < 2) continue;
+                HashMap<String, ArrayList<File>> byFullHash = new HashMap<String, ArrayList<File>>();
+                for (File f : candFiles) {
+                    String fh = fullSha256(f);
+                    if (fh == null) continue;
+                    ArrayList<File> fb = byFullHash.get(fh);
+                    if (fb == null) {
+                        fb = new ArrayList<File>(2);
+                        byFullHash.put(fh, fb);
+                    }
+                    fb.add(f);
+                }
+                for (Map.Entry<String, ArrayList<File>> fhe : byFullHash.entrySet()) {
+                ArrayList<File> dupFiles = fhe.getValue();
                 if (dupFiles.size() < 2) continue;
                 Collections.sort(dupFiles, new Comparator<File>() {
                     @Override
@@ -854,7 +906,7 @@ public class HttpFileServer {
                 totalExtraFiles += (dupFiles.size() - 1);
 
                 JSONObject g = new JSONObject();
-                g.put("id", he.getKey().substring(0, 12));
+                g.put("id", fhe.getKey().substring(0, 12));
                 g.put("exact", true);
                 g.put("cat", primaryCat);
                 g.put("bestPath", bestPath);
@@ -862,6 +914,7 @@ public class HttpFileServer {
                 g.put("wastedBytes", wasted);
                 g.put("files", fArr);
                 groups.add(g);
+                }
             }
         }
 
@@ -1154,6 +1207,7 @@ public class HttpFileServer {
             sendSimple(out, 404, "text/plain", new byte[0], keepAlive);
             return keepAlive;
         }
+        boolean headersSent = false;
         try {
             PackageManager pm = ctx.getPackageManager();
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
@@ -1169,6 +1223,7 @@ public class HttpFileServer {
                     + "Content-Length: " + total + "\r\nConnection: "
                     + (keepAlive ? "keep-alive" : "close") + "\r\n\r\n";
             out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+            headersSent = true;
             FileInputStream fis = new FileInputStream(apk);
             long sent = 0;
             try {
@@ -1184,8 +1239,11 @@ public class HttpFileServer {
             out.flush();
             return keepAlive && sent == total;
         } catch (Exception e) {
-            sendSimple(out, 404, "text/plain", new byte[0], keepAlive);
-            return keepAlive;
+            if (!headersSent) {
+                sendSimple(out, 404, "text/plain", new byte[0], keepAlive);
+                return keepAlive;
+            }
+            return false;
         }
     }
 
@@ -2181,6 +2239,7 @@ public class HttpFileServer {
         }
 
         Bitmap bmp = null;
+        boolean responseSent = false;
         try {
             if (isVideo) {
                 bmp = extractVideoThumb(f, 320);
@@ -2275,6 +2334,7 @@ public class HttpFileServer {
         }
 
         Bitmap bmp = null;
+        boolean responseSent = false;
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
@@ -2313,10 +2373,11 @@ public class HttpFileServer {
             byte[] jpg = baos.toByteArray();
             viewCache.put(rawKey, jpg);
             writeDiskThumb(diskKey, jpg);
+            responseSent = true;
             sendThumb(out, jpg, keepAlive);
         } catch (Throwable t) {
             if (bmp != null && !bmp.isRecycled()) { try { bmp.recycle(); } catch (Exception ignored) {} }
-            handleFile(pathParam, null, false, out, keepAlive);
+            if (!responseSent) handleFile(pathParam, null, false, out, keepAlive);
         }
     }
 
@@ -2615,7 +2676,7 @@ public class HttpFileServer {
         } catch (Exception e) {
             offset = -1;
         }
-        if (offset < 0 || contentLen < 0 || contentLen > 8L * 1024L * 1024L) {
+        if (offset < 0 || offset > 20L * 1024L * 1024L * 1024L || contentLen < 0 || contentLen > 8L * 1024L * 1024L) {
             sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid offset or length\"}", false);
             return false;
         }
@@ -2690,11 +2751,12 @@ public class HttpFileServer {
             return keepAlive;
         }
         File dst = new File(dir, baseName);
-        if (dst.exists()) dst.delete();
         if (!part.renameTo(dst)) {
-            part.delete();
-            sendJson(out, 500, "{\"ok\":false,\"error\":\"Failed to finalize upload\"}", keepAlive);
-            return keepAlive;
+            if (dst.exists()) dst.delete();
+            if (!part.renameTo(dst)) {
+                sendJson(out, 500, "{\"ok\":false,\"error\":\"Failed to finalize upload\"}", keepAlive);
+                return keepAlive;
+            }
         }
         scanFile(dst);
         sendJson(out, 200, "{\"ok\":true,\"size\":" + dst.length() + "}", keepAlive);
@@ -2735,6 +2797,11 @@ public class HttpFileServer {
 
     private boolean deleteRec(File f) {
         if (f == null || isSdRoot(f) || !f.exists()) return false;
+        try {
+            if (java.nio.file.Files.isSymbolicLink(f.toPath())) {
+                return f.delete();
+            }
+        } catch (Exception ignored) {}
         if (f.isDirectory()) {
             File[] ch = f.listFiles();
             if (ch != null) for (File c : ch) deleteRec(c);
@@ -2801,8 +2868,9 @@ public class HttpFileServer {
                     scanFile(src);
                     scanFile(dst);
                 } else {
+                    long srcLen = src.isFile() ? src.length() : -1L;
                     copyRec(src, dst);
-                    if (dst.exists()) {
+                    if (dst.exists() && (!src.isFile() || dst.length() == srcLen)) {
                         deleteRec(src);
                         moved++;
                         scanFile(src);
@@ -2840,6 +2908,7 @@ public class HttpFileServer {
     }
 
     private void handleDisconnect(OutputStream out) throws Exception {
+        this.authToken = "";
         ctx.getSharedPreferences("talqa_phone", Context.MODE_PRIVATE).edit()
                 .putBoolean("paired_ok", false)
                 .remove("pc_host")
@@ -2850,6 +2919,7 @@ public class HttpFileServer {
                 .remove("pc_mac")
                 .commit();
         MainActivity.notifyDisconnectedFromPc();
+        ScreenMirrorService.stopProjectionCompletely(ctx);
         TalqaServerService.cancelAllKeepAlive(ctx);
         sendJson(out, 200, "{\"ok\":true}", false);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
@@ -2860,10 +2930,10 @@ public class HttpFileServer {
         }, 120);
     }
 
-    private void handleClipImage(BufferedInputStream in, long contentLen, String contentType, OutputStream out, boolean keepAlive) throws Exception {
+    private boolean handleClipImage(BufferedInputStream in, long contentLen, String contentType, OutputStream out, boolean keepAlive) throws Exception {
         if (contentLen <= 0 || contentLen > 24L * 1024L * 1024L) {
             sendJson(out, 400, "{\"ok\":false,\"error\":\"Invalid image size\"}", false);
-            return;
+            return false;
         }
         final boolean isJpg = contentType != null && contentType.toLowerCase(Locale.US).contains("jpeg");
         final String mime = isJpg ? "image/jpeg" : "image/png";
@@ -2873,7 +2943,7 @@ public class HttpFileServer {
 
         // Stream directly to cache file (zero 24MB RAM array!)
         File cacheFile = new File(ctx.getCacheDir(), cacheName);
-        File tmpCache = new File(ctx.getCacheDir(), cacheName + ".tmp");
+        File tmpCache = new File(ctx.getCacheDir(), cacheName + "." + System.nanoTime() + ".tmp");
         long rem = contentLen;
         byte[] buf = new byte[65536];
         FileOutputStream cfos = new FileOutputStream(tmpCache);
@@ -2891,7 +2961,7 @@ public class HttpFileServer {
         if (rem > 0) {
             tmpCache.delete();
             sendJson(out, 400, "{\"ok\":false,\"error\":\"Truncated image\"}", false);
-            return;
+            return false;
         }
         if (cacheFile.exists()) cacheFile.delete();
         tmpCache.renameTo(cacheFile);
@@ -2929,10 +2999,13 @@ public class HttpFileServer {
                     cr.update(mediaUri, doneCv, null, null);
                     Cursor c = cr.query(mediaUri, new String[]{MediaStore.Images.Media.DATA}, null, null, null);
                     if (c != null) {
-                        if (c.moveToFirst() && c.getString(0) != null && !c.getString(0).isEmpty()) {
-                            savedRealPath = c.getString(0);
+                        try {
+                            if (c.moveToFirst() && c.getString(0) != null && !c.getString(0).isEmpty()) {
+                                savedRealPath = c.getString(0);
+                            }
+                        } finally {
+                            try { c.close(); } catch (Exception ignored) {}
                         }
-                        c.close();
                     }
                 }
             } else {
@@ -2984,6 +3057,7 @@ public class HttpFileServer {
             ctx.sendBroadcast(bc);
         } catch (Exception ignored) {}
         sendJson(out, 200, "{\"ok\":true,\"path\":\"" + savedRealPath.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}", keepAlive);
+        return keepAlive;
     }
 
     private static void pruneOldPcShots(File picDir) {
@@ -3260,10 +3334,12 @@ public class HttpFileServer {
         else if (code == 403) reason = "Forbidden";
         else if (code == 404) reason = "Not Found";
         else if (code == 409) reason = "Conflict";
+        else if (code == 410) reason = "Gone";
         else if (code == 413) reason = "Payload Too Large";
         else if (code == 414) reason = "URI Too Long";
         else if (code == 416) reason = "Range Not Satisfiable";
         else if (code == 431) reason = "Request Header Fields Too Large";
+        else if (code == 503) reason = "Service Unavailable";
         else if (code >= 500) reason = "Internal Server Error";
         String hdr = "HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + contentType +
                 "\r\nContent-Length: " + data.length + "\r\nConnection: " +

@@ -3414,7 +3414,8 @@
       pointer-events: auto;
       transform: translateX(-50%) translateY(0);
     }
-    body.audio-open .sel-dock { bottom: 112px; }
+    body.audio-open .sel-dock,
+    body.has-audio-bar .sel-dock { bottom: 112px; }
     .sel-dock-lens {
       position: absolute;
       top: 5px;
@@ -4020,6 +4021,11 @@
       transition: background 0.13s;
     }
     .sort-btn:hover { background: var(--hover-bg); }
+    @media (max-width: 1040px) { .sort-btn { padding: 6px 9px; } }
+    @media (max-width: 820px) {
+      .sidebar { width: 176px; min-width: 176px; padding: 10px 8px; }
+      .screen-view { padding: 8px 10px; }
+    }
     .sort-menu {
       position: absolute;
       top: calc(100% + 6px);
@@ -5083,11 +5089,12 @@
       z-index: 210;
       max-height: 92vh;
       overflow-y: auto;
+      overflow-x: visible;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 4px;
-      padding: 10px 6px;
+      padding: 10px 8px;
       border-radius: 999px;
       background: rgba(20, 22, 29, 0.86);
       backdrop-filter: blur(20px) saturate(160%);
@@ -5474,8 +5481,8 @@
       transition: background 0.2s, box-shadow 0.2s;
     }
     .screen-live-dot.live {
-      background: var(--text-strong);
-      box-shadow: 0 0 0 3px rgba(244, 244, 245, 0.22);
+      background: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
     }
     .screen-fps-tag {
       color: var(--muted);
@@ -5519,10 +5526,11 @@
     }
     .phone-frame {
       position: relative;
-      height: 100%;
       max-height: calc(100vh - 134px);
       aspect-ratio: 720 / 1576;
       max-width: 100%;
+      width: auto;
+      height: auto;
       background: #060709;
       border-radius: 26px;
       padding: 5px;
@@ -5536,12 +5544,16 @@
     }
     body.wide-screen .sidebar { display: none; }
     #phoneCanvas {
+      max-width: 100%;
+      max-height: calc(100vh - 146px);
       width: 100%;
       height: 100%;
+      object-fit: contain;
       border-radius: 21px;
       cursor: pointer;
       display: block;
       background: #050608;
+      touch-action: none;
       user-select: none;
       -webkit-user-select: none;
     }
@@ -5878,6 +5890,7 @@
       color: #ef4444;
       display: flex;
       align-items: center;
+      direction: ltr;
       justify-content: flex-start;
       padding: 0 18px;
       gap: 7px;
@@ -6602,7 +6615,7 @@
         </div>
         <button class="icon-btn" style="border-radius:999px;padding:6px 12px;font-size:12px;" onclick="closePhoneScreenMirror()">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          <span id="screenCloseTxt">إغلاق</span>
+          <span id="screenCloseTxt" data-i18n="closeBtn">إغلاق</span>
         </button>
       </div>
       <div class="phone-stage">
@@ -6618,8 +6631,12 @@
         <button class="icon-btn" onclick="sendKey(4)" data-i18n="scrBack">◁ رجوع</button>
         <button class="icon-btn" onclick="sendKey(3)" data-i18n="scrHome">○ الرئيسية</button>
         <button class="icon-btn" onclick="sendKey(187)" data-i18n="scrApps">▢ التطبيقات</button>
+        <button class="icon-btn" onclick="sendKey(25)" title="Volume Down">🔉</button>
+        <button class="icon-btn" onclick="sendKey(24)" title="Volume Up">🔊</button>
+        <button class="icon-btn" onclick="captureScreenCanvasPng()" title="Save Snapshot">📷</button>
         <button class="icon-btn" onclick="sendKey(26)" data-i18n="scrScreen">⏻ الشاشة</button>
         <button class="icon-btn" onclick="document.body.classList.toggle('wide-screen')" data-i18n="scrExpand">⛶ تكبير</button>
+        <button class="icon-btn" onclick="toggleScreenFullscreen()" title="Fullscreen">⛶ FS</button>
         <button class="icon-btn" onclick="restartScreenStream()" data-i18n="scrRefresh">↻ تحديث</button>
       </div>
     </div>
@@ -6778,7 +6795,7 @@
         <div id="qrBox" style="width:172px;height:172px;display:flex;align-items:center;justify-content:center;"></div>
       </div>
 
-      <div id="pairStatusPill" style="display:inline-flex;align-items:center;gap:7px;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.10);">
+      <div id="pairStatusPill" style="display:inline-flex;align-items:center;gap:7px;padding:6px 14px;border-radius:999px;background:var(--pill-bg);border:1px solid var(--line);">
         <svg class="ico ico-sm" style="width:13px;height:13px;color:var(--subtle);flex-shrink:0;" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
         <span id="qrStatusText" style="font-size:12px;font-weight:600;color:var(--subtle);"></span>
       </div>
@@ -7513,7 +7530,7 @@
     </div>
   </div>
 
-  <div class="modal" id="updateModal" onclick="if(event.target===this && !updBusy) closeUpdateModal()">
+  <div class="modal" id="updateModal" style="z-index:290;" onclick="if(event.target===this && !updBusy) closeUpdateModal()">
     <div class="ios-upd-sheet">
       <div class="ios-upd-icon">
         <svg class="ico" style="width:26px;height:26px;" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -7565,7 +7582,7 @@
         s.src = src;
         s.async = true;
         s.onload = () => resolve();
-        s.onerror = () => reject(new Error('Failed to load ' + src));
+        s.onerror = () => { _loadedScripts.delete(src); reject(new Error('Failed to load ' + src)); };
         document.head.appendChild(s);
       });
       _loadedScripts.set(src, p);
@@ -7604,7 +7621,7 @@
         navScanner: 'مسح مستند PDF',
         optAutoShot: 'نسخ سكرين شوت الموبايل تلقائياً',
         optScreenOff: 'إطفاء شاشة الموبايل',
-        optFps: 'سلاسة عالية 60fps',
+        optFps: 'سلاسة عالية 120fps / 60fps',
         optTop: 'تثبيت فوق النوافذ',
         optAudio: 'صوت الموبايل (Scrcpy)',
         backBtn: 'رجوع',
@@ -7692,7 +7709,7 @@
         navScanner: 'Scan Document',
         optAutoShot: 'Auto-copy screenshots',
         optScreenOff: 'Turn phone screen off',
-        optFps: 'High smoothness 60fps',
+        optFps: 'High smoothness 120fps / 60fps',
         optTop: 'Always on top',
         optAudio: 'Phone audio (Scrcpy)',
         backBtn: 'Back',
@@ -7823,6 +7840,13 @@
       });
       const lt = document.getElementById('langTxt');
       if (lt) lt.textContent = t('langSwitchBtn');
+      if (typeof updateConnToggleBtn === 'function') updateConnToggleBtn(isPhoneConnectedNow);
+      const modeTag = document.getElementById('screenModeTag');
+      if (modeTag && document.getElementById('screenView')?.classList.contains('show')) {
+        modeTag.textContent = screenChannel === 'remote-cloud'
+          ? L('إنترنت (Cloud)', 'Cloud Internet')
+          : (screenEngine === 'adb' ? L('مباشر فائق السرعة', 'Ultra Direct') : L('واي فاي مباشر', 'Wi-Fi Direct'));
+      }
       applyTheme();
       if (typeof updateSelUI === 'function') updateSelUI();
       if (typeof syncViewSortUI === 'function') syncViewSortUI();
@@ -8514,6 +8538,10 @@
     let screenQuality = localStorage.getItem('talqa_screen_q') || 'auto';
     let screenFramesCount = 0;
     let screenFpsTimer = null;
+    let screenReconnectTimer = null;
+    let screenReconnectAttempts = 0;
+    let screenManualClose = false;
+    let screenConnectBusy = false;
     let screenPrevDir = '__albums__';
     const phoneCanvas = document.getElementById('phoneCanvas');
     const phoneCtx = phoneCanvas.getContext('2d', { desynchronized: true, alpha: false });
@@ -8548,9 +8576,14 @@
       openPhoneScreenMirror();
     }
 
-    function stopScreenStream() {
+    function cleanupScreenTransport() {
+      if (screenReconnectTimer) { clearTimeout(screenReconnectTimer); screenReconnectTimer = null; }
       if (screenFpsTimer) { clearInterval(screenFpsTimer); screenFpsTimer = null; }
-      if (screenWs) { try { screenWs.close(); } catch (_) {} screenWs = null; }
+      if (screenWs) {
+        const oldWs = screenWs;
+        screenWs = null;
+        try { oldWs.onopen = oldWs.onmessage = oldWs.onclose = oldWs.onerror = null; oldWs.close(); } catch (_) {}
+      }
       if (videoDecoder) { try { videoDecoder.close(); } catch (_) {} videoDecoder = null; }
       cfgData = null; decoderConfigured = false; waitingForKeyAfterDrop = false;
       screenFramesCount = 0;
@@ -8558,22 +8591,49 @@
       if (dot) dot.classList.remove('live');
       const fpsTag = document.getElementById('screenFpsTag');
       if (fpsTag) fpsTag.textContent = '';
+    }
+
+    function stopScreenStream() {
+      screenManualClose = true;
+      screenReconnectAttempts = 0;
+      cleanupScreenTransport();
       document.body.classList.remove('wide-screen');
       document.body.classList.remove('screen-active');
       const btn = document.getElementById('screenMirrorBtn');
       if (btn) btn.classList.remove('active');
     }
 
+    function captureScreenCanvasPng() {
+      if (!phoneCanvas || !phoneCanvas.width) return;
+      try {
+        const a = document.createElement('a');
+        a.href = phoneCanvas.toDataURL('image/png');
+        a.download = 'TalqaPhone_Screen_' + Date.now() + '.png';
+        a.click();
+        showToast(L('تم حفظ لقطة الشاشة', 'Screen snapshot saved'));
+      } catch (_) {}
+    }
+
+    function toggleScreenFullscreen() {
+      const sv = document.getElementById('screenView');
+      if (!sv) return;
+      if (!document.fullscreenElement) sv.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
+    }
+
     let screenForceCompanion = false;
     function restartScreenStream() {
       const fc = screenForceCompanion;
       if (typeof phoneCameraActive !== 'undefined' && phoneCameraActive) closeDocScannerModal();
-      stopScreenStream();
+      screenManualClose = false;
+      screenReconnectAttempts = 0;
+      cleanupScreenTransport();
       startScreenStream(fc);
     }
 
     function closePhoneScreenMirror() {
       if (typeof phoneCameraActive !== 'undefined' && phoneCameraActive) closeDocScannerModal();
+      if (document.fullscreenElement) { try { document.exitFullscreen().catch(() => {}); } catch (_) {} }
       stopScreenStream();
       document.getElementById('screenView').classList.remove('show');
       document.getElementById('filesTopbar').style.display = 'flex';
@@ -8591,10 +8651,88 @@
       }
     }
 
+    function configureScreenDecoder(payload) {
+      if (!videoDecoder || videoDecoder.state === 'closed') return false;
+      const hex = (b) => b.toString(16).padStart(2, '0');
+      let spsOff = -1;
+      for (let i = 0; i < Math.min(payload.length - 4, 24); i++) {
+        if (payload[i] === 0 && payload[i + 1] === 0 && payload[i + 2] === 1 && (payload[i + 3] & 0x1f) === 7) {
+          spsOff = i + 4; break;
+        }
+        if (i + 4 < payload.length && payload[i] === 0 && payload[i + 1] === 0 && payload[i + 2] === 0 && payload[i + 3] === 1 && (payload[i + 4] & 0x1f) === 7) {
+          spsOff = i + 5; break;
+        }
+      }
+      const codec = (spsOff >= 0 && spsOff + 2 < payload.length)
+        ? `avc1.${hex(payload[spsOff])}${hex(payload[spsOff + 1])}${hex(payload[spsOff + 2])}`
+        : 'avc1.42E028';
+      try {
+        videoDecoder.configure({ codec, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true });
+        decoderConfigured = true;
+        waitingForKeyAfterDrop = false;
+        return true;
+      } catch (_) {
+        try {
+          videoDecoder.configure({ codec: 'avc1.42E01E', optimizeForLatency: true });
+          decoderConfigured = true;
+          waitingForKeyAfterDrop = false;
+          return true;
+        } catch (__) {
+          return false;
+        }
+      }
+    }
+
+    function createScreenDecoder() {
+      if (videoDecoder) { try { videoDecoder.close(); } catch (_) {} }
+      decoderConfigured = false;
+      const dot = document.getElementById('screenLiveDot');
+      videoDecoder = new VideoDecoder({
+        output: (frame) => {
+          const fw = frame.displayWidth, fh = frame.displayHeight;
+          if (phoneCanvas.width !== fw || phoneCanvas.height !== fh) {
+            phoneCanvas.width = fw;
+            phoneCanvas.height = fh;
+            const pf = document.getElementById('phoneFrame');
+            if (pf) pf.style.aspectRatio = `${fw} / ${fh}`;
+            const frameLand = fw > fh;
+            const phoneLand = phoneW > phoneH;
+            if (frameLand !== phoneLand) {
+              const tmp = phoneW;
+              phoneW = phoneH;
+              phoneH = tmp;
+              if (screenEngine === 'adb') sendCtrl({ type: 'resize', w: phoneW, h: phoneH });
+            }
+          }
+          phoneCtx.imageSmoothingEnabled = true;
+          phoneCtx.imageSmoothingQuality = 'high';
+          phoneCtx.drawImage(frame, 0, 0);
+          frame.close();
+          screenFramesCount++;
+          screenReconnectAttempts = 0;
+          if (screenStatus && screenStatus.style.display !== 'none') {
+            screenStatus.style.display = 'none';
+            if (dot) dot.classList.add('live');
+          }
+        },
+        error: () => {
+          waitingForKeyAfterDrop = true;
+          decoderConfigured = false;
+          setTimeout(() => {
+            if (document.getElementById('screenView')?.classList.contains('show') && (!videoDecoder || videoDecoder.state === 'closed')) {
+              createScreenDecoder();
+              if (cfgData) configureScreenDecoder(cfgData);
+            }
+          }, 30);
+        }
+      });
+    }
+
     function startScreenStream(forceCompanion = false) {
       screenForceCompanion = !!forceCompanion;
+      screenManualClose = false;
       if (typeof phoneCameraActive !== 'undefined' && phoneCameraActive) closeDocScannerModal();
-      stopScreenStream();
+      cleanupScreenTransport();
       syncScreenQualityUI();
       setScreenStatusMsg(L('جاري تشغيل شاشة الموبايل بأعلى جودة...', 'Starting Ultra-HD phone screen...'), true);
 
@@ -8608,48 +8746,31 @@
       const dot = document.getElementById('screenLiveDot');
       if (modeTag) modeTag.textContent = L('جاري الاتصال...', 'Connecting...');
 
-      videoDecoder = new VideoDecoder({
-        output: (frame) => {
-          if (phoneCanvas.width !== frame.displayWidth || phoneCanvas.height !== frame.displayHeight) {
-            phoneCanvas.width = frame.displayWidth;
-            phoneCanvas.height = frame.displayHeight;
-            document.getElementById('phoneFrame').style.aspectRatio = `${frame.displayWidth} / ${frame.displayHeight}`;
-          }
-          phoneCtx.imageSmoothingEnabled = true;
-          phoneCtx.imageSmoothingQuality = 'high';
-          phoneCtx.drawImage(frame, 0, 0);
-          frame.close();
-          screenFramesCount++;
-          if (screenStatus && screenStatus.style.display !== 'none') {
-            screenStatus.style.display = 'none';
-            if (dot) dot.classList.add('live');
-          }
-        },
-        error: (e) => {
-          console.error('Decoder error', e);
-          waitingForKeyAfterDrop = true;
-        }
-      });
+      createScreenDecoder();
 
       screenFpsTimer = setInterval(() => {
         if (!fpsTag) return;
         const fps = screenFramesCount;
         screenFramesCount = 0;
         if (fps > 0) fpsTag.textContent = `• ${fps} FPS`;
+        else if (dot && dot.classList.contains('live')) fpsTag.textContent = '• Idle';
       }, 1000);
 
       const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       const qs = `?quality=${encodeURIComponent(screenQuality)}${screenForceCompanion ? '&engine=companion' : ''}`;
-      screenWs = new WebSocket(wsProto + location.host + '/ws/screen' + qs);
-      screenWs.binaryType = 'arraybuffer';
+      const ws = new WebSocket(wsProto + location.host + '/ws/screen' + qs);
+      screenWs = ws;
+      ws.binaryType = 'arraybuffer';
 
-      screenWs.onopen = () => {
+      ws.onopen = () => {
+        if (ws !== screenWs) return;
         if (document.getElementById('optScreenOff')?.checked) {
-          setTimeout(() => { if (screenEngine === 'adb') sendCtrl({ type: 'power', on: false }); }, 450);
+          setTimeout(() => { if (ws === screenWs && screenEngine === 'adb') sendCtrl({ type: 'power', on: false }); }, 450);
         }
       };
 
-      screenWs.onmessage = (ev) => {
+      ws.onmessage = (ev) => {
+        if (ws !== screenWs) return;
         if (typeof ev.data === 'string') {
           try {
             const msg = JSON.parse(ev.data);
@@ -8664,7 +8785,7 @@
                 : (screenEngine === 'adb' ? L('مباشر فائق السرعة', 'Ultra Direct') : L('واي فاي مباشر', 'Wi-Fi Direct'));
               if (modeTag) modeTag.textContent = chLabel;
               if (!screenControlReady && screenEngine === 'companion') {
-                showToast(L('فعّل Accessibility في TalqaPhone على الموبايل للتحكم باللمس عن بُعد', 'Enable TalqaPhone Accessibility on phone for remote touch control'));
+                showToast(L('وضع المشاهدة السريعة (60 FPS) — للتحكم باللمس فعّل USB/Wi-Fi ADB', 'Fast Mirroring (60 FPS) — connect USB/Wi-Fi ADB for touch control'));
               }
             } else if (msg.type === 'status') {
               if (msg.state === 'waiting_permission') {
@@ -8673,6 +8794,8 @@
                 setScreenStatusMsg(L('تم رفض إذن عرض الشاشة من الموبايل — اضغط تحديث للمحاولة مرة أخرى', 'Screen capture permission denied — click Refresh to retry'), false);
               } else if (msg.state === 'timeout') {
                 setScreenStatusMsg(L('انتهى وقت انتظار الموافقة على الموبايل — اضغط تحديث', 'Timed out waiting for phone approval — click Refresh'), false);
+              } else if (msg.state === 'encoder_error') {
+                setScreenStatusMsg(L('تعذر تشغيل مشفّر الشاشة على الموبايل — اضغط تحديث', 'Phone screen encoder error — click Refresh'), false);
               }
             } else if (msg.type === 'error') {
               setScreenStatusMsg(msg.msg || L('تعذر فتح الشاشة', 'Failed to open screen'), false);
@@ -8687,34 +8810,15 @@
 
         if (flag === 2) {
           cfgData = payload;
-          const hex = (b) => b.toString(16).padStart(2, '0');
-          // Parse SPS profile/constraint/level after Annex-B start code (00 00 00 01 67 or 00 00 01 67)
-          let spsOff = -1;
-          for (let i = 0; i < Math.min(payload.length - 4, 24); i++) {
-            if (payload[i] === 0 && payload[i + 1] === 0 && payload[i + 2] === 1 && (payload[i + 3] & 0x1f) === 7) {
-              spsOff = i + 4; break;
-            }
-            if (i + 4 < payload.length && payload[i] === 0 && payload[i + 1] === 0 && payload[i + 2] === 0 && payload[i + 3] === 1 && (payload[i + 4] & 0x1f) === 7) {
-              spsOff = i + 5; break;
-            }
-          }
-          const codec = (spsOff >= 0 && spsOff + 2 < payload.length)
-            ? `avc1.${hex(payload[spsOff])}${hex(payload[spsOff + 1])}${hex(payload[spsOff + 2])}`
-            : 'avc1.42E028';
-          try {
-            videoDecoder.configure({ codec, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true });
-            decoderConfigured = true;
-            waitingForKeyAfterDrop = false;
-          } catch (_) {
-            try {
-              videoDecoder.configure({ codec: 'avc1.42E01E', optimizeForLatency: true });
-              decoderConfigured = true;
-              waitingForKeyAfterDrop = false;
-            } catch (__) {}
-          }
+          if (!videoDecoder || videoDecoder.state === 'closed') createScreenDecoder();
+          configureScreenDecoder(payload);
           return;
         }
 
+        if (!videoDecoder || videoDecoder.state === 'closed') {
+          createScreenDecoder();
+          if (cfgData) configureScreenDecoder(cfgData);
+        }
         if (!decoderConfigured || !videoDecoder || videoDecoder.state !== 'configured') return;
 
         // Zero-lag congestion guard: if decoder backs up, drop deltas until next keyframe
@@ -8740,16 +8844,30 @@
           }));
         } catch (_) {
           waitingForKeyAfterDrop = true;
+          createScreenDecoder();
+          if (cfgData) configureScreenDecoder(cfgData);
         }
       };
 
-      screenWs.onclose = () => {
+      ws.onerror = () => {
+        if (ws !== screenWs) return;
+      };
+
+      ws.onclose = () => {
+        if (ws !== screenWs) return;
         if (dot) dot.classList.remove('live');
-        if (document.getElementById('screenView').classList.contains('show')) {
-          if (screenStatus && screenStatus.style.display === 'none') {
+        if (!screenManualClose && document.getElementById('screenView')?.classList.contains('show')) {
+          if (screenReconnectAttempts < 5 && isPhoneConnectedNow) {
+            const delay = Math.min(4000, 1000 * Math.pow(2, screenReconnectAttempts));
+            screenReconnectAttempts++;
+            setScreenStatusMsg(L(`انقطع البث — جاري إعادة الاتصال (${screenReconnectAttempts}/5)...`, `Reconnecting stream (${screenReconnectAttempts}/5)...`), true);
+            screenReconnectTimer = setTimeout(() => {
+              if (!screenManualClose && document.getElementById('screenView')?.classList.contains('show')) {
+                startScreenStream(screenForceCompanion);
+              }
+            }, delay);
+          } else {
             setScreenStatusMsg(L('تم فصل البث — اضغط تحديث لإعادة الاتصال', 'Stream disconnected — click Refresh to reconnect'), false);
-          } else if (screenSpinner) {
-            screenSpinner.style.display = 'none';
           }
         }
       };
@@ -8762,34 +8880,50 @@
 
     function canvasToPhone(e) {
       const r = phoneCanvas.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) return { x: 0, y: 0 };
       return {
         x: Math.max(0, Math.min(phoneW, ((e.clientX - r.left) / r.width) * phoneW)),
         y: Math.max(0, Math.min(phoneH, ((e.clientY - r.top) / r.height) * phoneH))
       };
     }
 
-    // Real-time pointer tracking: 240Hz live drag on ADB, smart Tap / LongPress / Swipe Gesture on Anywhere Cloud!
+    // Real-time pointer tracking: 240Hz live drag on ADB, smart Tap / LongPress / Swipe Gesture on Companion!
     let pointerDown = false;
+    let lastPtr = { x: 0, y: 0 };
     let lastMoveSent = 0;
     let ptrStartTs = 0;
     let ptrPath = [];
     let lastWheelSent = 0;
 
-    phoneCanvas.addEventListener('mousedown', (e) => {
+    function releaseScreenPointer(pt) {
+      if (!pointerDown) return;
+      pointerDown = false;
+      const p = pt || lastPtr;
+      if (screenEngine === 'adb') {
+        sendCtrl({ type: 'touch', action: 1, x: p.x, y: p.y });
+      }
+      ptrPath = [];
+    }
+
+    phoneCanvas.addEventListener('pointerdown', (e) => {
+      if (!screenWs || screenWs.readyState !== 1) return;
       if (e.button === 2) { sendKey(4); return; } // right click = Back
       if (e.button !== 0) return;
+      try { phoneCanvas.setPointerCapture(e.pointerId); } catch (_) {}
       pointerDown = true;
       ptrStartTs = performance.now();
       const pt = canvasToPhone(e);
+      lastPtr = pt;
       ptrPath = [pt];
       if (screenEngine === 'adb') {
         sendCtrl({ type: 'touch', action: 0, x: pt.x, y: pt.y });
       }
     });
-    window.addEventListener('mousemove', (e) => {
+    phoneCanvas.addEventListener('pointermove', (e) => {
       if (!pointerDown) return;
       const now = performance.now();
       const pt = canvasToPhone(e);
+      lastPtr = pt;
       if (screenEngine === 'adb') {
         if (now - lastMoveSent < 4) return;
         lastMoveSent = now;
@@ -8801,11 +8935,14 @@
         }
       }
     });
-    window.addEventListener('blur', () => { pointerDown = false; });
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('blur', () => { releaseScreenPointer(); });
+    phoneCanvas.addEventListener('pointercancel', (e) => { releaseScreenPointer(canvasToPhone(e)); });
+    phoneCanvas.addEventListener('pointerup', (e) => {
       if (!pointerDown) return;
       pointerDown = false;
+      try { phoneCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
       const pt = canvasToPhone(e);
+      lastPtr = pt;
       if (screenEngine === 'adb') {
         sendCtrl({ type: 'touch', action: 1, x: pt.x, y: pt.y });
       } else {
@@ -8820,7 +8957,6 @@
           }
         } else {
           ptrPath.push(pt);
-          // Downsample path cleanly to <= 14 points for crisp Android Path gesture
           const maxPts = 14;
           const step = Math.max(1, Math.floor(ptrPath.length / maxPts));
           const flat = [];
@@ -8856,9 +8992,24 @@
 
     document.addEventListener('keydown', (e) => {
       if (!document.getElementById('screenView').classList.contains('show')) return;
+      if (e.isComposing) return;
       if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) return;
+      if (document.querySelector('.modal.show')) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
+        e.preventDefault();
+        navigator.clipboard?.readText?.().then(txt => { if (txt) sendCtrl({ type: 'text', text: txt }); }).catch(() => {});
+        return;
+      }
       if (e.key === 'Backspace') { e.preventDefault(); sendKey(67); }
       else if (e.key === 'Enter') { e.preventDefault(); sendKey(66); }
+      else if (e.key === 'Tab') { e.preventDefault(); sendKey(61); }
+      else if (e.key === 'Delete') { e.preventDefault(); sendKey(112); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sendKey(19); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); sendKey(20); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); sendKey(21); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); sendKey(22); }
+      else if (e.key === 'Home') { e.preventDefault(); sendKey(122); }
+      else if (e.key === 'End') { e.preventDefault(); sendKey(123); }
       else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         sendCtrl({ type: 'text', text: e.key });
@@ -8915,6 +9066,8 @@
         closePhoneScreenMirror();
         return;
       }
+      if (screenConnectBusy) return;
+      screenConnectBusy = true;
       showToast(L('جاري فتح شاشة الموبايل...', 'Opening phone screen...'));
       const screenOff = !!document.getElementById('optScreenOff')?.checked;
       const highFps = !!document.getElementById('optFps')?.checked;
@@ -8935,7 +9088,8 @@
         } else {
           showToast((r && r.error) || L('تأكد من اتصال الموبايل بالإنترنت', 'Make sure your phone is connected to the internet'));
         }
-      }).catch(() => showToast(L('تعذر فتح شاشة الموبايل', 'Failed to open phone screen')));
+      }).catch(() => showToast(L('تعذر فتح شاشة الموبايل', 'Failed to open phone screen')))
+        .finally(() => { screenConnectBusy = false; });
     }
 
     function clearClipboard(silent) {
@@ -10752,7 +10906,7 @@
           triggerWebViewNativeDropOut(info);
         });
 
-        window.addEventListener('blur', () => { pointerDown = false; });
+        window.addEventListener('blur', () => { cleanupPtrDrag(false); resetAllDragState(); });
     window.addEventListener('mouseup', (e) => {
           if (!ptrDrag) return;
           ptrDrag.released = true;
@@ -11391,6 +11545,9 @@
         hydrateFolderStats(dir, allDirItems, forceFresh);
       } catch (e) {
         if (e && e.name === 'AbortError') return;
+        if (!cached) {
+          grid.innerHTML = `<div class="empty" style="display:flex;flex-direction:column;align-items:center;gap:10px;"><div>${L('تعذر تحميل المجلد', 'Failed to load folder')}</div><button class="icon-btn" onclick="loadDir('${escapeHtml(dir)}', true)">↻ ${L('إعادة المحاولة', 'Retry')}</button></div>`;
+        }
       } finally {
         if (forceFresh) setRefreshSpinning(false);
       }
@@ -11697,6 +11854,10 @@
     let _previewPrefetchTimer = null;
     function cleanupPreviewResources() {
       if (_previewPrefetchTimer) { clearTimeout(_previewPrefetchTimer); _previewPrefetchTimer = null; }
+      if (typeof window._pdfDestroyDoc === 'function') {
+        try { window._pdfDestroyDoc(); } catch (_) {}
+      }
+      window._pdfUnsavedCheck = null;
       const prevStage = document.getElementById('imgStage');
       if (prevStage && prevStage._cleanup) { try { prevStage._cleanup(); } catch (_) {} }
       const box = document.getElementById('modalBox');
@@ -11827,6 +11988,9 @@
       bar.classList.add('show');
       document.body.classList.add('has-audio-bar');
       const url = '/api/preview?path=' + encodeURIComponent(item.path);
+      el.onerror = () => {
+        showToast(L('تعذر تشغيل هذا الملف الصوتي', 'Unable to play this audio file'));
+      };
       el.src = url;
       el.playbackRate = _audioSpeeds[_audioSpeedIdx];
       el.play().catch(() => {});
@@ -12373,19 +12537,18 @@
         fsBtn.onclick = toggleFs;
         vid.addEventListener('dblclick', (e) => { e.preventDefault(); toggleFs(); });
 
-        let vpIdleTimer = null;
         const wakeVpFs = () => {
           vpWrap.classList.remove('vp-idle');
-          clearTimeout(vpIdleTimer);
+          clearTimeout(window._activeVpIdleTimer);
           if (document.fullscreenElement === vpWrap && !vid.paused) {
-            vpIdleTimer = setTimeout(() => {
+            window._activeVpIdleTimer = setTimeout(() => {
               if (document.fullscreenElement === vpWrap && !vid.paused) vpWrap.classList.add('vp-idle');
             }, 2200);
           }
         };
         vpWrap.addEventListener('mousemove', wakeVpFs);
         vpWrap.addEventListener('mousedown', wakeVpFs);
-        vid.addEventListener('pause', () => { clearTimeout(vpIdleTimer); vpWrap.classList.remove('vp-idle'); });
+        vid.addEventListener('pause', () => { clearTimeout(window._activeVpIdleTimer); vpWrap.classList.remove('vp-idle'); });
         vid.addEventListener('play', wakeVpFs);
         if (!document._talqaVpFsBound) {
           document._talqaVpFsBound = true;
@@ -12396,7 +12559,7 @@
             if (document.fullscreenElement === curWrap) {
               curWrap.classList.remove('vp-idle');
             } else {
-              clearTimeout(vpIdleTimer);
+              clearTimeout(window._activeVpIdleTimer);
               curWrap.classList.remove('vp-idle');
             }
           });
@@ -13522,7 +13685,7 @@
         openAudioPlayer(item);
         return;
       } else {
-        box.innerHTML = `<div style="padding:40px 60px;background:#121722;border-radius:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;"><svg style="width:48px;height:48px;color:rgba(255,255,255,0.72);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><div style="font-size:14px;font-weight:700;color:rgba(255,255,255,0.9);">${escapeHtml(item.name)}</div></div>`;
+        box.innerHTML = `<div style="padding:40px 60px;background:var(--card-bg);border:1px solid var(--line);border-radius:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;"><svg style="width:48px;height:48px;color:var(--muted);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><div style="font-size:14px;font-weight:700;color:var(--text-strong);">${escapeHtml(item.name)}</div></div>`;
       }
       document.getElementById('modalDownload').onclick = () => {
         const paths = getPreviewActionPaths();
@@ -14147,6 +14310,11 @@
     let pairModalLocked = false;
     async function disconnectPhone() {
       try {
+        if (document.getElementById('screenView')?.classList.contains('show')) closePhoneScreenMirror();
+        closeAudioPlayer();
+        ['notifDrawerModal', 'clipDrawerModal', 'autoBackupModal', 'imgToPdfModal'].forEach(id => {
+          document.getElementById(id)?.classList.remove('show');
+        });
         applyStatusSnapshot({ connected: false, mode: 'none', channel: 'none' });
         await fetch('/api/companion-unpair', { method: 'POST' });
         clientDirCache.clear();
@@ -14686,6 +14854,11 @@
         hideCtxMenu();
         if (document.getElementById('dialogModal').classList.contains('show')) closeDialog(null);
         else if (document.getElementById('pcFolderModal')?.classList.contains('show')) closePcFolderModal(null);
+        else if (document.getElementById('updateModal')?.classList.contains('show')) { if (!updBusy) closeUpdateModal(); }
+        else if (document.getElementById('imgToPdfModal')?.classList.contains('show')) closeImgToPdfModal?.() || document.getElementById('imgToPdfModal').classList.remove('show');
+        else if (document.getElementById('autoBackupModal')?.classList.contains('show')) closeAutoBackupModal?.() || document.getElementById('autoBackupModal').classList.remove('show');
+        else if (document.getElementById('clipDrawerModal')?.classList.contains('show')) closeClipDrawer?.() || document.getElementById('clipDrawerModal').classList.remove('show');
+        else if (document.getElementById('notifDrawerModal')?.classList.contains('show')) closeNotifDrawer?.() || document.getElementById('notifDrawerModal').classList.remove('show');
         else if (document.getElementById('sortMenu')?.classList.contains('show')) document.getElementById('sortMenu').classList.remove('show');
         else if (document.getElementById('spotlightModal')?.classList.contains('show')) closeSpotlight();
         else if (document.getElementById('videoStudioModal')?.classList.contains('show')) closeVideoStudio();
@@ -14707,7 +14880,9 @@
         } else if (fileClipboard.paths.length) {
           clearClipboard(false);
         }
+        return;
       }
+      if (document.getElementById('screenView').classList.contains('show')) return;
       if (document.getElementById('spotlightModal').classList.contains('show')) {
         if (e.key === 'Escape') { e.preventDefault(); closeSpotlight(); return; }
         if (e.key === 'ArrowDown') { e.preventDefault(); moveSpotlightSel(1); return; }
@@ -15988,6 +16163,7 @@
       } catch (_) {
         const subEl = document.getElementById('cleanerSub');
         if (subEl && !cleanerFiles.length) subEl.textContent = L('تعذر فحص الملفات', 'Failed to scan files');
+        if (listEl && !cleanerFiles.length) listEl.innerHTML = `<div class="empty">${L('تعذر فحص الملفات — تأكد من اتصال الموبايل', 'Failed to scan files')}</div>`;
       } finally {
         if (forceFresh) setRefreshSpinning(false);
       }
@@ -16921,6 +17097,11 @@
     function closeDocScannerModal() {
       cancelPhoneScanner(true);
       scanCropMode = false;
+      for (const p of scannedPages) {
+        if (p && typeof p.origUrl === 'string' && p.origUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(p.origUrl); } catch (_) {}
+        }
+      }
       document.getElementById('scanCropBar')?.classList.remove('show');
       document.getElementById('scanOcrDrawer')?.classList.remove('show');
       document.getElementById('scanDocModal').classList.remove('show');
@@ -19463,6 +19644,9 @@
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       if ((e.key === 'e' || e.key === 'E') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (document.getElementById('dialogModal')?.classList.contains('show')
+          || document.getElementById('spotlightModal')?.classList.contains('show')
+          || document.getElementById('imgToPdfModal')?.classList.contains('show')) return;
         if (document.getElementById('modal')?.classList.contains('show') && previewItem) {
           if (previewItem.kind === 'image' && !document.getElementById('photoEditorModal')?.classList.contains('show')) {
             e.preventDefault();
@@ -19594,7 +19778,7 @@
         let visualGroups = [];
         let blurryList = cleanerDupScan.blurry || [];
 
-        if (needVisual && photos.length >= 2) {
+        if (needVisual && photos.length >= 1) {
           cleanerDupScan.scanned = 0;
           cleanerDupScan.total = photos.length;
           const results = [];
@@ -19655,10 +19839,10 @@
           }
           blurryList = results.filter(r => r.blurVar < 185).sort((a, b) => a.blurVar - b.blurVar);
           cleanerDupScan.blurry = blurryList;
-          cleanerDupScan.blurDone = true;
+          if (currentDir === '__cleaner__') cleanerDupScan.blurDone = true;
         }
 
-        if (tabId === 'duplicates' || forceRescan || !cleanerDupScan.dupDone) {
+        if ((tabId === 'duplicates' || forceRescan || !cleanerDupScan.dupDone) && currentDir === '__cleaner__') {
           const merged = [...exactGroups, ...visualGroups];
           merged.sort((a, b) => (Number(b.wastedBytes) || 0) - (Number(a.wastedBytes) || 0));
           let extraCount = 0, reclaimBytes = 0;
@@ -19862,6 +20046,10 @@
     }
 
     function openVideoStudio(itemOverride) {
+      if (vsBusy) {
+        showToast(L('جاري معالجة فيديو حالياً...', 'Video processing in progress...'));
+        return;
+      }
       const it = itemOverride || previewItem;
       if (!it || it.kind !== 'video') return;
       vsItem = it;
@@ -19917,6 +20105,10 @@
     }
 
     function closeVideoStudio() {
+      if (vsBusy) {
+        showToast(L('انتظر انتهاء المعالجة...', 'Please wait for processing to finish...'));
+        return;
+      }
       const vid = document.getElementById('vsVideoEl');
       if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {} }
       document.getElementById('videoStudioModal').classList.remove('show');
@@ -19939,6 +20131,7 @@
     }
 
     function onVsRangeChange(which) {
+      if (vsDuration <= 0) return;
       const sr = document.getElementById('vsStartRange');
       const er = document.getElementById('vsEndRange');
       let s = parseFloat(sr.value || '0'), e = parseFloat(er.value || '0');
@@ -20526,8 +20719,12 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ runNow: true })
       })).json().catch(() => null);
-      if (d) applyAutoBackupSnapshot(d);
-      showToast(L('بدأ فحص ونسخ صور الكاميرا الجديدة...', 'Started camera backup scan...'));
+      if (d && d.ok !== false) {
+        applyAutoBackupSnapshot(d);
+        showToast(L('بدأ فحص ونسخ صور الكاميرا الجديدة...', 'Started camera backup scan...'));
+      } else {
+        showToast((d && d.error) || L('تعذر بدء النسخ الاحتياطي', 'Failed to start auto-backup'));
+      }
     }
 
     // ==================== 6) PHONE CONTROLS, NOW PLAYING & RING MY PHONE ====================
@@ -20578,19 +20775,25 @@
       } catch (_) {}
     }
 
-    // Keep battery & Now Playing track fresh smoothly every 6s when app is visible
+    // Keep battery & Now Playing track fresh smoothly every 15s when app is visible
     setInterval(() => {
       if (!document.hidden && document.getElementById('deviceCard')?.classList.contains('show')) {
-        refreshDeviceInfo(true);
+        refreshDeviceInfo(false);
       }
-    }, 6000);
+    }, 15000);
 
     async function toggleRingMyPhone() {
-      const next = !window._phoneRinging;
+      const prev = !!window._phoneRinging;
+      const next = !prev;
       window._phoneRinging = next;
       const btn = document.getElementById('devCtrlRingBtn');
       if (btn) btn.classList.toggle('ringing', next);
-      await sendPhoneControl(next ? 'ring_start' : 'ring_stop');
+      try {
+        await sendPhoneControl(next ? 'ring_start' : 'ring_stop');
+      } catch (_) {
+        window._phoneRinging = prev;
+        if (btn) btn.classList.toggle('ringing', prev);
+      }
     }
 
     // ==================== 7) APPS / APK MANAGER (MULTI-SELECT + MARQUEE + DRAG OUT AS APK!) ====================
@@ -21152,7 +21355,8 @@
       }
     }
 
-    setInterval(() => { if (!document.hidden && (!sseConnected || isPhoneConnectedNow)) refreshStatus(false); }, 2500);
+    setInterval(() => { if (!document.hidden && !sseConnected) refreshStatus(false); }, 2500);
+    setInterval(() => { if (!document.hidden && sseConnected) refreshStatus(false); }, 20000);
     window.addEventListener('offline', () => applyStatusSnapshot({ connected: false, mode: 'none', channel: 'none' }));
     window.addEventListener('online', () => refreshStatus(true));
     setInterval(() => { if (!document.hidden) liveSyncCurrentView(); }, 10000);

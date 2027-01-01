@@ -98,7 +98,7 @@ public class ClipActivity extends Activity {
         String b64 = intent.getStringExtra("paths_b64");
         if (b64 == null || b64.trim().isEmpty()) { finishSilently(); return; }
 
-        String decoded;
+        final String decoded;
         try {
             decoded = new String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8);
         } catch (Exception e) {
@@ -107,49 +107,66 @@ public class ClipActivity extends Activity {
             return;
         }
 
-        String[] lines = decoded.split("\n");
-        final List<Uri> uris = new ArrayList<Uri>();
-        for (String line : lines) {
-            if (line == null || line.trim().isEmpty()) continue;
-            Uri u = resolveMediaUri(line);
-            if (u != null) uris.add(u);
-            else Log.w(TAG, "Not indexed in MediaStore: " + line);
-        }
-
-        if (uris.isEmpty()) {
-            finishSilently();
-            return;
-        }
-
-        final ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) {
-            finishSilently();
-            return;
-        }
-
-        // Put ALL selected image URIs into a single ClipData (instant ~25ms, zero repeated toasts!).
-        // FashaKeyboard's ClipboardManager loops through clip.itemCount and saves EVERY image into its Clipboard History!
-        ClipData clip = null;
-        for (int i = 0; i < uris.size(); i++) {
-            Uri u = uris.get(i);
-            if (clip == null) {
-                clip = ClipData.newUri(getContentResolver(), "TalqaPhone", u);
-            } else {
-                clip.addItem(new ClipData.Item(u));
-            }
-        }
-        if (clip != null) {
-            try {
-                cm.setPrimaryClip(clip);
-                Log.i(TAG, "Copied " + clip.getItemCount() + " URI(s) in 1 ClipData");
-            } catch (Exception e) {
-                Log.e(TAG, "setPrimaryClip failed: " + e.getMessage());
-            }
-        }
-        handler.postDelayed(new Runnable() {
+        new Thread(new Runnable() {
             @Override
-            public void run() { finishSilently(); }
-        }, 60);
+            public void run() {
+                String[] lines = decoded.split("\n");
+                final List<Uri> uris = new ArrayList<Uri>();
+                for (String line : lines) {
+                    if (line == null || line.trim().isEmpty()) continue;
+                    Uri u = resolveMediaUri(line);
+                    if (u != null) uris.add(u);
+                    else Log.w(TAG, "Not indexed in MediaStore: " + line);
+                }
+
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (uris.isEmpty()) {
+                            finishSilently();
+                            return;
+                        }
+
+                        final ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm == null) {
+                            finishSilently();
+                            return;
+                        }
+
+                        // Put ALL selected image URIs into a single ClipData (instant ~25ms, zero repeated toasts!).
+                        // FashaKeyboard's ClipboardManager loops through clip.itemCount and saves EVERY image into its Clipboard History!
+                        ClipData clip = null;
+                        for (int i = 0; i < uris.size(); i++) {
+                            Uri u = uris.get(i);
+                            if (clip == null) {
+                                clip = ClipData.newUri(getContentResolver(), "TalqaPhone", u);
+                            } else {
+                                clip.addItem(new ClipData.Item(u));
+                            }
+                        }
+                        if (clip != null) {
+                            try {
+                                cm.setPrimaryClip(clip);
+                                Log.i(TAG, "Copied " + clip.getItemCount() + " URI(s) in 1 ClipData");
+                            } catch (Exception e) {
+                                Log.e(TAG, "setPrimaryClip failed: " + e.getMessage());
+                            }
+                        }
+                        handler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() { finishSilently(); }
+                        }, 60);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     private void finishSilently() {

@@ -837,6 +837,7 @@ public class ScanDocActivity extends Activity implements SurfaceHolder.Callback 
     @Override
     protected void onDestroy() {
         if (activeInstance == this) activeInstance = null;
+        mainHandler.removeCallbacksAndMessages(null);
         notifyPcStateAsync(pageCount > 0 ? "done" : "cancelled");
         releaseCam();
         if (uploadExec != null) {

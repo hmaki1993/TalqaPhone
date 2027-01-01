@@ -23,9 +23,8 @@ public class ApkFileProvider extends ContentProvider {
         try {
             String abs = file.getCanonicalPath();
             String extRoot = Environment.getExternalStorageDirectory().getCanonicalPath();
-            if (abs.startsWith(extRoot)) {
-                String rel = abs.substring(extRoot.length());
-                while (rel.startsWith("/")) rel = rel.substring(1);
+            if (abs.startsWith(extRoot + File.separator)) {
+                String rel = abs.substring(extRoot.length() + 1);
                 return new Uri.Builder()
                         .scheme("content")
                         .authority(AUTHORITY)
@@ -33,9 +32,9 @@ public class ApkFileProvider extends ContentProvider {
                         .appendEncodedPath(Uri.encode(rel, "/"))
                         .build();
             }
-            return Uri.fromFile(file);
+            return null;
         } catch (Exception e) {
-            return Uri.fromFile(file);
+            return null;
         }
     }
 
@@ -111,7 +110,7 @@ public class ApkFileProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         File f = resolveFile(uri);
-        if (f == null || !f.exists()) throw new FileNotFoundException("File not found");
+        if (f == null || !f.exists() || !f.isFile()) throw new FileNotFoundException("File not found");
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
@@ -129,10 +128,11 @@ public class ApkFileProvider extends ContentProvider {
         File f = resolveFile(u);
         String[] cols = (p != null && p.length > 0) ? p : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         MatrixCursor mc = new MatrixCursor(cols, 1);
+        if (f == null || !f.exists() || !f.isFile()) return mc;
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
-            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = f != null ? f.getName() : "";
-            else if (OpenableColumns.SIZE.equals(cols[i])) row[i] = (f != null && f.exists()) ? f.length() : 0L;
+            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = f.getName();
+            else if (OpenableColumns.SIZE.equals(cols[i])) row[i] = f.length();
         }
         mc.addRow(row);
         return mc;

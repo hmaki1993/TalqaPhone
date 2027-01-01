@@ -103,6 +103,10 @@ $newVer = if ($Version -ne "") { $Version.TrimStart('v', 'V') } else { [string]$
 if (-not $NoBump -or $Version -ne "") {
   $vObj.versionCode = $newCode
   $vObj.version = $newVer
+  if ($vObj.repo) {
+    $vObj.downloadUrl = "https://github.com/$($vObj.repo)/releases/download/v$newVer/TalqaPhone.apk"
+    $vObj.pcDownloadUrl = "https://github.com/$($vObj.repo)/releases/download/v$newVer/TalqaPhone_Setup.exe"
+  }
   [System.IO.File]::WriteAllText($VerPath, ($vObj | ConvertTo-Json -Compress), $utf8NoBom)
 
   $manifestRaw = [System.IO.File]::ReadAllText($ManifestPath, [System.Text.Encoding]::UTF8)

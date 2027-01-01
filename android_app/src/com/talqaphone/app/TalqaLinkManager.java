@@ -34,6 +34,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -43,6 +44,10 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Clean, self-contained PC <-> Phone Wi-Fi/USB link state machine:
@@ -74,6 +79,8 @@ public class TalqaLinkManager {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService linkExec = Executors.newSingleThreadExecutor();
     private final Set<Socket> activeTunnels = Collections.synchronizedSet(new HashSet<Socket>());
+    private final List<Thread> tunnelThreads = Collections.synchronizedList(new ArrayList<Thread>());
+    private final AtomicBoolean heartbeatInFlight = new AtomicBoolean(false);
     private final Object lockMonitor = new Object();
 
     private volatile boolean alive = false;
@@ -82,6 +89,7 @@ public class TalqaLinkManager {
     private volatile boolean usingRemoteCloud = false;
     private volatile boolean pcReachable = false;
     private volatile int currentState = STATE_SEARCHING;
+    private volatile boolean lastNotifiedCloud = false;
     private volatile int hbFailStreak = 0;
     private volatile long lastUdpDiscoverTs = 0L;
     private volatile long lastRdvDiscoverTs = 0L;
@@ -121,11 +129,23 @@ public class TalqaLinkManager {
         @Override
         public void run() {
             if (!alive) return;
-            if (isInternetConnected || isLanConnected) {
-                linkExec.execute(new Runnable() {
-                    @Override
-                    public void run() { sendHeartbeatAndMaybeCheckUpdate(); }
-                });
+            if ((isInternetConnected || isLanConnected) && !linkExec.isShutdown()) {
+                if (heartbeatInFlight.compareAndSet(false, true)) {
+                    try {
+                        linkExec.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    sendHeartbeatAndMaybeCheckUpdate();
+                                } finally {
+                                    heartbeatInFlight.set(false);
+                                }
+                            }
+                        });
+                    } catch (Exception e) {
+                        heartbeatInFlight.set(false);
+                    }
+                }
             }
             mainHandler.postDelayed(this, pcReachable ? 3000L : 2500L);
         }
@@ -180,6 +200,12 @@ public class TalqaLinkManager {
         try { if (udpResponderSock != null) udpResponderSock.close(); } catch (Exception ignored) {}
         udpResponderSock = null;
         closeAllTunnels();
+        synchronized (tunnelThreads) {
+            for (Thread t : tunnelThreads) {
+                try { t.interrupt(); } catch (Exception ignored) {}
+            }
+            tunnelThreads.clear();
+        }
         if (udpResponderThread != null) { try { udpResponderThread.interrupt(); } catch (Exception ignored) {} udpResponderThread = null; }
         try { linkExec.shutdownNow(); } catch (Exception ignored) {}
         updatePowerLocks(false);
@@ -235,8 +261,10 @@ public class TalqaLinkManager {
     }
 
     private void updateState(final int newState, final String pcHost) {
-        if (currentState == newState) return;
+        boolean cloudNow = usingRemoteCloud;
+        if (currentState == newState && !(newState == STATE_CONNECTED && lastNotifiedCloud != cloudNow)) return;
         currentState = newState;
+        lastNotifiedCloud = cloudNow;
         if (callbacks != null) {
             mainHandler.post(new Runnable() {
                 @Override
@@ -328,12 +356,9 @@ public class TalqaLinkManager {
                 @Override
                 public void onAvailable(Network network) {
                     isLanConnected = true;
-                    usingRemoteCloud = false;
-                    globalRemoteCloud = false;
                     hbFailStreak = 0;
                     lastUdpDiscoverTs = 0L;
                     updatePowerLocks(true);
-                    closeAllTunnels();
                     reconnectNow();
                 }
 
@@ -456,6 +481,7 @@ public class TalqaLinkManager {
                 public void run() { runTunnelWorker(workerIdx); }
             }, "TalqaTunnel-" + i);
             t.setDaemon(true);
+            tunnelThreads.add(t);
             t.start();
         }
     }
@@ -655,12 +681,19 @@ public class TalqaLinkManager {
                             String token = prefs.getString("token", "");
                             if (token == null || token.isEmpty()) continue;
                             String[] parts = txt.split("\\|");
-                            if (parts.length < 2 || !sha256Hex16(token).equals(parts[1].trim())) continue;
+                            if (parts.length < 6) continue;
+                            if (!constantTimeEquals(sha256Hex16(token), parts[1].trim())) continue;
 
-                            int newPort = parts.length >= 3 ? parsePort(parts[2].trim(), 8780) : 8780;
-                            String newPcIp = (parts.length >= 4 && !parts[3].trim().isEmpty())
-                                    ? parts[3].trim()
-                                    : pkt.getAddress().getHostAddress();
+                            int newPort = parsePort(parts[2].trim(), 8780);
+                            String rawPcIp = parts[3].trim();
+                            String pktIp = pkt.getAddress().getHostAddress();
+                            String newPcIp = (!rawPcIp.isEmpty()) ? rawPcIp : pktIp;
+                            String nonce = parts[4].trim();
+                            String mac = parts[5].trim();
+                            if (nonce.isEmpty() || !isPrivateLanIp(newPcIp)) continue;
+                            String expectedMac = hmacHex32(token, "FIND|" + newPort + "|" + rawPcIp + "|" + nonce);
+                            if (!constantTimeEquals(expectedMac, mac)) continue;
+
                             if (newPcIp != null && !newPcIp.isEmpty()) {
                                 String oldIp = prefs.getString("pc_host", "");
                                 int oldPort = prefs.getInt("pc_port", 8780);
@@ -671,7 +704,9 @@ public class TalqaLinkManager {
                                 }
                             }
                             String myIp = getLocalLanIp();
-                            byte[] reply = ("TALQA_PHONE_HERE|" + HttpFileServer.PORT + "|" + Build.MODEL + "|" + (myIp != null ? myIp : "") + "|" + sha256Hex16(token)).getBytes(StandardCharsets.UTF_8);
+                            if (myIp == null) myIp = "";
+                            String replyMac = hmacHex32(token, "PHONE|" + HttpFileServer.PORT + "|" + myIp + "|" + nonce);
+                            byte[] reply = ("TALQA_PHONE_HERE|" + HttpFileServer.PORT + "|" + Build.MODEL + "|" + myIp + "|" + nonce + "|" + replyMac).getBytes(StandardCharsets.UTF_8);
                             DatagramPacket rp = new DatagramPacket(reply, reply.length, pkt.getAddress(), pkt.getPort());
                             ds.send(rp);
                             reconnectNow();
@@ -694,7 +729,9 @@ public class TalqaLinkManager {
         if (token == null || token.isEmpty() || !isLanConnected) return false;
         DatagramSocket ds = null;
         try {
-            byte[] msg = ("TALQA_DISCOVER|" + sha256Hex16(token)).getBytes(StandardCharsets.UTF_8);
+            String nonce = randomNonce16();
+            String discMac = hmacHex32(token, "DISCOVER|" + nonce);
+            byte[] msg = ("TALQA_DISCOVER|" + sha256Hex16(token) + "|" + nonce + "|" + discMac).getBytes(StandardCharsets.UTF_8);
             ds = new DatagramSocket();
             ds.setBroadcast(true);
             ds.setSoTimeout(1500);
@@ -719,33 +756,39 @@ public class TalqaLinkManager {
             } catch (Exception ignored) {}
 
             byte[] rx = new byte[512];
-            DatagramPacket resp = new DatagramPacket(rx, rx.length);
-            ds.receive(resp);
-            String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
-            if (reply.startsWith("TALQA_HERE|")) {
-                String[] parts = reply.split("\\|", 5);
-                String expectedHash = sha256Hex16(token);
-                if (parts.length >= 5 && !expectedHash.equals(parts[4].trim())) return false;
-                if (parts.length < 5) return false;
-                int newPort = parts.length >= 2 ? parsePort(parts[1].trim(), 8780) : 8780;
-                String pcName = parts.length >= 3 ? parts[2].trim() : "";
-                String newIp = (parts.length >= 4 && !parts[3].trim().isEmpty())
-                        ? parts[3].trim()
-                        : resp.getAddress().getHostAddress();
-                if (newIp != null && !newIp.isEmpty()) {
-                    String oldIp = prefs.getString("pc_host", "");
-                    int oldPort = prefs.getInt("pc_port", 8780);
-                    SharedPreferences.Editor ed = prefs.edit()
-                            .putString("pc_host", newIp)
-                            .putInt("pc_port", newPort);
-                    if (!pcName.isEmpty()) ed.putString("pc_name", pcName);
-                    ed.apply();
-                    if (!newIp.equals(oldIp) || newPort != oldPort) {
-                        Log.i(TAG, "UDP Auto-Discovery updated PC -> " + newIp + ":" + newPort);
-                        closeAllTunnels();
-                    }
-                    return true;
+            long deadline = System.currentTimeMillis() + 1500L;
+            while (System.currentTimeMillis() < deadline) {
+                int rem = (int) Math.max(100L, deadline - System.currentTimeMillis());
+                ds.setSoTimeout(rem);
+                DatagramPacket resp = new DatagramPacket(rx, rx.length);
+                ds.receive(resp);
+                String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
+                if (!reply.startsWith("TALQA_HERE|")) continue;
+                String[] parts = reply.split("\\|", 6);
+                if (parts.length < 6) continue;
+                int newPort = parsePort(parts[1].trim(), 8780);
+                String pcName = parts[2].trim();
+                String rawIp = parts[3].trim();
+                String rNonce = parts[4].trim();
+                String rMac = parts[5].trim();
+                if (!nonce.equals(rNonce)) continue;
+                String newIp = !rawIp.isEmpty() ? rawIp : resp.getAddress().getHostAddress();
+                if (!isPrivateLanIp(newIp)) continue;
+                String expectedMac = hmacHex32(token, "HERE|" + newPort + "|" + rawIp + "|" + rNonce);
+                if (!constantTimeEquals(expectedMac, rMac)) continue;
+
+                String oldIp = prefs.getString("pc_host", "");
+                int oldPort = prefs.getInt("pc_port", 8780);
+                SharedPreferences.Editor ed = prefs.edit()
+                        .putString("pc_host", newIp)
+                        .putInt("pc_port", newPort);
+                if (!pcName.isEmpty()) ed.putString("pc_name", pcName);
+                ed.apply();
+                if (!newIp.equals(oldIp) || newPort != oldPort) {
+                    Log.i(TAG, "UDP Auto-Discovery updated PC -> " + newIp + ":" + newPort);
+                    closeAllTunnels();
                 }
+                return true;
             }
         } catch (Exception ignored) {
         } finally {
@@ -924,6 +967,50 @@ public class TalqaLinkManager {
         } catch (Exception e) {
             return def;
         }
+    }
+
+    private static boolean isPrivateLanIp(String ip) {
+        if (ip == null || ip.isEmpty()) return false;
+        String[] segs = ip.trim().split("\\.");
+        if (segs.length != 4) return false;
+        try {
+            int a = Integer.parseInt(segs[0]);
+            int b = Integer.parseInt(segs[1]);
+            int c = Integer.parseInt(segs[2]);
+            int d = Integer.parseInt(segs[3]);
+            if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+            return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String randomNonce16() {
+        byte[] b = new byte[8];
+        new SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(16);
+        for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    private static String hmacHex32(String key, String msg) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] dig = mac.doFinal(msg.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(32);
+            for (int i = 0; i < 16 && i < dig.length; i++) {
+                sb.append(String.format(Locale.US, "%02x", dig[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String sha256Hex16(String input) {

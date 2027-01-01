@@ -122,9 +122,10 @@ public class ClipTrampolineActivity extends Activity {
             return;
         }
 
-        // Mode 2: 1-Tap "Send Clipboard to PC" from top notification bar (only internal package Intent)
-        boolean isInternal = getPackageName().equals(intent.getPackage())
-                || (getCallingPackage() != null && getPackageName().equals(getCallingPackage()));
+        // Mode 2: 1-Tap "Send Clipboard to PC" from top notification bar (only internal package Intent + secret)
+        boolean isInternal = (getPackageName().equals(intent.getPackage())
+                || (getCallingPackage() != null && getPackageName().equals(getCallingPackage())))
+                && TalqaServerService.INTERNAL_INTENT_SECRET.equals(intent.getStringExtra("internal_secret"));
         if ("push_clip".equals(intent.getStringExtra("mode")) && isInternal) {
             boolean sent = false;
             try {
@@ -191,7 +192,16 @@ public class ClipTrampolineActivity extends Activity {
                         if (!uris.isEmpty()) {
                             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                             if (cm != null) {
-                                ClipData clip = ClipData.newUri(getContentResolver(), "TalqaPhone", uris.get(0));
+                                java.util.LinkedHashSet<String> mimeSet = new java.util.LinkedHashSet<String>();
+                                for (Uri u : uris) {
+                                    try {
+                                        String mt = getContentResolver().getType(u);
+                                        if (mt != null && !mt.isEmpty()) mimeSet.add(mt);
+                                    } catch (Exception ignored) {}
+                                }
+                                if (mimeSet.isEmpty()) mimeSet.add("*/*");
+                                String[] mimes = mimeSet.toArray(new String[0]);
+                                ClipData clip = new ClipData(new android.content.ClipDescription("TalqaPhone", mimes), new ClipData.Item(uris.get(0)));
                                 for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
                                 try {
                                     cm.setPrimaryClip(clip);
@@ -213,6 +223,7 @@ public class ClipTrampolineActivity extends Activity {
             @Override
             public void run() {
                 byte[] capturedBytes = null;
+                boolean tooLarge = false;
                 String resolvedMime = hintMime;
                 java.io.InputStream is = null;
                 try {
@@ -224,10 +235,13 @@ public class ClipTrampolineActivity extends Activity {
                         byte[] buf = new byte[32768];
                         int rd;
                         while ((rd = is.read(buf)) > 0) {
+                            if (baos.size() + rd > 24 * 1024 * 1024) {
+                                tooLarge = true;
+                                break;
+                            }
                             baos.write(buf, 0, rd);
-                            if (baos.size() > 24 * 1024 * 1024) break;
                         }
-                        capturedBytes = baos.toByteArray();
+                        if (!tooLarge) capturedBytes = baos.toByteArray();
                     }
                 } catch (Exception ignored) {
                 } finally {
@@ -235,6 +249,15 @@ public class ClipTrampolineActivity extends Activity {
                     handler.post(new Runnable() {
                         @Override public void run() { finishSilently(); }
                     });
+                }
+                if (tooLarge) {
+                    new Handler(Looper.getMainLooper()).post(new Runnable() {
+                        @Override
+                        public void run() {
+                            android.widget.Toast.makeText(appCtx, "Image too large (>24 MB)", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
                 }
                 if (capturedBytes == null || capturedBytes.length < 200) return;
 

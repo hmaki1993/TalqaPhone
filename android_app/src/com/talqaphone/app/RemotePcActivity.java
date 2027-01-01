@@ -189,6 +189,10 @@ public class RemotePcActivity extends Activity {
     private LinearLayout bottomStatusPill;
     private View bottomStatusDot;
     private TextView bottomStatusTxt;
+    private LinearLayout pcAudioPill;
+    private android.widget.ImageView pcAudioPillIco;
+    private PcVolumeBarOverlayView pcVolumeOverlay;
+    private int pcVolumeLevel = 50;
     private FrameLayout radialOrbBtn;
     private android.widget.ImageView radialOrbIco;
     private RadialPieOverlayView radialPieOverlay;
@@ -196,6 +200,7 @@ public class RemotePcActivity extends Activity {
     private ScrollWheelBarView scrollWheelBar;
     private android.net.wifi.WifiManager.WifiLock lowLatWifiLock = null;
     private SurfaceView videoSurfaceView;
+    private View videoCoverView;
     private volatile float lastSurfSx = -1f, lastSurfSy = -1f, lastSurfTx = Float.NaN, lastSurfTy = Float.NaN;
     private volatile java.util.List<TalqaHubData.PcWindow> cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>();
     private volatile Surface videoSurface = null;
@@ -634,6 +639,11 @@ public class RemotePcActivity extends Activity {
                             }
                             pcInputWs = sock;
                         }
+                        try {
+                            OutputStream osInit = sock.getOutputStream();
+                            osInit.write("{\"type\":\"get_vol\"}\n".getBytes(StandardCharsets.UTF_8));
+                            osInit.flush();
+                        } catch (Exception ignored) {}
                         final WsTunnelSocket keepSock = sock;
                         Thread pingT = new Thread(new Runnable() {
                             @Override public void run() {
@@ -685,6 +695,21 @@ public class RemotePcActivity extends Activity {
                                             handleAutoCaretDetected();
                                         }
                                     });
+                                } else if (ln.contains("\"vol\"")) {
+                                    try {
+                                        JSONObject vj = new JSONObject(ln);
+                                        if (vj.has("vol")) {
+                                            final int vPct = Math.max(0, Math.min(100, vj.optInt("vol", pcVolumeLevel)));
+                                            mainHandler.post(new Runnable() {
+                                                @Override public void run() {
+                                                    if (pcVolumeOverlay == null || !pcVolumeOverlay.isActivelyDragging()) {
+                                                        pcVolumeLevel = vPct;
+                                                        if (pcVolumeOverlay != null) pcVolumeOverlay.invalidate();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    } catch (Exception ignored) {}
                                 }
                             }
                         }
@@ -787,11 +812,11 @@ public class RemotePcActivity extends Activity {
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 19; hKbps = 4500; hGop = 120;
+                            hFps = 30; hCq = 19; hKbps = 4500; hGop = 60;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 26; hKbps = 1400; hGop = 120;
+                            hFps = 24; hCq = 24; hKbps = 1200; hGop = 48;
                         } else {
-                            hFps = 60; hCq = 22; hKbps = 2800; hGop = 120;
+                            hFps = 30; hCq = 21; hKbps = 2500; hGop = 60;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -1002,7 +1027,7 @@ public class RemotePcActivity extends Activity {
                     try {
                         if (oldOut != null) {
                             oldOut.interrupt();
-                            oldOut.join(80);
+                            oldOut.join(250);
                         }
                     } catch (Exception ignored) {}
                     try { oldCodec.stop(); } catch (Exception ignored) {}
@@ -1016,7 +1041,7 @@ public class RemotePcActivity extends Activity {
             h264Active = false;
             mainHandler.post(new Runnable() {
                 @Override public void run() {
-                    if (videoSurfaceView != null) videoSurfaceView.setAlpha(0f);
+                    if (videoCoverView != null) videoCoverView.setVisibility(View.VISIBLE);
                     if (screenCanvas != null) screenCanvas.invalidate();
                 }
             });
@@ -1027,6 +1052,11 @@ public class RemotePcActivity extends Activity {
         if (videoSurface == null || !videoSurface.isValid() || w <= 0 || h <= 0) return false;
         try {
             if (h264Codec != null) {
+                h264Running = false;
+                if (h264OutThread != null) {
+                    try { h264OutThread.interrupt(); h264OutThread.join(150); } catch (Exception ignored) {}
+                    h264OutThread = null;
+                }
                 try { h264Codec.stop(); } catch (Exception ignored) {}
                 try { h264Codec.release(); } catch (Exception ignored) {}
                 h264Codec = null;
@@ -1067,6 +1097,7 @@ public class RemotePcActivity extends Activity {
                     try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Exception ignored) {}
                     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                     boolean notifiedOnline = false;
+                    int decodedFrames = 0;
                     h264FpsWindowMs = SystemClock.uptimeMillis();
                     h264FrameCount = 0;
                     while (h264Running && alive) {
@@ -1086,6 +1117,7 @@ public class RemotePcActivity extends Activity {
                                     }
                                 }
                                 codec.releaseOutputBuffer(latestIdx, true);
+                                decodedFrames += 1 + skipped;
                                 h264FrameCount += 1 + skipped;
                                 long nowMs = SystemClock.uptimeMillis();
                                 if (nowMs - h264FpsWindowMs >= 1000L) {
@@ -1096,26 +1128,21 @@ public class RemotePcActivity extends Activity {
                                         @Override public void run() { updateIslandPillLabel(); }
                                     });
                                 }
-                                if (!notifiedOnline) {
+                                if (!notifiedOnline && decodedFrames >= 3) {
                                     notifiedOnline = true;
                                     pcOnline = true;
-                                    mainHandler.post(new Runnable() {
+                                    mainHandler.postDelayed(new Runnable() {
                                         @Override public void run() {
+                                            if (!h264Running || !alive) return;
                                             h264Active = true;
+                                            if (videoCoverView != null) videoCoverView.setVisibility(View.GONE);
                                             if (screenCanvas != null) {
                                                 screenCanvas.setVideoSize(h264VideoW > 0 ? h264VideoW : 1440, h264VideoH > 0 ? h264VideoH : 900);
                                                 screenCanvas.invalidate();
                                             }
                                             showOnlineUi();
                                         }
-                                    });
-                                    mainHandler.postDelayed(new Runnable() {
-                                        @Override public void run() {
-                                            if (h264Active && videoSurfaceView != null) {
-                                                videoSurfaceView.setAlpha(1f);
-                                            }
-                                        }
-                                    }, 45L);
+                                    }, 65L);
                                 }
                             } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                                 MediaFormat outFmt = codec.getOutputFormat();
@@ -1568,6 +1595,18 @@ public class RemotePcActivity extends Activity {
                 }
             }
         }
+        if (pcAudioPill != null) {
+            boolean showAudio = (activeTab == TAB_SCREEN && !isLandscape);
+            pcAudioPill.setVisibility(showAudio ? View.VISIBLE : View.GONE);
+            if (pcAudioPill.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams alp = (FrameLayout.LayoutParams) pcAudioPill.getLayoutParams();
+                int wantBm = keyboardOpen ? dp(12) : dp(18);
+                if (alp.bottomMargin != wantBm) {
+                    alp.bottomMargin = wantBm;
+                    pcAudioPill.setLayoutParams(alp);
+                }
+            }
+        }
         if (scrollWheelBar != null) {
             if (activeTab != TAB_SCREEN && scrollWheelBar.isOpen()) {
                 scrollWheelBar.close();
@@ -1655,6 +1694,7 @@ public class RemotePcActivity extends Activity {
             } else {
                 if (radialOrbBtn != null && activeTab == TAB_SCREEN) radialOrbBtn.setVisibility(View.VISIBLE);
                 if (bottomStatusPill != null && activeTab == TAB_SCREEN) bottomStatusPill.setVisibility(View.VISIBLE);
+                if (pcAudioPill != null && activeTab == TAB_SCREEN) pcAudioPill.setVisibility(View.VISIBLE);
             }
             applyOrientationChrome();
             if (screenCanvas != null) screenCanvas.focusForKeyboard(lastTapNormX, lastTapNormY);
@@ -1668,6 +1708,9 @@ public class RemotePcActivity extends Activity {
             if (radialOrbBtn != null && activeTab == TAB_SCREEN) radialOrbBtn.setVisibility(View.VISIBLE);
             if (bottomStatusPill != null) {
                 bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
+            }
+            if (pcAudioPill != null) {
+                pcAudioPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
             }
             updateScreenStageLayout();
             sendStreamConfigToWs();
@@ -1787,7 +1830,6 @@ public class RemotePcActivity extends Activity {
         }
 
         videoSurfaceView = new SurfaceView(this);
-        videoSurfaceView.setAlpha(0f);
         videoSurfaceView.setZOrderMediaOverlay(false);
         videoSurfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
@@ -1818,6 +1860,10 @@ public class RemotePcActivity extends Activity {
             }
         });
         screenStageWrap.addView(videoSurfaceView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        videoCoverView = new View(this);
+        videoCoverView.setBackgroundColor(Color.parseColor("#08080B"));
+        screenStageWrap.addView(videoCoverView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         screenCanvas = new RemoteScreenCanvas(this);
         screenCanvas.setKeepScreenOn(true);
@@ -1974,6 +2020,32 @@ public class RemotePcActivity extends Activity {
         bspLp.bottomMargin = dp(18);
         bspLp.leftMargin = dp(12);
         screenTabWrap.addView(bottomStatusPill, bspLp);
+
+        // Subtle Borderless Floating PC Audio & Volume Pill (Bottom-Right of Trackpad in Portrait)
+        pcAudioPill = new LinearLayout(this);
+        pcAudioPill.setOrientation(LinearLayout.HORIZONTAL);
+        pcAudioPill.setGravity(Gravity.CENTER);
+        pcAudioPill.setPadding(dp(14), dp(11), dp(14), dp(11));
+        pcAudioPill.setAlpha(0.94f);
+        pcAudioPill.setBackground(TalqaTheme.ripple(
+                TalqaTheme.strokeCard(this, Color.parseColor("#D81C1E2A"), Color.parseColor("#2AFFFFFF"), 99),
+                Color.parseColor("#22FFFFFF")));
+        pcAudioPillIco = new android.widget.ImageView(this);
+        pcAudioPillIco.setImageDrawable(TalqaTheme.icon(this, "vol_mute", 20, Color.parseColor("#D1D5DB")));
+        pcAudioPill.addView(pcAudioPillIco, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        pcAudioPill.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (pcVolumeOverlay == null) return false;
+                return pcVolumeOverlay.handlePillTouch(v, ev);
+            }
+        });
+        FrameLayout.LayoutParams papLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        papLp.bottomMargin = dp(18);
+        papLp.rightMargin = dp(12);
+        screenTabWrap.addView(pcAudioPill, papLp);
 
         // Standalone Fasha-styled compact draggable & resizable floating keyboard
         floatingKb = new FloatingFashaKeyboardView(this, new FloatingFashaKeyboardView.Listener() {
@@ -2308,6 +2380,12 @@ public class RemotePcActivity extends Activity {
         openAppsOverlay.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21) openAppsOverlay.setElevation(dp(19));
         body.addView(openAppsOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        pcVolumeOverlay = new PcVolumeBarOverlayView(this);
+        pcVolumeOverlay.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 21) pcVolumeOverlay.setElevation(dp(19));
+        body.addView(pcVolumeOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         body.addView(topMenuOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2841,7 +2919,7 @@ public class RemotePcActivity extends Activity {
                     accDx += dx * gain;
                     accDy += dy * gain;
                     boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                    long moveStepMs = isRem ? 5L : 0L;
+                    long moveStepMs = isRem ? 12L : 0L;
                     if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                         int sx = Math.round(accDx);
                         int sy = Math.round(accDy);
@@ -3036,6 +3114,9 @@ public class RemotePcActivity extends Activity {
         if (bottomStatusPill != null) {
             bottomStatusPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
         }
+        if (pcAudioPill != null) {
+            pcAudioPill.setVisibility((activeTab == TAB_SCREEN && !isLandscape) ? View.VISIBLE : View.GONE);
+        }
         applyOrientationChrome();
         if (radialPieOverlay != null) radialPieOverlay.invalidate();
     }
@@ -3115,6 +3196,16 @@ public class RemotePcActivity extends Activity {
         mainHandler.post(new Runnable() {
             @Override public void run() {
                 if (radialPieOverlay != null) radialPieOverlay.invalidate();
+                if (pcAudioPill != null && pcAudioPillIco != null) {
+                    pcAudioPillIco.setImageDrawable(TalqaTheme.icon(RemotePcActivity.this,
+                            pcAudioOn ? "vol_up" : "vol_mute", 20,
+                            pcAudioOn ? Color.parseColor("#FF4D4D") : Color.parseColor("#D1D5DB")));
+                    pcAudioPill.setBackground(TalqaTheme.ripple(
+                            TalqaTheme.strokeCard(RemotePcActivity.this,
+                                    Color.parseColor(pcAudioOn ? "#E6241216" : "#D81C1E2A"),
+                                    Color.parseColor(pcAudioOn ? "#88E50914" : "#2AFFFFFF"), 99),
+                            Color.parseColor("#22FFFFFF")));
+                }
             }
         });
     }
@@ -3598,7 +3689,7 @@ public class RemotePcActivity extends Activity {
                         accDx += dx * gain;
                         accDy += dy * gain;
                         boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                        long moveStepMs = isRem ? 5L : 0L;
+                        long moveStepMs = isRem ? 12L : 0L;
                         if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                             int sendX = Math.round(accDx);
                             int sendY = Math.round(accDy);
@@ -6414,7 +6505,7 @@ public class RemotePcActivity extends Activity {
         }
 
         private int totalSlots() {
-            return stackWins.size() + 1; // apps + top Menu pill
+            return stackWins.isEmpty() ? 1 : (stackWins.size() + 2); // apps + Menu + Close App Tabs
         }
 
         private void computeCapsuleRect(int idx, int total, RectF out) {
@@ -6449,6 +6540,28 @@ public class RemotePcActivity extends Activity {
         }
 
         private void executeSlot(final int idx, final int actBtn) {
+            if (idx == stackWins.size() + 1) {
+                final java.util.List<TalqaHubData.PcWindow> toClose = new java.util.ArrayList<TalqaHubData.PcWindow>(stackWins);
+                stackWins.clear();
+                cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>();
+                hoveredIdx = -1;
+                confirmCloseIdx = -1;
+                swipingIdx = -1;
+                swipeDx = 0f;
+                close(true);
+                infoExec.execute(new Runnable() {
+                    @Override public void run() {
+                        for (TalqaHubData.PcWindow w : toClose) {
+                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "close");
+                        }
+                        notifyUserActivity();
+                        lastFrameHash = "";
+                        wakeScreenLoopNow();
+                        refreshDrawerWindowsAsync();
+                    }
+                });
+                return;
+            }
             if (idx == stackWins.size()) {
                 close(true);
                 setTopMenuOpen(true);
@@ -6583,7 +6696,7 @@ public class RemotePcActivity extends Activity {
                 swipeHorizontal = false;
                 longMaxFired = false;
                 if (idx < stackWins.size()) {
-                    postDelayed(longMaxTask, 340L);
+                    postDelayed(longMaxTask, 550L);
                 }
                 invalidate();
                 return true;
@@ -6592,7 +6705,7 @@ public class RemotePcActivity extends Activity {
                 if (swipingIdx >= 0 && swipingIdx < stackWins.size() && !longMaxFired) {
                     float dx = lx - swipeStartX;
                     float dy = ly - swipeStartY;
-                    if (!swipeHorizontal && Math.abs(dx) > dp(10) && Math.abs(dx) > Math.abs(dy) * 1.15f) {
+                    if (!swipeHorizontal && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         swipeHorizontal = true;
                         removeCallbacks(longMaxTask);
                     }
@@ -6620,12 +6733,16 @@ public class RemotePcActivity extends Activity {
                         if (swipeDx >= dp(148)) {
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 3);
-                        } else if (swipeDx >= dp(42)) {
+                        } else if (swipeDx >= dp(52)) {
                             confirmCloseIdx = swipingIdx;
                             triggerTaptic(HAPTIC_TICK, this);
-                        } else if (swipeDx <= -dp(56)) {
+                        } else if (swipeDx <= -dp(64)) {
                             triggerTaptic(HAPTIC_CONFIRM, this);
                             executeSlot(swipingIdx, 1);
+                        } else if (Math.abs(swipeDx) < dp(28)) {
+                            confirmCloseIdx = -1;
+                            triggerTaptic(HAPTIC_CONFIRM, this);
+                            executeSlot(swipingIdx, 0);
                         } else {
                             confirmCloseIdx = -1;
                         }
@@ -6731,6 +6848,7 @@ public class RemotePcActivity extends Activity {
                 tileBgPaint.setColor(Color.argb(capAlpha, 18, 20, 29));
                 canvas.drawRoundRect(pillRect, curH * 0.5f, curH * 0.5f, tileBgPaint);
 
+                boolean isCloseAll = (idx == stackWins.size() + 1);
                 boolean isMenu = (idx == stackWins.size());
                 float icoBoxSz = dp(28);
                 float icx = pillRect.left + dp(22);
@@ -6738,7 +6856,17 @@ public class RemotePcActivity extends Activity {
                 glossRect.set(icx - icoBoxSz * 0.5f, icy - icoBoxSz * 0.5f, icx + icoBoxSz * 0.5f, icy + icoBoxSz * 0.5f);
 
                 String lbl;
-                if (isMenu) {
+                if (isCloseAll) {
+                    pillBgPaint.setColor(Color.argb(Math.round(58f * cItemP), 229, 9, 20));
+                    canvas.drawRoundRect(glossRect, dp(9), dp(9), pillBgPaint);
+                    lbl = t("Close App Tabs", "\u0625\u063a\u0644\u0627\u0642 \u0643\u0644 \u0627\u0644\u062a\u0628\u0648\u064a\u0628\u0627\u062a");
+                    int icoSz = dp(16);
+                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, "close", 16, Color.parseColor("#FCA5A5"));
+                    int half = icoSz / 2;
+                    ico.setAlpha(Math.round(255f * cItemP));
+                    ico.setBounds(Math.round(icx) - half, Math.round(icy) - half, Math.round(icx) + half, Math.round(icy) + half);
+                    ico.draw(canvas);
+                } else if (isMenu) {
                     pillBgPaint.setColor(Color.argb(Math.round(44f * cItemP), 229, 9, 20));
                     canvas.drawRoundRect(glossRect, dp(9), dp(9), pillBgPaint);
                     lbl = t("Menu & Settings", "\u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0648\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a");
@@ -7502,7 +7630,7 @@ public class RemotePcActivity extends Activity {
                     } else if (dragHoldActive) {
                         if (dragDirectMode) {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 6L : 0L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 0L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
@@ -7586,7 +7714,7 @@ public class RemotePcActivity extends Activity {
                             invalidate();
                         } else {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 6L : 0L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 0L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
@@ -7653,6 +7781,212 @@ public class RemotePcActivity extends Activity {
                 return true;
             }
             return true;
+        }
+    }
+
+    // ==================== GLASS SLIDE-UP VOLUME BAR (BOTTOM-RIGHT TRACKPAD SPEAKER) ====================
+    private class PcVolumeBarOverlayView extends View {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pctPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF barRect = new RectF();
+        private final RectF fillRect = new RectF();
+        private boolean open = false;
+        private boolean sliding = false;
+        private float openProgress = 0f;
+        private ValueAnimator anim;
+        private float anchorCenterX = 0f, anchorBottomY = 0f;
+        private float downRawX = 0f, downRawY = 0f;
+        private float dragStartRawY = 0f;
+        private int dragStartVol = 50;
+        private boolean hasDraggedVol = false;
+        private long downMs = 0L;
+        private int lastSentVol = 50;
+        private long lastVolSendMs = 0L;
+        private int pendingVolSteps = 0;
+
+        private final Runnable holdOpenTask = new Runnable() {
+            @Override public void run() {
+                if (!open && sliding) {
+                    dragStartRawY = downRawY;
+                    dragStartVol = pcVolumeLevel;
+                    openBar();
+                    triggerTaptic(HAPTIC_OPEN, PcVolumeBarOverlayView.this);
+                }
+            }
+        };
+
+        PcVolumeBarOverlayView(Context ctx) {
+            super(ctx);
+            bgPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(Math.max(1f, dp(1)));
+            trackPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setStyle(Paint.Style.FILL);
+            pctPaint.setColor(Color.WHITE);
+            pctPaint.setTextSize(dp(11));
+            pctPaint.setTextAlign(Paint.Align.CENTER);
+            pctPaint.setTypeface(TalqaTheme.fontBold(RemotePcActivity.this));
+        }
+
+        private void openBar() {
+            if (open) return;
+            open = true;
+            setVisibility(View.VISIBLE);
+            if (anim != null) anim.cancel();
+            anim = ValueAnimator.ofFloat(openProgress, 1f);
+            anim.setDuration(110L);
+            anim.setInterpolator(new android.view.animation.OvershootInterpolator(1.05f));
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    openProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            anim.start();
+        }
+
+        void closeBar() {
+            removeCallbacks(holdOpenTask);
+            if (!open && getVisibility() != View.VISIBLE) return;
+            open = false;
+            sliding = false;
+            if (anim != null) anim.cancel();
+            anim = ValueAnimator.ofFloat(openProgress, 0f);
+            anim.setDuration(140L);
+            anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    openProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (!open) setVisibility(View.GONE);
+                }
+            });
+            anim.start();
+        }
+
+        boolean isActivelyDragging() {
+            return open && sliding;
+        }
+
+        private void flushSetVol(boolean force) {
+            if (lastSentVol == pcVolumeLevel) return;
+            long now = SystemClock.uptimeMillis();
+            if (!force && now - lastVolSendMs < 12L) return;
+            final int targetVol = Math.max(0, Math.min(100, pcVolumeLevel));
+            lastSentVol = targetVol;
+            lastVolSendMs = now;
+            notifyUserActivity();
+            sendInputJson("{\"type\":\"set_vol\",\"vol\":" + targetVol + "}");
+        }
+
+        boolean handlePillTouch(View pillView, MotionEvent ev) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (pillView.getParent() != null) pillView.getParent().requestDisallowInterceptTouchEvent(true);
+                int[] pLoc = new int[2];
+                int[] ovLoc = new int[2];
+                pillView.getLocationOnScreen(pLoc);
+                this.getLocationOnScreen(ovLoc);
+                anchorCenterX = (pLoc[0] - ovLoc[0]) + pillView.getWidth() * 0.5f;
+                anchorBottomY = (pLoc[1] - ovLoc[1]) - dp(10);
+                downRawX = ev.getRawX();
+                downRawY = ev.getRawY();
+                dragStartRawY = downRawY;
+                dragStartVol = pcVolumeLevel;
+                hasDraggedVol = false;
+                downMs = SystemClock.uptimeMillis();
+                sliding = true;
+                lastSentVol = pcVolumeLevel;
+                pendingVolSteps = 0;
+                sendInputJson("{\"type\":\"get_vol\"}");
+                openBar();
+                triggerTaptic(HAPTIC_OPEN, pillView);
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE && sliding) {
+                float curRawY = ev.getRawY();
+                float dragDy = dragStartRawY - curRawY;
+                if (Math.abs(dragDy) > dp(6)) hasDraggedVol = true;
+                if (open && hasDraggedVol) {
+                    int deltaPct = Math.round((dragDy / (float) dp(140)) * 100f);
+                    int nextVol = Math.max(0, Math.min(100, dragStartVol + deltaPct));
+                    if (nextVol != pcVolumeLevel) {
+                        if (Math.abs(nextVol - pcVolumeLevel) >= 2) triggerTaptic(HAPTIC_TICK, pillView);
+                        pcVolumeLevel = nextVol;
+                        flushSetVol(false);
+                        invalidate();
+                    }
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                removeCallbacks(holdOpenTask);
+                long dur = SystemClock.uptimeMillis() - downMs;
+                float moveDist = (float) Math.hypot(ev.getRawX() - downRawX, ev.getRawY() - downRawY);
+                if (act == MotionEvent.ACTION_UP && dur < 260L && moveDist < dp(14) && !hasDraggedVol) {
+                    sliding = false;
+                    closeBar();
+                    triggerTaptic(HAPTIC_CONFIRM, pillView);
+                    togglePcAudio();
+                } else {
+                    if (hasDraggedVol) flushSetVol(true);
+                    closeBar();
+                }
+                return true;
+            }
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float p = Math.max(0f, Math.min(1f, openProgress));
+            if (p <= 0.01f) return;
+
+            float barW = dp(48);
+            float fullH = dp(186);
+            float curH = fullH * (0.45f + 0.55f * p);
+            float left = Math.min(getWidth() - barW - dp(8), Math.max(dp(8), anchorCenterX - barW * 0.5f));
+            float top = Math.max(dp(18), anchorBottomY - curH);
+            barRect.set(left, top, left + barW, top + curH);
+
+            bgPaint.setShader(new android.graphics.LinearGradient(
+                    0f, barRect.top, 0f, barRect.bottom,
+                    Color.argb(Math.round(236f * p), 24, 27, 38),
+                    Color.argb(Math.round(244f * p), 14, 16, 23),
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, bgPaint);
+            bgPaint.setShader(null);
+
+            borderPaint.setColor(Color.argb(Math.round(70f * p), 255, 255, 255));
+            canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, borderPaint);
+
+            pctPaint.setAlpha(Math.round(240f * p));
+            canvas.drawText(pcVolumeLevel + "%", barRect.centerX(), barRect.top + dp(20), pctPaint);
+
+            float tLeft = barRect.left + dp(10);
+            float tRight = barRect.right - dp(10);
+            float tTop = barRect.top + dp(28);
+            float tBot = barRect.bottom - dp(12);
+            if (tBot > tTop + dp(12)) {
+                fillRect.set(tLeft, tTop, tRight, tBot);
+                trackPaint.setColor(Color.argb(Math.round(90f * p), 255, 255, 255));
+                canvas.drawRoundRect(fillRect, dp(14), dp(14), trackPaint);
+
+                float fillH = (tBot - tTop) * (pcVolumeLevel / 100f);
+                if (fillH > dp(4)) {
+                    fillRect.set(tLeft, tBot - fillH, tRight, tBot);
+                    fillPaint.setColor(Color.argb(Math.round(238f * p), 229, 9, 20));
+                    canvas.drawRoundRect(fillRect, dp(14), dp(14), fillPaint);
+                }
+            }
         }
     }
 }

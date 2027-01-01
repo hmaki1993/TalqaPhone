@@ -514,6 +514,28 @@ public class TalqaHubActivity extends Activity {
                         }
                     }
 
+                    final String remoteUrl = prefs.getString("remote_url", "").trim();
+                    final String edgeIp = prefs.getString("remote_edge_ip", "").trim();
+                    final String token = prefs.getString("token", "").trim();
+
+                    if (bestCode <= myVerCode && remoteUrl.startsWith("https://")) {
+                        try {
+                            String cleanRem = remoteUrl.endsWith("/") ? remoteUrl.substring(0, remoteUrl.length() - 1) : remoteUrl;
+                            RemoteRendezvous.HttpResp rr = RemoteRendezvous.httpRequestWithDnsFallback(
+                                    "GET", cleanRem + "/api/qr-info", edgeIp, token, null, null, 3500, 3500);
+                            if (rr != null && rr.code == 200 && rr.body != null && rr.body.length > 0) {
+                                JSONObject obj = new JSONObject(new String(rr.body, StandardCharsets.UTF_8));
+                                int pcApkVer = obj.optInt("apkVersion", 0);
+                                String pcAppVer = obj.optString("appVersion", "");
+                                if (pcApkVer > bestCode) {
+                                    bestCode = pcApkVer;
+                                    bestVer = pcAppVer;
+                                    bestUrl = cleanRem + "/download/TalqaPhone.apk";
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+
                     long nowMs = System.currentTimeMillis();
                     if (bestCode <= myVerCode && (nowMs - lastGithubCheckAt >= 300000L || lastGithubCheckAt == 0L)) {
                         lastGithubCheckAt = nowMs;

@@ -231,7 +231,7 @@ class PcRemoteAgent
         {
             try { if (guardTimer != null) { guardTimer.Stop(); guardTimer.Dispose(); } } catch { }
             privacyActive = false;
-            lock (privacyLock) { privacyForm = null; }
+            if (privacyForm == this) privacyForm = null;
             base.OnFormClosed(e);
         }
     }
@@ -246,6 +246,7 @@ class PcRemoteAgent
                     return "OK|1";
 
                 var ready = new ManualResetEventSlim(false);
+                int cancelled = 0;
                 string errMsg = null;
                 PrivacyCurtainForm createdForm = null;
                 privacyThread = new Thread(() =>
@@ -254,10 +255,19 @@ class PcRemoteAgent
                     {
                         var f = new PrivacyCurtainForm();
                         createdForm = f;
+                        privacyForm = f;
                         f.Load += (s, e) =>
                         {
-                            privacyActive = true;
-                            ready.Set();
+                            if (Interlocked.CompareExchange(ref cancelled, 0, 0) != 0)
+                            {
+                                try { f.Close(); } catch { }
+                                return;
+                            }
+                            if (SetWindowDisplayAffinity(f.Handle, 0x00000011))
+                            {
+                                privacyActive = true;
+                            }
+                            try { ready.Set(); } catch (ObjectDisposedException) { }
                         };
                         Application.Run(f);
                     }
@@ -265,16 +275,25 @@ class PcRemoteAgent
                     {
                         errMsg = ex.Message;
                         privacyActive = false;
-                        ready.Set();
+                        try { ready.Set(); } catch (ObjectDisposedException) { }
                     }
                 });
                 privacyThread.SetApartmentState(ApartmentState.STA);
                 privacyThread.IsBackground = true;
                 privacyThread.Start();
-                ready.Wait(2000);
+                bool signaled = ready.Wait(2000);
+                if (!signaled)
+                {
+                    Interlocked.Exchange(ref cancelled, 1);
+                    privacyActive = false;
+                    var fTimeout = createdForm ?? privacyForm;
+                    if (fTimeout != null && !fTimeout.IsDisposed && fTimeout.IsHandleCreated)
+                    {
+                        try { fTimeout.BeginInvoke(new Action(() => { try { fTimeout.Close(); } catch { } })); } catch { }
+                    }
+                }
                 ready.Dispose();
-                if (privacyActive) privacyForm = createdForm;
-                return privacyActive ? "OK|1" : ("ERR|PrivacyFailed:" + (errMsg ?? "timeout"));
+                return (signaled && privacyActive) ? "OK|1" : ("ERR|PrivacyFailed:" + (errMsg ?? "timeout_or_unsupported"));
             }
             else
             {
@@ -286,8 +305,6 @@ class PcRemoteAgent
                     {
                         if (f.IsHandleCreated)
                             f.BeginInvoke(new Action(() => { try { f.Close(); } catch { } }));
-                        else
-                            f.Close();
                     }
                     catch { }
                 }
@@ -586,6 +603,26 @@ class PcRemoteAgent
         {
             SendNamedKey(parts[1]);
             return "OK";
+        }
+        if (op == "VOL_STEP" && parts.Length >= 2)
+        {
+            int steps = 0;
+            int.TryParse(parts[1], out steps);
+            steps = Math.Max(-20, Math.Min(20, steps));
+            byte vk = steps >= 0 ? (byte)0xAF : (byte)0xAE;
+            int count = Math.Abs(steps);
+            for (int i = 0; i < count; i++) TapVk(vk);
+            return "OK";
+        }
+        if (op == "GET_VOL")
+        {
+            return GetMasterVolume();
+        }
+        if (op == "SET_VOL" && parts.Length >= 2)
+        {
+            int pct = 50;
+            int.TryParse(parts[1], out pct);
+            return SetMasterVolume(Math.Max(0, Math.Min(100, pct)));
         }
         if (op == "POWER" && parts.Length >= 2)
         {
@@ -1122,7 +1159,6 @@ class PcRemoteAgent
         {
             if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
             else ShowWindow(hWnd, 5);
-            TapVk(0x12); // Unlock Windows foreground lock
             IntPtr fg = GetForegroundWindow();
             uint dummy = 0;
             uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
@@ -1134,6 +1170,12 @@ class PcRemoteAgent
             {
                 BringWindowToTop(hWnd);
                 SetForegroundWindow(hWnd);
+                if (GetForegroundWindow() != hWnd)
+                {
+                    TapVk(0x12); // Unlock Windows foreground lock only if needed
+                    BringWindowToTop(hWnd);
+                    SetForegroundWindow(hWnd);
+                }
             }
             finally
             {
@@ -1168,9 +1210,9 @@ class PcRemoteAgent
                     using (var ms = new MemoryStream(16384))
                     {
                         using (var ep = new EncoderParameters(1))
+                        using (var epParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, maxPx > 500 ? 78L : 66L))
                         {
-                            long q = maxPx > 500 ? 78L : 66L;
-                            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q);
+                            ep.Param[0] = epParam;
                             if (jpegCodec != null) dst.Save(ms, jpegCodec, ep);
                             else dst.Save(ms, ImageFormat.Jpeg);
                         }
@@ -1201,12 +1243,14 @@ class PcRemoteAgent
             int total = stride * bmp.Height;
             if (cachedHashBuf == null || cachedHashBuf.Length < total) cachedHashBuf = new byte[total];
             Marshal.Copy(bd.Scan0, cachedHashBuf, 0, total);
-            // Dense 18-byte step (~6px) catches even a single typed letter or dot (<0.8ms!)
-            int step = Math.Max(3, Math.Min(18, total / 32768));
-            for (int i = 0; i < total; i += step)
+            // Sample all 3 BGR channels per sampled pixel so pure Red/Green/Yellow changes are NEVER missed!
+            int pxStep = Math.Max(1, Math.Min(6, (total / 3) / 10000));
+            int step = pxStep * 3;
+            for (int i = 0; i + 2 < total; i += step)
             {
-                h ^= (ulong)(cachedHashBuf[i] & 0xFC);
-                h *= 1099511628211UL;
+                h ^= (ulong)(cachedHashBuf[i] & 0xFC); h *= 1099511628211UL;
+                h ^= (ulong)(cachedHashBuf[i + 1] & 0xFC); h *= 1099511628211UL;
+                h ^= (ulong)(cachedHashBuf[i + 2] & 0xFC); h *= 1099511628211UL;
             }
         }
         finally
@@ -1286,8 +1330,9 @@ class PcRemoteAgent
 
         cachedJpegMs.SetLength(0);
         using (var ep = new EncoderParameters(1))
+        using (var epParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, qual))
         {
-            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, qual);
+            ep.Param[0] = epParam;
             if (jpegCodec != null) toSave.Save(cachedJpegMs, jpegCodec, ep);
             else toSave.Save(cachedJpegMs, ImageFormat.Jpeg);
         }
@@ -1315,8 +1360,17 @@ class PcRemoteAgent
                     {
                         curX = ci.ptScreenPos.X;
                         curY = ci.ptScreenPos.Y;
+                        int drawX = curX, drawY = curY;
+                        ICONINFO ii;
+                        if (GetIconInfo(ci.hCursor, out ii))
+                        {
+                            drawX -= ii.xHotspot;
+                            drawY -= ii.yHotspot;
+                            if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                            if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                        }
                         IntPtr hdc = g.GetHdc();
-                        try { DrawIconEx(hdc, curX, curY, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3); }
+                        try { DrawIconEx(hdc, drawX, drawY, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3); }
                         finally { g.ReleaseHdc(hdc); }
                     }
                 }
@@ -1406,13 +1460,16 @@ class PcRemoteAgent
         return false;
     }
 
+    static int uiaProbeBusy = 0;
+
     static bool CheckEditableCaretAfterClick(int clickX, int clickY)
     {
+        if (Interlocked.CompareExchange(ref uiaProbeBusy, 1, 0) != 0) return false;
         int uiaResult = 0; // 1 = editable, -1 = definitely not editable, 0 = unknown
         try
         {
             var done = new ManualResetEventSlim(false);
-            var th = new Thread(() =>
+            ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
@@ -1426,7 +1483,7 @@ class PcRemoteAgent
                             {
                                 if (clickX < rect.Left - 18 || clickX > rect.Right + 18 || clickY < rect.Top - 18 || clickY > rect.Bottom + 18)
                                 {
-                                    uiaResult = -1;
+                                    Interlocked.Exchange(ref uiaResult, -1);
                                     return;
                                 }
                             }
@@ -1436,7 +1493,7 @@ class PcRemoteAgent
                         {
                             if (!el.Current.IsEnabled)
                             {
-                                uiaResult = -1;
+                                Interlocked.Exchange(ref uiaResult, -1);
                             }
                             else
                             {
@@ -1444,11 +1501,11 @@ class PcRemoteAgent
                                 if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
                                 {
                                     var vp = (System.Windows.Automation.ValuePattern)vpObj;
-                                    uiaResult = vp.Current.IsReadOnly ? -1 : 1;
+                                    Interlocked.Exchange(ref uiaResult, vp.Current.IsReadOnly ? -1 : 1);
                                 }
                                 else
                                 {
-                                    uiaResult = 1;
+                                    Interlocked.Exchange(ref uiaResult, 1);
                                 }
                             }
                         }
@@ -1475,7 +1532,7 @@ class PcRemoteAgent
                                     }
                                 }
                             }
-                            uiaResult = writable ? 1 : -1;
+                            Interlocked.Exchange(ref uiaResult, writable ? 1 : -1);
                         }
                         else if (ct == System.Windows.Automation.ControlType.Button ||
                                  ct == System.Windows.Automation.ControlType.Hyperlink ||
@@ -1498,7 +1555,7 @@ class PcRemoteAgent
                                  ct == System.Windows.Automation.ControlType.MenuBar ||
                                  ct == System.Windows.Automation.ControlType.Table)
                         {
-                            uiaResult = -1;
+                            Interlocked.Exchange(ref uiaResult, -1);
                         }
                         else if (el.Current.IsKeyboardFocusable &&
                                  ct != System.Windows.Automation.ControlType.Slider &&
@@ -1509,22 +1566,25 @@ class PcRemoteAgent
                             if (el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vpObj))
                             {
                                 var vp = (System.Windows.Automation.ValuePattern)vpObj;
-                                if (!vp.Current.IsReadOnly) uiaResult = 1;
+                                if (!vp.Current.IsReadOnly) Interlocked.Exchange(ref uiaResult, 1);
                             }
                         }
                     }
                 }
                 catch { }
-                finally { done.Set(); }
+                finally
+                {
+                    try { done.Set(); } catch (ObjectDisposedException) { }
+                    Interlocked.Exchange(ref uiaProbeBusy, 0);
+                }
             });
-            th.IsBackground = true;
-            th.SetApartmentState(ApartmentState.MTA);
-            th.Start();
             done.Wait(45);
+            done.Dispose();
         }
-        catch { }
-        if (uiaResult == 1) return true;
-        if (uiaResult == -1) return false;
+        catch { Interlocked.Exchange(ref uiaProbeBusy, 0); }
+        int finalRes = Interlocked.CompareExchange(ref uiaResult, 0, 0);
+        if (finalRes == 1) return true;
+        if (finalRes == -1) return false;
         return IsTextCursorActive() && HasTextCaretAt(clickX, clickY);
     }
 
@@ -1738,5 +1798,108 @@ class PcRemoteAgent
             return "OK";
         }
         return "ERR|UnknownPower";
+    }
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    class MMDeviceEnumeratorCom { }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator
+    {
+        int NotImpl1();
+        [PreserveSig]
+        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice
+    {
+        [PreserveSig]
+        int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioEndpointVolume
+    {
+        int RegisterControlChangeNotify();
+        int UnregisterControlChangeNotify();
+        int GetChannelCount();
+        int SetMasterVolumeLevel();
+        [PreserveSig]
+        int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+        int GetMasterVolumeLevel();
+        [PreserveSig]
+        int GetMasterVolumeLevelScalar(out float pfLevel);
+        int SetChannelVolumeLevel();
+        int SetChannelVolumeLevelScalar();
+        int GetChannelVolumeLevel();
+        int GetChannelVolumeLevelScalar();
+        [PreserveSig]
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+        [PreserveSig]
+        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    }
+
+    static string GetMasterVolume()
+    {
+        IMMDeviceEnumerator enumerator = null;
+        IMMDevice dev = null;
+        IAudioEndpointVolume ep = null;
+        try
+        {
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            if (enumerator.GetDefaultAudioEndpoint(0, 0, out dev) != 0 || dev == null) return "ERR|NoAudio";
+            Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+            object obj;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0 || obj == null) return "ERR|NoAudio";
+            ep = (IAudioEndpointVolume)obj;
+            float lvl = 0f;
+            if (ep.GetMasterVolumeLevelScalar(out lvl) < 0) return "ERR|VolFail";
+            bool muted = false;
+            ep.GetMute(out muted);
+            int pct = (int)Math.Round(Math.Max(0f, Math.Min(1f, lvl)) * 100f);
+            return "OK|" + pct + "|" + (muted ? "1" : "0");
+        }
+        catch (Exception ex)
+        {
+            return "ERR|" + ex.Message.Replace('\n', ' ');
+        }
+        finally
+        {
+            if (ep != null) try { Marshal.ReleaseComObject(ep); } catch { }
+            if (dev != null) try { Marshal.ReleaseComObject(dev); } catch { }
+            if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch { }
+        }
+    }
+
+    static string SetMasterVolume(int pct)
+    {
+        IMMDeviceEnumerator enumerator = null;
+        IMMDevice dev = null;
+        IAudioEndpointVolume ep = null;
+        try
+        {
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            if (enumerator.GetDefaultAudioEndpoint(0, 0, out dev) != 0 || dev == null) return "ERR|NoAudio";
+            Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+            object obj;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0 || obj == null) return "ERR|NoAudio";
+            ep = (IAudioEndpointVolume)obj;
+            Guid ctx = Guid.Empty;
+            if (pct > 0) ep.SetMute(false, ref ctx);
+            float scalar = Math.Max(0f, Math.Min(1f, pct / 100f));
+            if (ep.SetMasterVolumeLevelScalar(scalar, ref ctx) < 0) return "ERR|SetVolFail";
+            return "OK|" + pct;
+        }
+        catch (Exception ex)
+        {
+            return "ERR|" + ex.Message.Replace('\n', ' ');
+        }
+        finally
+        {
+            if (ep != null) try { Marshal.ReleaseComObject(ep); } catch { }
+            if (dev != null) try { Marshal.ReleaseComObject(dev); } catch { }
+            if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch { }
+        }
     }
 }

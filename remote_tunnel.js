@@ -141,6 +141,7 @@ class WsDuplexSocket extends Duplex {
         if (payload.length > 0) {
           if (!this.push(payload)) {
             try { this._raw.pause(); } catch (_) {}
+            break;
           }
         }
       }
@@ -174,8 +175,8 @@ class WsDuplexSocket extends Duplex {
           const slice = buf.subarray(pos, Math.min(buf.length, pos + CHUNK));
           pos += slice.length;
           const ok = this._raw.write(encodeWsFrame(0x2, slice));
-          if (!ok && pos < buf.length) {
-            const onDrain = () => { cleanupWait(); writeNext(); };
+          if (!ok) {
+            const onDrain = () => { cleanupWait(); if (pos >= buf.length) done(); else writeNext(); };
             const onClose = () => { cleanupWait(); done(new Error('WebSocket tunnel closed')); };
             const onErr = (err) => { cleanupWait(); done(err || new Error('WebSocket write error')); };
             const cleanupWait = () => {
@@ -214,7 +215,6 @@ class WsDuplexSocket extends Duplex {
     clearInterval(this._pingTimer);
     try { this.push(null); } catch (_) {}
     try { if (!this._raw.destroyed) this._raw.destroy(); } catch (_) {}
-    this.emit('close');
   }
 }
 
@@ -259,9 +259,12 @@ function createRemoteTunnelManager(opts) {
   let restartTimer = null;
   let republishTimer = null;
   let askReq = null;
+  let askIdleTimer = null;
   let askReconnectTimer = null;
+  let lastAskRepublishAt = 0;
   let backoffMs = 2000;
   let downloadingCf = false;
+  let launchingCf = false;
   let lastPublishedKey = '';
 
   function downloadCloudflaredIfNeeded() {
@@ -488,11 +491,12 @@ function createRemoteTunnelManager(opts) {
           return;
         }
         let buf = '';
-        let idleTimer = setTimeout(() => { try { req.destroy(); } catch (_) {} }, 90000);
         const resetIdle = () => {
-          clearTimeout(idleTimer);
-          idleTimer = setTimeout(() => { try { req.destroy(); } catch (_) {} }, 90000);
+          clearTimeout(askIdleTimer);
+          askIdleTimer = setTimeout(() => { try { req.destroy(); } catch (_) {} }, 90000);
+          if (askIdleTimer.unref) askIdleTimer.unref();
         };
+        resetIdle();
         res.on('data', (chunk) => {
           resetIdle();
           buf += chunk.toString('utf8');
@@ -505,15 +509,21 @@ function createRemoteTunnelManager(opts) {
             try {
               const ev = JSON.parse(s);
               if (ev && ev.event === 'message' && ev.message) {
-                publishEncryptedEndpoint(true);
+                const nowMs = Date.now();
+                if (nowMs - lastAskRepublishAt >= 15000) {
+                  lastAskRepublishAt = nowMs;
+                  publishEncryptedEndpoint(true);
+                }
               }
             } catch (_) {}
           }
         });
-        res.on('end', () => { clearTimeout(idleTimer); scheduleAskReconnect(5000); });
-        res.on('error', () => { clearTimeout(idleTimer); scheduleAskReconnect(10000); });
+        const onAskEnd = (delayMs) => { clearTimeout(askIdleTimer); askIdleTimer = null; scheduleAskReconnect(delayMs); };
+        res.on('end', () => onAskEnd(5000));
+        res.on('close', () => onAskEnd(5000));
+        res.on('error', () => onAskEnd(10000));
       });
-      req.on('error', () => scheduleAskReconnect(15000));
+      req.on('error', () => { clearTimeout(askIdleTimer); askIdleTimer = null; scheduleAskReconnect(15000); });
       askReq = req;
     } catch (_) {
       scheduleAskReconnect(15000);
@@ -522,6 +532,8 @@ function createRemoteTunnelManager(opts) {
 
   function stopAskListener() {
     clearTimeout(askReconnectTimer);
+    clearTimeout(askIdleTimer);
+    askIdleTimer = null;
     if (askReq) {
       try { askReq.destroy(); } catch (_) {}
       askReq = null;
@@ -536,10 +548,19 @@ function createRemoteTunnelManager(opts) {
   }
 
   async function launchCloudflared() {
-    if (!alive) return;
+    if (!alive || launchingCf) return;
     if (cfProc && !cfProc.killed) return;
-    const ready = await downloadCloudflaredIfNeeded();
+    launchingCf = true;
+    clearTimeout(restartTimer);
+    restartTimer = null;
+    let ready = false;
+    try {
+      ready = await downloadCloudflaredIfNeeded();
+    } finally {
+      launchingCf = false;
+    }
     if (!ready || !alive) {
+      clearTimeout(restartTimer);
       restartTimer = setTimeout(() => launchCloudflared(), 20000);
       if (restartTimer.unref) restartTimer.unref();
       return;
@@ -569,11 +590,11 @@ function createRemoteTunnelManager(opts) {
       const handleLog = (chunk) => {
         logBuf += chunk.toString('utf8');
         if (logBuf.length > 8192) logBuf = logBuf.slice(-4096);
-        const m = logBuf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-        if (m && m[0] && m[0] !== remoteUrl) {
+        const matches = logBuf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
+        const foundUrl = matches && matches.length ? matches[matches.length - 1] : '';
+        if (foundUrl && foundUrl !== remoteUrl) {
           gotUrlForProc = true;
           clearTimeout(startupWatchdog);
-          const foundUrl = m[0];
           remoteUrl = foundUrl;
           remoteEdgeIp = '';
           backoffMs = 2000;
@@ -617,23 +638,18 @@ function createRemoteTunnelManager(opts) {
       };
       p.stdout.on('data', handleLog);
       p.stderr.on('data', handleLog);
-      p.on('exit', () => {
+      const scheduleCfRestart = () => {
         clearTimeout(startupWatchdog);
         if (cfProc === p) cfProc = null;
         if (!alive) return;
+        clearTimeout(restartTimer);
         const wait = backoffMs;
         backoffMs = Math.min(backoffMs * 2, 30000);
         restartTimer = setTimeout(() => launchCloudflared(), wait);
         if (restartTimer.unref) restartTimer.unref();
-      });
-      p.on('error', () => {
-        if (cfProc === p) cfProc = null;
-        if (!alive) return;
-        const wait = backoffMs;
-        backoffMs = Math.min(backoffMs * 2, 30000);
-        restartTimer = setTimeout(() => launchCloudflared(), wait);
-        if (restartTimer.unref) restartTimer.unref();
-      });
+      };
+      p.on('exit', scheduleCfRestart);
+      p.on('error', scheduleCfRestart);
     } catch (_) {}
   }
 

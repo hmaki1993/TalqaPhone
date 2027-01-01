@@ -62,9 +62,9 @@ class WpdUsbDaemon
     {
         void GetDevices([In, Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] pPnPDeviceIDs, ref uint pcPnPDeviceIDs);
         void RefreshDeviceList();
-        void GetDeviceFriendlyName([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray)] char[] pDeviceFriendlyName, ref uint pcchDeviceFriendlyName);
-        void GetDeviceDescription([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray)] char[] pDeviceDescription, ref uint pcchDeviceDescription);
-        void GetDeviceManufacturer([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray)] char[] pDeviceManufacturer, ref uint pcchDeviceManufacturer);
+        void GetDeviceFriendlyName([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] pDeviceFriendlyName, ref uint pcchDeviceFriendlyName);
+        void GetDeviceDescription([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] pDeviceDescription, ref uint pcchDeviceDescription);
+        void GetDeviceManufacturer([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] pDeviceManufacturer, ref uint pcchDeviceManufacturer);
         void GetDeviceProperty([MarshalAs(UnmanagedType.LPWStr)] string pszPnPDeviceID, [MarshalAs(UnmanagedType.LPWStr)] string pszDevicePropertyName, IntPtr pData, ref uint pcbData, ref uint pdwType);
         void GetPrivateDevices([In, Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] pPnPDeviceIDs, ref uint pcPnPDeviceIDs);
     }
@@ -309,94 +309,105 @@ class WpdUsbDaemon
         }
         string[] ids = new string[count];
         devMgr.GetDevices(ids, ref count);
-        string chosenId = null;
-        for (int i = 0; i < count; i++)
+        if (openDev != null && !string.IsNullOrEmpty(openDevId) && !string.IsNullOrEmpty(storageRootId))
         {
-            if (!string.IsNullOrEmpty(ids[i])) { chosenId = ids[i]; break; }
-        }
-        if (chosenId == null)
-        {
-            CloseDevice();
-            return false;
-        }
-        if (openDev != null && openDevId == chosenId && !string.IsNullOrEmpty(storageRootId))
-        {
-            return true;
+            for (int i = 0; i < count; i++)
+            {
+                if (ids[i] == openDevId) return true;
+            }
         }
 
         CloseDevice();
-        IPortableDeviceValues clientInfo = (IPortableDeviceValues)new PortableDeviceValuesCoClass();
-        PROPERTYKEY pkName = WPD_CLIENT_NAME;
-        PROPERTYKEY pkMaj = WPD_CLIENT_MAJOR_VERSION;
-        PROPERTYKEY pkMin = WPD_CLIENT_MINOR_VERSION;
-        PROPERTYKEY pkRev = WPD_CLIENT_REVISION;
-        PROPERTYKEY pkSec = WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE;
-        clientInfo.SetStringValue(ref pkName, "TalqaPhone");
-        clientInfo.SetUnsignedIntegerValue(ref pkMaj, 1);
-        clientInfo.SetUnsignedIntegerValue(ref pkMin, 5);
-        clientInfo.SetUnsignedIntegerValue(ref pkRev, 0);
-        clientInfo.SetUnsignedIntegerValue(ref pkSec, 0x00020000); // SECURITY_IMPERSONATION
-
-        IPortableDevice dev = (IPortableDevice)new PortableDeviceFTMCoClass();
-        dev.Open(chosenId, clientInfo);
-        Marshal.ReleaseComObject(clientInfo);
-
-        IPortableDeviceContent content;
-        IPortableDeviceProperties props;
-        IPortableDeviceResources res;
-        dev.Content(out content);
-        content.Properties(out props);
-        content.Transfer(out res);
-
-        // Locate Internal Shared Storage root object ID under "DEVICE"
-        string rootId = FindStorageRootId(content, props);
-        if (string.IsNullOrEmpty(rootId))
+        for (int i = 0; i < count; i++)
         {
-            try { dev.Close(); } catch { }
-            return false;
-        }
+            string candId = ids[i];
+            if (string.IsNullOrEmpty(candId)) continue;
+            IPortableDeviceValues clientInfo = null;
+            IPortableDevice dev = null;
+            IPortableDeviceContent content = null;
+            IPortableDeviceProperties props = null;
+            IPortableDeviceResources res = null;
+            try
+            {
+                clientInfo = (IPortableDeviceValues)new PortableDeviceValuesCoClass();
+                PROPERTYKEY pkName = WPD_CLIENT_NAME;
+                PROPERTYKEY pkMaj = WPD_CLIENT_MAJOR_VERSION;
+                PROPERTYKEY pkMin = WPD_CLIENT_MINOR_VERSION;
+                PROPERTYKEY pkRev = WPD_CLIENT_REVISION;
+                PROPERTYKEY pkSec = WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE;
+                clientInfo.SetStringValue(ref pkName, "TalqaPhone");
+                clientInfo.SetUnsignedIntegerValue(ref pkMaj, 1);
+                clientInfo.SetUnsignedIntegerValue(ref pkMin, 5);
+                clientInfo.SetUnsignedIntegerValue(ref pkRev, 0);
+                clientInfo.SetUnsignedIntegerValue(ref pkSec, 0x00020000);
 
-        openDev = dev;
-        openContent = content;
-        openProps = props;
-        openRes = res;
-        openDevId = chosenId;
-        openDevName = GetFriendlyName(chosenId);
-        storageRootId = rootId;
-        return true;
+                dev = (IPortableDevice)new PortableDeviceFTMCoClass();
+                dev.Open(candId, clientInfo);
+                Marshal.ReleaseComObject(clientInfo); clientInfo = null;
+
+                dev.Content(out content);
+                content.Properties(out props);
+                content.Transfer(out res);
+
+                string rootId = FindStorageRootId(content, props);
+                if (!string.IsNullOrEmpty(rootId))
+                {
+                    openDev = dev;
+                    openContent = content;
+                    openProps = props;
+                    openRes = res;
+                    openDevId = candId;
+                    openDevName = GetFriendlyName(candId);
+                    storageRootId = rootId;
+                    return true;
+                }
+            }
+            catch { }
+            if (res != null) { try { Marshal.ReleaseComObject(res); } catch { } }
+            if (props != null) { try { Marshal.ReleaseComObject(props); } catch { } }
+            if (content != null) { try { Marshal.ReleaseComObject(content); } catch { } }
+            if (dev != null) { try { dev.Close(); } catch { } try { Marshal.ReleaseComObject(dev); } catch { } }
+            if (clientInfo != null) { try { Marshal.ReleaseComObject(clientInfo); } catch { } }
+        }
+        return false;
     }
 
     static string FindStorageRootId(IPortableDeviceContent content, IPortableDeviceProperties props)
     {
-        IEnumPortableDeviceObjectIDs en;
-        content.EnumObjects(0, "DEVICE", null, out en);
-        string[] batch = new string[16];
-        uint fetched;
+        IEnumPortableDeviceObjectIDs en = null;
         string firstId = "";
-        while (en.Next(16, batch, out fetched) >= 0 && fetched > 0)
+        try
         {
-            for (int i = 0; i < fetched; i++)
+            content.EnumObjects(0, "DEVICE", null, out en);
+            string[] batch = new string[16];
+            uint fetched;
+            while (en.Next(16, batch, out fetched) >= 0 && fetched > 0)
             {
-                string oid = batch[i];
-                if (string.IsNullOrEmpty(firstId)) firstId = oid;
-                try
+                for (int i = 0; i < fetched; i++)
                 {
-                    IPortableDeviceValues vals;
-                    props.GetValues(oid, nameKeys, out vals);
-                    string nm = TryGetStr(vals, WPD_OBJECT_NAME);
-                    Marshal.ReleaseComObject(vals);
-                    if (nm.IndexOf("Internal", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        nm.IndexOf("Phone", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        nm.IndexOf("Shared", StringComparison.OrdinalIgnoreCase) >= 0)
+                    string oid = batch[i];
+                    if (string.IsNullOrEmpty(firstId)) firstId = oid;
+                    IPortableDeviceValues vals = null;
+                    try
                     {
-                        Marshal.ReleaseComObject(en);
-                        return oid;
+                        props.GetValues(oid, nameKeys, out vals);
+                        string nm = TryGetStr(vals, WPD_OBJECT_NAME);
+                        if (nm.IndexOf("Internal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("Phone", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("Shared", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return oid;
+                        }
                     }
+                    catch { }
+                    finally { if (vals != null) try { Marshal.ReleaseComObject(vals); } catch { } }
                 }
-                catch { }
             }
         }
-        Marshal.ReleaseComObject(en);
+        finally
+        {
+            if (en != null) try { Marshal.ReleaseComObject(en); } catch { }
+        }
         return firstId;
     }
 
@@ -417,29 +428,36 @@ class WpdUsbDaemon
         if (!forceRefresh && dirCache.TryGetValue(folderObjId, out map)) return map;
 
         map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        IEnumPortableDeviceObjectIDs en;
-        openContent.EnumObjects(0, folderObjId, null, out en);
-        string[] batch = new string[128];
-        uint fetched;
-        while (en.Next(128, batch, out fetched) >= 0 && fetched > 0)
+        IEnumPortableDeviceObjectIDs en = null;
+        try
         {
-            for (int i = 0; i < fetched; i++)
+            openContent.EnumObjects(0, folderObjId, null, out en);
+            string[] batch = new string[128];
+            uint fetched;
+            while (en.Next(128, batch, out fetched) >= 0 && fetched > 0)
             {
-                string oid = batch[i];
-                try
+                for (int i = 0; i < fetched; i++)
                 {
-                    IPortableDeviceValues vals;
-                    openProps.GetValues(oid, nameKeys, out vals);
-                    string orig = TryGetStr(vals, WPD_OBJECT_ORIGINAL_FILE_NAME);
-                    string nm = TryGetStr(vals, WPD_OBJECT_NAME);
-                    Marshal.ReleaseComObject(vals);
-                    if (!string.IsNullOrEmpty(orig)) map[orig] = oid;
-                    if (!string.IsNullOrEmpty(nm) && !map.ContainsKey(nm)) map[nm] = oid;
+                    string oid = batch[i];
+                    IPortableDeviceValues vals = null;
+                    try
+                    {
+                        openProps.GetValues(oid, nameKeys, out vals);
+                        string orig = TryGetStr(vals, WPD_OBJECT_ORIGINAL_FILE_NAME);
+                        string nm = TryGetStr(vals, WPD_OBJECT_NAME);
+                        if (!string.IsNullOrEmpty(orig)) map[orig] = oid;
+                        if (!string.IsNullOrEmpty(nm) && !map.ContainsKey(nm)) map[nm] = oid;
+                    }
+                    catch { }
+                    finally { if (vals != null) try { Marshal.ReleaseComObject(vals); } catch { } }
                 }
-                catch { }
             }
         }
-        Marshal.ReleaseComObject(en);
+        finally
+        {
+            if (en != null) try { Marshal.ReleaseComObject(en); } catch { }
+        }
+        if (dirCache.Count >= 200) dirCache.Clear();
         dirCache[folderObjId] = map;
         return map;
     }
@@ -450,6 +468,7 @@ class WpdUsbDaemon
         if (rel.StartsWith("/sdcard/", StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(8);
         else if (rel.Equals("/sdcard", StringComparison.OrdinalIgnoreCase)) rel = "";
         else if (rel.StartsWith("/storage/emulated/0/", StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(20);
+        else if (rel.Equals("/storage/emulated/0", StringComparison.OrdinalIgnoreCase)) rel = "";
         rel = rel.Trim('/');
         if (rel.Length == 0) return storageRootId;
 
@@ -537,6 +556,7 @@ class WpdUsbDaemon
         catch (Exception ex)
         {
             try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            CloseDevice();
             return "{\"ok\":false,\"error\":\"" + Esc(ex.Message) + "\"}";
         }
         finally
@@ -562,35 +582,34 @@ class WpdUsbDaemon
             ids.Add(ref pv);
             PropVariantClear(ref pv);
 
-            // PORTABLE_DEVICE_DELETE_NO_RECURSION = 0 (silent native WPD delete, ZERO Windows popup!)
-            openContent.Delete(0, ids, out results);
+            // PORTABLE_DEVICE_DELETE_WITH_RECURSION = 1 (silent native WPD delete, ZERO Windows popup!)
+            openContent.Delete(1, ids, out results);
             if (results != null)
             {
-                try
+                uint rCount = 0;
+                results.GetCount(ref rCount);
+                if (rCount > 0)
                 {
-                    uint rCount = 0;
-                    results.GetCount(ref rCount);
-                    if (rCount > 0)
-                    {
-                        PROPVARIANT rpv = new PROPVARIANT();
-                        results.GetAt(0, out rpv);
-                        int hr = (rpv.vt == 10 || rpv.vt == 19 || rpv.vt == 3) ? unchecked((int)rpv.uintVal) : 0;
-                        try { PropVariantClear(ref rpv); } catch { }
-                        if (hr < 0) return "{\"ok\":false,\"error\":\"Delete failed (0x" + hr.ToString("X8") + ")\"}";
-                    }
+                    PROPVARIANT rpv = new PROPVARIANT();
+                    results.GetAt(0, out rpv);
+                    int hr = (rpv.vt == 10 || rpv.vt == 19 || rpv.vt == 3) ? unchecked((int)rpv.uintVal) : 0;
+                    try { PropVariantClear(ref rpv); } catch { }
+                    if (hr < 0) return "{\"ok\":false,\"error\":\"Delete failed (0x" + hr.ToString("X8") + ")\"}";
                 }
-                catch { }
             }
 
-            // Remove deleted entry from cached folder map cleanly
             try
             {
+                dirCache.Remove(objId);
                 string norm = (sdPath ?? "").Replace('\\', '/').TrimEnd('/');
                 int sl = norm.LastIndexOf('/');
+                string parentPath = sl > 0 ? norm.Substring(0, sl) : "/sdcard";
                 string fname = sl >= 0 ? norm.Substring(sl + 1) : norm;
-                foreach (var kv in dirCache)
+                string parentId = ResolvePathToObjectId(parentPath);
+                Dictionary<string, string> pMap;
+                if (!string.IsNullOrEmpty(parentId) && dirCache.TryGetValue(parentId, out pMap))
                 {
-                    kv.Value.Remove(fname);
+                    pMap.Remove(fname);
                 }
             }
             catch { }
@@ -599,6 +618,7 @@ class WpdUsbDaemon
         }
         catch (Exception ex)
         {
+            CloseDevice();
             return "{\"ok\":false,\"error\":\"" + Esc(ex.Message) + "\"}";
         }
         finally

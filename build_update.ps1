@@ -43,6 +43,8 @@ $UpdateFiles = @(
   "TalqaClip.apk",
   "TalqaPhone.ico",
   "TalqaPhone_v2.ico",
+  "logo_talqaphone.png",
+  "logo_talqaphone_light.png",
   "Run_TalqaPhone_Admin.bat",
   "launch_scrcpy.vbs",
   "start_bg.vbs",

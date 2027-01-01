@@ -46,43 +46,40 @@ public class WsTunnelSocket extends Socket {
 
     public static WsTunnelSocket connect(String host, String fallbackIp, int port, boolean useTls, String path,
                                          String token, String deviceName, int connectTimeoutMs) throws IOException {
+        host = host != null ? host.replace("\r", "").replace("\n", "") : "";
+        path = path != null ? path.replace("\r", "").replace("\n", "") : "/";
+        token = token != null ? token.replace("\r", "").replace("\n", "") : "";
+        deviceName = deviceName != null ? deviceName.replace("\r", "").replace("\n", "") : "";
+
         String connectTarget = host;
+        boolean usedFallbackIp = false;
         try {
             java.net.InetAddress.getByName(host);
         } catch (Exception dnsErr) {
-            String resolved = (fallbackIp != null && !fallbackIp.isEmpty()) ? fallbackIp : RemoteRendezvous.resolveViaDoH(host);
-            if (resolved != null && !resolved.isEmpty()) {
-                connectTarget = resolved;
+            if (fallbackIp != null && !fallbackIp.isEmpty()) {
+                connectTarget = fallbackIp;
+                usedFallbackIp = true;
+            } else {
+                String resolved = RemoteRendezvous.resolveViaDoH(host);
+                if (resolved != null && !resolved.isEmpty()) {
+                    connectTarget = resolved;
+                }
             }
         }
-        Socket sock;
-        if (useTls) {
-            SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            SSLSocket ssl = (SSLSocket) sf.createSocket();
-            try {
-                SSLParameters sp = ssl.getSSLParameters();
-                sp.setServerNames(java.util.Collections.<javax.net.ssl.SNIServerName>singletonList(new SNIHostName(host)));
-                if (Build.VERSION.SDK_INT >= 24) sp.setEndpointIdentificationAlgorithm("HTTPS");
-                ssl.setSSLParameters(sp);
-            } catch (Exception ignored) {}
-            ssl.connect(new InetSocketAddress(connectTarget, port), connectTimeoutMs);
-            ssl.setTcpNoDelay(true);
-            ssl.setKeepAlive(true);
-            ssl.setSoTimeout(8000);
-            try { ssl.setSendBufferSize(1024 * 1024); } catch (Exception ignored) {}
-            try { ssl.setReceiveBufferSize(1024 * 1024); } catch (Exception ignored) {}
-            ssl.startHandshake();
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
-                try { ssl.close(); } catch (Exception ignored) {}
-                throw new IOException("TLS hostname verification failed for " + host);
+        Socket sock = null;
+        try {
+            sock = openRawSocket(host, connectTarget, port, useTls, connectTimeoutMs);
+        } catch (IOException firstErr) {
+            if (usedFallbackIp) {
+                String dohIp = RemoteRendezvous.resolveViaDoH(host);
+                if (dohIp != null && !dohIp.isEmpty() && !dohIp.equals(connectTarget)) {
+                    sock = openRawSocket(host, dohIp, port, useTls, connectTimeoutMs);
+                } else {
+                    throw firstErr;
+                }
+            } else {
+                throw firstErr;
             }
-            sock = ssl;
-        } else {
-            sock = new Socket();
-            sock.connect(new InetSocketAddress(connectTarget, port), connectTimeoutMs);
-            sock.setTcpNoDelay(true);
-            sock.setKeepAlive(true);
-            sock.setSoTimeout(8000);
         }
 
         try {
@@ -123,11 +120,77 @@ public class WsTunnelSocket extends Socket {
             if (!hStr.startsWith("HTTP/1.1 101")) {
                 throw new IOException("WS upgrade rejected: " + hStr.split("\r\n")[0]);
             }
+            String expectedAccept = computeWsAccept(wsKey);
+            if (!verifyWsAccept(hStr, expectedAccept)) {
+                throw new IOException("WS Sec-WebSocket-Accept mismatch");
+            }
             return new WsTunnelSocket(sock, rawIn, rawOut);
         } catch (IOException e) {
             try { sock.close(); } catch (Exception ignored) {}
             throw e;
         }
+    }
+
+    private static Socket openRawSocket(String sniHost, String connectTarget, int port, boolean useTls, int connectTimeoutMs) throws IOException {
+        if (useTls) {
+            SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            SSLSocket ssl = (SSLSocket) sf.createSocket();
+            try {
+                try {
+                    SSLParameters sp = ssl.getSSLParameters();
+                    sp.setServerNames(java.util.Collections.<javax.net.ssl.SNIServerName>singletonList(new SNIHostName(sniHost)));
+                    if (Build.VERSION.SDK_INT >= 24) sp.setEndpointIdentificationAlgorithm("HTTPS");
+                    ssl.setSSLParameters(sp);
+                } catch (Exception ignored) {}
+                ssl.connect(new InetSocketAddress(connectTarget, port), connectTimeoutMs);
+                ssl.setTcpNoDelay(true);
+                ssl.setKeepAlive(true);
+                ssl.setSoTimeout(8000);
+                try { ssl.setSendBufferSize(1024 * 1024); } catch (Exception ignored) {}
+                try { ssl.setReceiveBufferSize(1024 * 1024); } catch (Exception ignored) {}
+                ssl.startHandshake();
+                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, ssl.getSession())) {
+                    throw new IOException("TLS hostname verification failed for " + sniHost);
+                }
+                return ssl;
+            } catch (IOException e) {
+                try { ssl.close(); } catch (Exception ignored) {}
+                throw e;
+            }
+        } else {
+            Socket sock = new Socket();
+            try {
+                sock.connect(new InetSocketAddress(connectTarget, port), connectTimeoutMs);
+                sock.setTcpNoDelay(true);
+                sock.setKeepAlive(true);
+                sock.setSoTimeout(8000);
+                return sock;
+            } catch (IOException e) {
+                try { sock.close(); } catch (Exception ignored) {}
+                throw e;
+            }
+        }
+    }
+
+    private static String computeWsAccept(String wsKey) {
+        try {
+            java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] dig = sha1.digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII));
+            return Base64.encodeToString(dig, Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean verifyWsAccept(String headers, String expected) {
+        if (expected == null || expected.isEmpty()) return false;
+        for (String line : headers.split("\r\n")) {
+            int col = line.indexOf(':');
+            if (col > 0 && line.substring(0, col).trim().equalsIgnoreCase("Sec-WebSocket-Accept")) {
+                return expected.equals(line.substring(col + 1).trim());
+            }
+        }
+        return false;
     }
 
     @Override
@@ -170,12 +233,26 @@ public class WsTunnelSocket extends Socket {
         return closed || raw.isClosed();
     }
 
-    private final java.util.Random maskRng = new java.util.Random(new SecureRandom().nextLong());
+    @Override
+    public boolean isConnected() {
+        return !closed && raw.isConnected();
+    }
+
+    @Override
+    public void shutdownOutput() throws IOException {
+        try {
+            if (!closed) writeMaskedFrame(raw.getOutputStream(), 0x8, new byte[0], 0, 0);
+        } catch (Exception ignored) {}
+        try { raw.shutdownOutput(); } catch (Exception ignored) {}
+    }
+
+    private final SecureRandom maskRng = new SecureRandom();
 
     @Override
     public void close() throws IOException {
         if (closed) return;
         closed = true;
+        try { writeMaskedFrame(raw.getOutputStream(), 0x8, new byte[0], 0, 0); } catch (Exception ignored) {}
         raw.close();
     }
 
@@ -364,6 +441,11 @@ public class WsTunnelSocket extends Socket {
             System.arraycopy(curBuf, curPos, b, off, take);
             curPos += take;
             return take;
+        }
+
+        @Override
+        public void close() throws IOException {
+            WsTunnelSocket.this.close();
         }
     }
 }

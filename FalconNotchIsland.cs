@@ -22,11 +22,30 @@ public class FalconDesktopNotchWindow : Window
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hwnd, int index);
 
-    [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hwnd, int index, IntPtr newStyle);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern int GetWindowLong32(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern int SetWindowLong32(IntPtr hwnd, int index, int newStyle);
+
+    private static long GetWindowExStyle(IntPtr hwnd)
+    {
+        return IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, GWL_EXSTYLE).ToInt64() : GetWindowLong32(hwnd, GWL_EXSTYLE);
+    }
+
+    private static void SetWindowExStyle(IntPtr hwnd, long style)
+    {
+        if (IntPtr.Size == 8) SetWindowLongPtr64(hwnd, GWL_EXSTYLE, new IntPtr(style));
+        else SetWindowLong32(hwnd, GWL_EXSTYLE, unchecked((int)style));
+    }
+
+    public bool AllowRealClose = false;
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -113,8 +132,17 @@ public class FalconDesktopNotchWindow : Window
         SourceInitialized += (s, e) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
-            SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            long ex = GetWindowExStyle(hwnd);
+            SetWindowExStyle(hwnd, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        };
+
+        Closing += (s, e) =>
+        {
+            if (!AllowRealClose)
+            {
+                e.Cancel = true;
+                CollapseAndHide();
+            }
         };
 
         // CRITICAL for WinForms-hosted WPF Window: enables full Arabic/English keyboard input in TextBox!
@@ -233,6 +261,17 @@ public class FalconDesktopNotchWindow : Window
         shellBorder.PreviewMouseLeftButtonDown += OnShellMouseDown;
         shellBorder.PreviewMouseMove += OnShellMouseMove;
         shellBorder.PreviewMouseLeftButtonUp += OnShellMouseUp;
+        shellBorder.LostMouseCapture += (s, e) =>
+        {
+            if (isDragging)
+            {
+                isDragging = false;
+                didSwipe = false;
+                var snap = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                shellTranslate.BeginAnimation(TranslateTransform.XProperty, snap);
+                shellBorder.Opacity = 1;
+            }
+        };
     }
 
     private Grid BuildCompactPillContent()
@@ -462,8 +501,15 @@ public class FalconDesktopNotchWindow : Window
             e.Handled = true;
             if (!string.IsNullOrEmpty(currentOtp))
             {
-                try { Clipboard.SetText(currentOtp); } catch { }
-                otpChipTxt.Text = "✓ Copied: " + currentOtp;
+                try
+                {
+                    Clipboard.SetText(currentOtp);
+                    otpChipTxt.Text = "✓ Copied: " + currentOtp;
+                }
+                catch
+                {
+                    otpChipTxt.Text = "Clipboard busy — tap again";
+                }
             }
         };
         stack.Children.Add(otpChip);
@@ -503,7 +549,16 @@ public class FalconDesktopNotchWindow : Window
             FocusReplyBox();
         };
         replyInput.GotFocus += (s, e) => { isTyping = true; autoCloseTimer.Stop(); };
-        replyInput.LostFocus += (s, e) => { isTyping = false; };
+        replyInput.LostFocus += (s, e) =>
+        {
+            isTyping = false;
+            if (isExpanded && !isMsgFullExpanded)
+            {
+                autoCloseTimer.Stop();
+                autoCloseTimer.Interval = TimeSpan.FromMilliseconds(7500);
+                autoCloseTimer.Start();
+            }
+        };
         replyInput.KeyDown += (s, e) =>
         {
             if (e.Key == Key.Enter)
@@ -620,9 +675,9 @@ public class FalconDesktopNotchWindow : Window
     private static string ExtractOtp(string text)
     {
         if (string.IsNullOrEmpty(text)) return null;
-        if (!Regex.IsMatch(text, @"(code|otp|verify|verification|رمز|كود|تحقق|تأكيد)", RegexOptions.IgnoreCase))
+        if (!Regex.IsMatch(text, @"\b(otp|passcode|pin|verify|verification|security\s*code|verification\s*code|one[-\s]?time)\b|(رمز|كود\s*(التحقق|التأكيد|الدخول)|التحقق)", RegexOptions.IgnoreCase))
             return null;
-        var m = Regex.Match(text, @"\b(\d{4,8})\b");
+        var m = Regex.Match(text, @"(?:^|[\s:\-])(\d{4,8})(?:$|[\s.,!])");
         return m.Success ? m.Groups[1].Value : null;
     }
 
@@ -652,9 +707,13 @@ public class FalconDesktopNotchWindow : Window
         expTitleTxt.Text = cleanTitle;
         expMsgTxt.Text = cleanMsg;
         bool isAr = Regex.IsMatch(cleanMsg, @"[\u0600-\u06FF]");
+        bool isTitleAr = Regex.IsMatch(cleanTitle, @"[\u0600-\u06FF]");
+        compactTitleTxt.FlowDirection = isTitleAr ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        expTitleTxt.FlowDirection = isTitleAr ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         expMsgTxt.FlowDirection = isAr ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         expMsgTxt.TextAlignment = isAr ? TextAlignment.Right : TextAlignment.Left;
         expMsgScroll.MaxHeight = 52;
+        expMsgScroll.ScrollToTop();
 
         currentOtp = ExtractOtp(cleanMsg);
         if (!string.IsNullOrEmpty(currentOtp))
@@ -723,9 +782,9 @@ public class FalconDesktopNotchWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
-            int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
-            if (noActivate) SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-            else SetWindowLong(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_NOACTIVATE);
+            long ex = GetWindowExStyle(hwnd);
+            if (noActivate) SetWindowExStyle(hwnd, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            else SetWindowExStyle(hwnd, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_NOACTIVATE);
         }
         catch { }
     }
@@ -798,7 +857,16 @@ public class FalconDesktopNotchWindow : Window
     {
         isMsgFullExpanded = !isMsgFullExpanded;
         expMsgScroll.MaxHeight = isMsgFullExpanded ? 210 : 52;
-        if (isMsgFullExpanded) autoCloseTimer.Stop();
+        if (isMsgFullExpanded)
+        {
+            autoCloseTimer.Stop();
+        }
+        else if (isExpanded && !isTyping)
+        {
+            autoCloseTimer.Stop();
+            autoCloseTimer.Interval = TimeSpan.FromMilliseconds(7500);
+            autoCloseTimer.Start();
+        }
     }
 
     private void SubmitReply()
@@ -814,6 +882,7 @@ public class FalconDesktopNotchWindow : Window
             {
                 Dispatcher.BeginInvoke((Action)(() =>
                 {
+                    if (NotifKey != k) return;
                     if (ok)
                     {
                         sendBtnBorder.Background = new SolidColorBrush(Color.FromRgb(34, 197, 94));
@@ -883,7 +952,6 @@ public class FalconDesktopNotchWindow : Window
         isDragging = true;
         didSwipe = false;
         dragStartScreen = PointToScreen(e.GetPosition(this));
-        try { shellBorder.CaptureMouse(); } catch { }
     }
 
     private void OnShellMouseMove(object sender, MouseEventArgs e)
@@ -901,10 +969,20 @@ public class FalconDesktopNotchWindow : Window
         double dx = (cur.X - dragStartScreen.X) / dpiX;
         if (dx > 10)
         {
-            didSwipe = true;
+            if (!didSwipe)
+            {
+                didSwipe = true;
+                try { shellBorder.CaptureMouse(); } catch { }
+            }
             shellTranslate.BeginAnimation(TranslateTransform.XProperty, null);
             shellTranslate.X = dx;
             shellBorder.Opacity = Math.Max(0.22, 1.0 - (dx / 250.0));
+        }
+        else if (didSwipe)
+        {
+            shellTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            shellTranslate.X = 0;
+            shellBorder.Opacity = 1;
         }
     }
 
@@ -918,6 +996,13 @@ public class FalconDesktopNotchWindow : Window
             if (shellTranslate.X >= 90)
             {
                 string k = NotifKey;
+                autoCloseTimer.Stop();
+                if (settleTimer != null) { settleTimer.Stop(); settleTimer = null; }
+                if (replyCloseTimer != null) { replyCloseTimer.Stop(); replyCloseTimer = null; }
+                isExpanded = false;
+                isTyping = false;
+                isHovering = false;
+                SetNoActivateStyle(true);
                 int gen = ++hideAnimGen;
                 var fly = new DoubleAnimation(420, TimeSpan.FromMilliseconds(170)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
                 var op = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160));
@@ -948,7 +1033,10 @@ public class FalconDesktopNotchWindow : Window
         while (obj != null)
         {
             if (obj is TextBox) return true;
-            obj = VisualTreeHelper.GetParent(obj);
+            if (obj is System.Windows.Media.Visual || obj is System.Windows.Media.Media3D.Visual3D)
+                obj = VisualTreeHelper.GetParent(obj);
+            else
+                obj = LogicalTreeHelper.GetParent(obj);
         }
         return false;
     }

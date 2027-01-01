@@ -58,6 +58,7 @@ Source: "TalqaPhone.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "TalqaPhone_v2.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "logo_talqaphone.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "logo_talqaphone_light.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Run_TalqaPhone_Admin.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "launch_scrcpy.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "start_bg.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\TalqaPhone_Release\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -91,6 +92,7 @@ begin
   Exec('taskkill.exe', '/F /IM pc_remote_agent.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM wpd_usb.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM mtp_bridge.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM wasapi_capture.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM cloudflared.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM adb.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);

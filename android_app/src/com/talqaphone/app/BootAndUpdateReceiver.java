@@ -15,9 +15,12 @@ public class BootAndUpdateReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String act = intent.getAction();
+        boolean isExplicitWake = "com.talqaphone.app.ACTION_WAKE".equals(act)
+                && intent.getComponent() != null
+                && context.getPackageName().equals(intent.getComponent().getPackageName());
         if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)
                 && !Intent.ACTION_BOOT_COMPLETED.equals(act)
-                && !"com.talqaphone.app.ACTION_WAKE".equals(act)) return;
+                && !isExplicitWake) return;
 
         try {
             if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)) {

@@ -531,6 +531,10 @@ class ClipImgDaemon
                                     {
                                         File.Copy(firstImg, tmp, true);
                                     }
+                                    else if (low.EndsWith(".webp"))
+                                    {
+                                        return "NONE";
+                                    }
                                     else
                                     {
                                         using (var fs = new FileStream(firstImg, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -578,10 +582,8 @@ class ClipImgDaemon
                                 try
                                 {
                                     string txt = Marshal.PtrToStringUni(ptr);
-                                    if (!string.IsNullOrEmpty(txt) && txt.Length <= 65536)
-                                    {
-                                        return "TEXT|" + Convert.ToBase64String(Encoding.UTF8.GetBytes(txt));
-                                    }
+                                    if (string.IsNullOrEmpty(txt) || txt.Length > 65536) return "EMPTY";
+                                    return "TEXT|" + Convert.ToBase64String(Encoding.UTF8.GetBytes(txt));
                                 }
                                 finally { GlobalUnlock(hData); }
                             }

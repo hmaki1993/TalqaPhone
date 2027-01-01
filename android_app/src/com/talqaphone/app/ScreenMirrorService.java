@@ -3,6 +3,7 @@ package com.talqaphone.app;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -48,7 +49,9 @@ public class ScreenMirrorService extends Service {
     public static final String EXTRA_RESULT_DATA = "result_data";
 
     private static final String CH_ID = "talqa_screen_mirror";
+    private static final String CH_PERM_ID = "talqa_screen_perm";
     private static final int NOTIF_ID = 8795;
+    private static final int PERM_NOTIF_ID = 8797;
 
     private static final Object STATE_LOCK = new Object();
     private static volatile ScreenMirrorService instance = null;
@@ -58,10 +61,12 @@ public class ScreenMirrorService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private MediaProjection mediaProjection = null;
     private VirtualDisplay virtualDisplay = null;
-    private MediaCodec encoder = null;
+    private volatile MediaCodec encoder = null;
     private Surface inputSurface = null;
-    private Thread drainThread = null;
+    private volatile Thread drainThread = null;
     private volatile boolean encoding = false;
+    private volatile boolean waitingForIdrAfterDrop = false;
+    private volatile boolean rotationDirty = false;
 
     private volatile byte[] lastConfigNal = null;
     private volatile int activeEncW = 0;
@@ -102,12 +107,22 @@ public class ScreenMirrorService extends Service {
         try {
             WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
             if (wm != null) {
-                DisplayMetrics dm = new DisplayMetrics();
-                wm.getDefaultDisplay().getRealMetrics(dm);
-                if (dm.widthPixels > 100 && dm.heightPixels > 100) {
-                    w = dm.widthPixels;
-                    h = dm.heightPixels;
-                    dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Rect b = wm.getMaximumWindowMetrics().getBounds();
+                    if (b.width() > 100 && b.height() > 100) {
+                        w = b.width();
+                        h = b.height();
+                    }
+                    int d = ctx.getResources().getConfiguration().densityDpi;
+                    if (d > 0) dpi = d;
+                } else {
+                    DisplayMetrics dm = new DisplayMetrics();
+                    wm.getDefaultDisplay().getRealMetrics(dm);
+                    if (dm.widthPixels > 100 && dm.heightPixels > 100) {
+                        w = dm.widthPixels;
+                        h = dm.heightPixels;
+                        dpi = dm.densityDpi > 0 ? dm.densityDpi : 320;
+                    }
                 }
             }
         } catch (Exception ignored) {}
@@ -175,7 +190,8 @@ public class ScreenMirrorService extends Service {
                         permissionPending = true;
                         Intent permIntent = new Intent(ctx, ScreenCapturePermissionActivity.class);
                         permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                        ctx.startActivity(permIntent);
+                        try { ctx.startActivity(permIntent); } catch (Exception ignored) {}
+                        postPermissionNotification(ctx, permIntent);
                     }
                     long deadline = System.currentTimeMillis() + 30000L;
                     while (!hasActiveProjection() && !permissionDenied && System.currentTimeMillis() < deadline) {
@@ -184,6 +200,7 @@ public class ScreenMirrorService extends Service {
                         try { STATE_LOCK.wait(Math.min(rem, 500L)); } catch (InterruptedException ie) { break; }
                     }
                 }
+                cancelPermissionNotification(ctx);
 
                 if (!hasActiveProjection()) {
                     synchronized (STATE_LOCK) { permissionPending = false; }
@@ -200,7 +217,10 @@ public class ScreenMirrorService extends Service {
 
             ArrayBlockingQueue<Frame> queue = new ArrayBlockingQueue<Frame>(42);
             try {
-                svc.attachClientAndStart(queue, clampedMaxDim, clampedBitrate, clampedFps);
+                if (!svc.attachClientAndStart(queue, clampedMaxDim, clampedBitrate, clampedFps)) {
+                    writeFrame(out, (byte) 4, "{\"state\":\"encoder_error\"}".getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
 
                 String metaJson = "{\"width\":" + svc.activeRealW + ",\"height\":" + svc.activeRealH
                         + ",\"encW\":" + svc.activeEncW + ",\"encH\":" + svc.activeEncH + "}";
@@ -229,6 +249,10 @@ public class ScreenMirrorService extends Service {
                         }
                         continue;
                     }
+                    if (svc.rotationDirty) {
+                        svc.rotationDirty = false;
+                        svc.checkRotationAndReconfigureIfNeeded();
+                    }
                     lastKeepAlive = System.currentTimeMillis();
                     writeFrame(out, f.flag, f.data);
                 }
@@ -245,6 +269,52 @@ public class ScreenMirrorService extends Service {
     public static void pauseActiveStream() {
         ScreenMirrorService svc = instance;
         if (svc != null) svc.detachClientAndPause();
+    }
+
+    public static void stopProjectionCompletely(Context ctx) {
+        ScreenMirrorService svc = instance;
+        if (svc != null) {
+            svc.tearDownAll();
+            try { svc.stopSelf(); } catch (Exception ignored) {}
+        } else if (ctx != null) {
+            try {
+                Intent i = new Intent(ctx, ScreenMirrorService.class);
+                i.setAction(ACTION_STOP_PROJECTION);
+                ctx.stopService(i);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static void postPermissionNotification(Context ctx, Intent permIntent) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(CH_PERM_ID, "Screen Cast Permission", NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            PendingIntent pi = PendingIntent.getActivity(
+                    ctx, PERM_NOTIF_ID, permIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(ctx, CH_PERM_ID)
+                    : new Notification.Builder(ctx);
+            Notification n = b.setContentTitle("TalqaPhone Screen Live")
+                    .setContentText("Tap to allow screen mirroring to PC")
+                    .setSmallIcon(R.drawable.ic_stat_talqa)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .build();
+            nm.notify(PERM_NOTIF_ID, n);
+        } catch (Exception ignored) {}
+    }
+
+    private static void cancelPermissionNotification(Context ctx) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(PERM_NOTIF_ID);
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -320,6 +390,7 @@ public class ScreenMirrorService extends Service {
                 mediaProjection = mp;
                 permissionPending = false;
                 permissionDenied = false;
+                cancelPermissionNotification(this);
                 Log.i(TAG, "MediaProjection ready (" + activeRealW + "x" + activeRealH + ")");
                 STATE_LOCK.notifyAll();
             } catch (Throwable t) {
@@ -330,12 +401,14 @@ public class ScreenMirrorService extends Service {
         }
     }
 
-    private synchronized void attachClientAndStart(ArrayBlockingQueue<Frame> sink, int maxDim, int bitrate, int fps) {
+    private synchronized boolean attachClientAndStart(ArrayBlockingQueue<Frame> sink, int maxDim, int bitrate, int fps) {
         activeSink = sink;
         activeMaxDim = maxDim;
         activeBitrate = bitrate;
         activeFps = fps;
-        startOrReconfigureEncoder();
+        waitingForIdrAfterDrop = false;
+        rotationDirty = false;
+        return startOrReconfigureEncoder();
     }
 
     private synchronized void detachClientAndPause(ArrayBlockingQueue<Frame> sink) {
@@ -369,8 +442,8 @@ public class ScreenMirrorService extends Service {
         }
     }
 
-    private synchronized void startOrReconfigureEncoder() {
-        if (mediaProjection == null) return;
+    private synchronized boolean startOrReconfigureEncoder() {
+        if (mediaProjection == null) return false;
         stopEncoderKeepProjection();
 
         int[] sz = getDisplayRealSize(this);
@@ -431,9 +504,11 @@ public class ScreenMirrorService extends Service {
 
             Log.i(TAG, "Hardware H.264 encoder started: " + activeEncW + "x" + activeEncH
                     + " @ " + activeFps + "fps, " + (activeBitrate / 1000) + "kbps");
+            return true;
         } catch (Throwable t) {
             Log.e(TAG, "startOrReconfigureEncoder failed: " + t.getMessage());
             stopEncoderKeepProjection();
+            return false;
         }
     }
 
@@ -466,7 +541,13 @@ public class ScreenMirrorService extends Service {
                     long now = System.currentTimeMillis();
                     if (now - lastRotCheck > 700L) {
                         lastRotCheck = now;
-                        checkRotationAndReconfigureIfNeeded();
+                        int[] sz = getDisplayRealSize(this);
+                        if (sz[0] != activeRealW || sz[1] != activeRealH) {
+                            rotationDirty = true;
+                            mainHandler.post(new Runnable() {
+                                @Override public void run() { checkRotationAndReconfigureIfNeeded(); }
+                            });
+                        }
                     }
                     continue;
                 }
@@ -490,15 +571,21 @@ public class ScreenMirrorService extends Service {
                             if (isCfg) {
                                 sink.clear();
                                 sink.offer(new Frame(flag, data));
-                            } else if (!sink.offer(new Frame(flag, data))) {
-                                // Network temporarily congested -> drop queued frames & force immediate IDR keyframe!
-                                sink.clear();
-                                byte[] cfg = lastConfigNal;
-                                if (cfg != null) sink.offer(new Frame((byte) 2, cfg));
-                                if (isKey) {
-                                    sink.offer(new Frame((byte) 1, data));
-                                } else {
-                                    requestSyncFrame();
+                            } else if (waitingForIdrAfterDrop && !isKey) {
+                                // Drop P-frames until IDR keyframe arrives so decoder never shows green artifacts!
+                            } else {
+                                if (isKey) waitingForIdrAfterDrop = false;
+                                if (!sink.offer(new Frame(flag, data))) {
+                                    // Network temporarily congested -> drop queued frames & wait for IDR keyframe!
+                                    sink.clear();
+                                    byte[] cfg = lastConfigNal;
+                                    if (cfg != null) sink.offer(new Frame((byte) 2, cfg));
+                                    if (isKey) {
+                                        sink.offer(new Frame((byte) 1, data));
+                                    } else {
+                                        waitingForIdrAfterDrop = true;
+                                        requestSyncFrame();
+                                    }
                                 }
                             }
                         }
@@ -526,6 +613,11 @@ public class ScreenMirrorService extends Service {
 
     private synchronized void stopEncoderKeepProjection() {
         encoding = false;
+        Thread dt = drainThread;
+        drainThread = null;
+        if (dt != null && dt != Thread.currentThread()) {
+            try { dt.interrupt(); dt.join(350); } catch (Exception ignored) {}
+        }
         try {
             if (virtualDisplay != null) {
                 // Detach surface -> 0% GPU/CPU/battery while keeping MediaProjection + VirtualDisplay alive!
@@ -543,7 +635,6 @@ public class ScreenMirrorService extends Service {
         if (s != null) {
             try { s.release(); } catch (Exception ignored) {}
         }
-        drainThread = null;
     }
 
     private void tearDownProjectionOnly() {

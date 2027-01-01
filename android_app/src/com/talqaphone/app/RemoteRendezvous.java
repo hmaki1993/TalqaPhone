@@ -162,16 +162,23 @@ public class RemoteRendezvous {
             if (is != null) try { is.close(); } catch (Exception ignored) {}
             return new HttpResp(code, respBody, fHash);
         } catch (java.net.UnknownHostException uhe) {
-            if (conn != null) conn.disconnect();
             return rawHttpsViaEdgeIp(method, fullUrl, fallbackIp, token, contentType, body, connectMs, readMs);
+        } catch (java.net.SocketTimeoutException ste) {
+            // Do not blindly retry non-idempotent POST on read timeout
+            if (!"POST".equalsIgnoreCase(method) && fullUrl != null && fullUrl.startsWith("https://")) {
+                HttpResp fb = rawHttpsViaEdgeIp(method, fullUrl, fallbackIp, token, contentType, body, connectMs, readMs);
+                if (fb != null && fb.code > 0) return fb;
+            }
+            return new HttpResp(-1, new byte[0], "");
         } catch (Exception e) {
-            if (conn != null) conn.disconnect();
-            // If HTTPS failed (e.g. DNS timeout or mobile carrier quirk) and we have an edge IP, retry via TLS+SNI!
+            // If HTTPS connect failed and we have an edge IP, retry via TLS+SNI!
             if (fullUrl != null && fullUrl.startsWith("https://")) {
                 HttpResp fb = rawHttpsViaEdgeIp(method, fullUrl, fallbackIp, token, contentType, body, connectMs, readMs);
                 if (fb != null && fb.code > 0) return fb;
             }
             return new HttpResp(-1, new byte[0], "");
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -201,7 +208,25 @@ public class RemoteRendezvous {
                 if (Build.VERSION.SDK_INT >= 24) sp.setEndpointIdentificationAlgorithm("HTTPS");
                 ssl.setSSLParameters(sp);
             } catch (Exception ignored) {}
-            ssl.connect(new InetSocketAddress(ip, port), connectMs);
+            try {
+                ssl.connect(new InetSocketAddress(ip, port), connectMs);
+            } catch (Exception firstConnErr) {
+                try { ssl.close(); } catch (Exception ignored) {}
+                if (fallbackIp != null && !fallbackIp.isEmpty()) {
+                    String dohIp = resolveViaDoH(host);
+                    if (dohIp == null || dohIp.isEmpty() || dohIp.equals(ip)) throw firstConnErr;
+                    ssl = (SSLSocket) sf.createSocket();
+                    try {
+                        SSLParameters sp = ssl.getSSLParameters();
+                        sp.setServerNames(Collections.<SNIServerName>singletonList(new SNIHostName(host)));
+                        if (Build.VERSION.SDK_INT >= 24) sp.setEndpointIdentificationAlgorithm("HTTPS");
+                        ssl.setSSLParameters(sp);
+                    } catch (Exception ignored) {}
+                    ssl.connect(new InetSocketAddress(dohIp, port), connectMs);
+                } else {
+                    throw firstConnErr;
+                }
+            }
             ssl.setSoTimeout(readMs);
             ssl.startHandshake();
             if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
@@ -229,7 +254,10 @@ public class RemoteRendezvous {
             ByteArrayOutputStream rawAll = new ByteArrayOutputStream(16384);
             byte[] buf = new byte[16384];
             int rd;
-            while ((rd = is.read(buf)) > 0) rawAll.write(buf, 0, rd);
+            while ((rd = is.read(buf)) > 0) {
+                if (rawAll.size() + rd > 8 * 1024 * 1024) break;
+                rawAll.write(buf, 0, rd);
+            }
             byte[] full = rawAll.toByteArray();
 
             int sep = indexOfHeaderEnd(full);
@@ -386,12 +414,14 @@ public class RemoteRendezvous {
                 int hdr = is.read();
                 if (hdr < 0) break;
                 int type = (hdr >> 4) & 0x0F;
-                int remLen = 0, mult = 1, b;
+                int remLen = 0, mult = 1, b, count = 0;
                 do {
                     b = is.read();
                     if (b < 0) return null;
                     remLen += (b & 127) * mult;
                     mult *= 128;
+                    count++;
+                    if (count > 4) return null;
                 } while ((b & 128) != 0);
                 if (remLen > 65536) break;
                 byte[] body = new byte[remLen];
@@ -405,9 +435,11 @@ public class RemoteRendezvous {
                     subSent = true;
                     writeMqttPkt(os, 0x82, subBody.toByteArray());
                 } else if (type == 3 && remLen > 2) {
+                    int qos = (hdr >> 1) & 0x03;
                     int tlen = ((body[0] & 0xff) << 8) | (body[1] & 0xff);
-                    if (2 + tlen < remLen) {
-                        String msg = new String(body, 2 + tlen, remLen - (2 + tlen), StandardCharsets.UTF_8).trim();
+                    int payOff = 2 + tlen + (qos > 0 ? 2 : 0);
+                    if (payOff < remLen) {
+                        String msg = new String(body, payOff, remLen - payOff, StandardCharsets.UTF_8).trim();
                         Endpoint ep = decryptRemoteEndpoint(msg, token);
                         if (ep != null) return ep;
                     }
@@ -497,7 +529,10 @@ public class RemoteRendezvous {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
         byte[] buf = new byte[8192];
         int rd;
-        while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+        while ((rd = is.read(buf)) > 0) {
+            if (baos.size() + rd > 8 * 1024 * 1024) break;
+            baos.write(buf, 0, rd);
+        }
         return baos.toByteArray();
     }
 }

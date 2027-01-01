@@ -52,6 +52,8 @@ public class TalqaServerService extends Service {
     private static final String TAG = "TalqaService";
     public static final String CH_ID = "talqa_wifi_srv_v3";
     private static final String CH_UPD = "talqa_app_updates";
+    public static final String INTERNAL_INTENT_SECRET = java.util.UUID.randomUUID().toString();
+    private static volatile long lastRecoveryScheduledMs = 0L;
 
     public static volatile boolean isRunning = false;
     private static volatile TalqaServerService currentInstance = null;
@@ -131,18 +133,20 @@ public class TalqaServerService extends Service {
         httpServer = new HttpFileServer(this, token);
         currentInstance = this;
         isRunning = true;
-        try {
-            httpServer.start();
-        } catch (Exception e) {
-            Log.e(TAG, "Start server failed, retrying", e);
-            mainHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (!alive) return;
-                    try { httpServer.start(); } catch (Exception e2) { mainHandler.postDelayed(this, 1500L); }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (int attempt = 0; attempt < 5 && alive; attempt++) {
+                    try {
+                        httpServer.start();
+                        return;
+                    } catch (Exception e) {
+                        Log.e(TAG, "Start server failed (attempt " + (attempt + 1) + ")", e);
+                        try { Thread.sleep(1200L); } catch (InterruptedException ignored) { return; }
+                    }
                 }
-            }, 1200L);
-        }
+            }
+        }, "TalqaHttpBind").start();
 
         linkManager = new TalqaLinkManager(this, httpServer, new TalqaLinkManager.Callbacks() {
             @Override
@@ -445,7 +449,8 @@ public class TalqaServerService extends Service {
             }
             if (!file.exists() || file.length() <= 1000) return;
 
-            String sentKey = file.getAbsolutePath() + ":" + file.length();
+            String canonPath = file.getCanonicalPath();
+            String sentKey = canonPath + ":" + file.length();
             if (sentShotKeys.contains(sentKey)) return;
 
             String encName = URLEncoder.encode(file.getName(), "UTF-8");
@@ -472,15 +477,24 @@ public class TalqaServerService extends Service {
                     int code = -1;
                     try {
                         if (baseUrl.startsWith("https://")) {
-                            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream((int) Math.min(file.length(), 8 * 1024 * 1024));
+                            long fLen = file.length();
+                            if (fLen > 20L * 1024L * 1024L) {
+                                Log.w(TAG, "Skipping oversized screenshot (>20MB) over cloud: " + file.getName());
+                                return;
+                            }
+                            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream((int) fLen);
                             FileInputStream fis = new FileInputStream(file);
                             try {
                                 byte[] buf = new byte[65536];
                                 int rd;
-                                while ((rd = fis.read(buf)) > 0) baos.write(buf, 0, rd);
+                                while ((rd = fis.read(buf)) > 0) {
+                                    baos.write(buf, 0, rd);
+                                    if (baos.size() > 20 * 1024 * 1024) break;
+                                }
                             } finally {
                                 try { fis.close(); } catch (Exception ignored) {}
                             }
+                            if (baos.size() > 20 * 1024 * 1024) return;
                             code = RemoteRendezvous.postWithDnsFallback(fullUrl, edgeIp, token, "application/octet-stream", baos.toByteArray(), 15000);
                         } else {
                             HttpURLConnection conn = null;
@@ -838,6 +852,9 @@ public class TalqaServerService extends Service {
     }
 
     public static void scheduleImmediateRecovery(Context ctx) {
+        long nowMs = SystemClock.elapsedRealtime();
+        if (nowMs - lastRecoveryScheduledMs < 1500L) return;
+        lastRecoveryScheduledMs = nowMs;
         try {
             Context appCtx = ctx.getApplicationContext();
             SharedPreferences prefs = appCtx.getSharedPreferences("talqa_phone", MODE_PRIVATE);
