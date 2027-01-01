@@ -7382,12 +7382,12 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
+        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.55)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
         const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
         const x264Prof = useVfr ? 'baseline' : 'high';
         args = [
           '-hide_banner', '-loglevel', 'warning',
-          '-fflags', 'nobuffer',
+          '-fflags', '+nobuffer+flush_packets',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
@@ -7399,12 +7399,12 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
-        const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
+        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.55)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
         const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
         const x264Prof = useVfr ? 'baseline' : 'high';
         args = [
           '-hide_banner', '-loglevel', 'warning',
-          '-fflags', 'nobuffer',
+          '-fflags', '+nobuffer+flush_packets',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', x264Prof, '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',

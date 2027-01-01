@@ -272,6 +272,17 @@
   }
   .ios-tile svg { width: 16px; height: 16px; opacity: 0.92; }
 
+  .ios-lan-btn {
+    width: 100%; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 13px;
+    padding: 8px 12px; margin-bottom: 10px;
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff; font-size: 11.5px; font-weight: 700; font-family: inherit;
+    cursor: pointer; transition: background 0.16s ease, transform 0.14s ease;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .ios-lan-btn:hover { background: rgba(255, 255, 255, 0.18); }
+  .ios-lan-btn:active { transform: scale(0.98); }
+
   .ios-disc-btn {
     width: 100%; border: 0; border-radius: 13px;
     padding: 9px 12px;
@@ -368,6 +379,7 @@
       <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
     </div>
     <div id="iosMenuPanel">
+      <button class="ios-lan-btn hidden" id="lanDirectBtn" type="button">⚡ Direct LAN (1ms)</button>
       <div class="ios-sec-lbl" id="qualSecLbl">Display Quality</div>
       <div class="ios-seg" id="qualSeg">
         <button class="ios-seg-btn active" data-q="ultra" type="button">Full HD</button>
@@ -456,7 +468,7 @@
   var rxBuf = new Uint8Array(0);
   var currentQual = 'ultra';
   var isDirectLan = (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1');
-  var lanProbeTried = false;
+  var detectedLanUrl = '';
   var activePcName = 'PC';
   var livePingMs = 0;
 
@@ -617,7 +629,8 @@
       stopQrWaiters();
       document.getElementById('loginDot').className = 'dot ok';
       document.getElementById('loginStatusTxt').textContent = isAr ? 'تم الربط! جاري فتح الشاشة...' : 'Paired! Opening screen...';
-      startRemoteSession(obj.url, obj.webToken, obj.pcName || 'PC');
+      var connectBase = isDirectLan ? location.origin : obj.url;
+      startRemoteSession(connectBase, obj.webToken, obj.pcName || 'PC');
     } catch (_) {}
   }
 
@@ -765,21 +778,13 @@
         if (meta && meta.event === 'pong' && meta.ts) {
           livePingMs = Math.max(1, Math.min(999, Date.now() - meta.ts));
         }
-        if (meta && meta.lanUrl && !isDirectLan && !lanProbeTried && activeWebToken) {
-          lanProbeTried = true;
-          var probeImg = new Image();
-          var probeDone = false;
-          var probeTimer = setTimeout(function () { probeDone = true; }, 650);
-          probeImg.onload = function () {
-            if (probeDone) return;
-            probeDone = true;
-            clearTimeout(probeTimer);
-            var target = meta.lanUrl + '/remote#token=' + encodeURIComponent(activeWebToken) + '&pc=' + encodeURIComponent(activePcName || 'PC');
-            showToast(isAr ? '⚡ جاري التحويل للاتصال المباشر (1ms)...' : '⚡ Switching to Direct LAN (1ms)...');
-            location.href = target;
-          };
-          probeImg.onerror = function () { probeDone = true; clearTimeout(probeTimer); };
-          probeImg.src = meta.lanUrl + '/api/lan-ping?t=' + Date.now();
+        if (meta && meta.lanUrl && !isDirectLan && activeWebToken) {
+          detectedLanUrl = meta.lanUrl;
+          var lb = document.getElementById('lanDirectBtn');
+          if (lb) {
+            lb.textContent = isAr ? '⚡ تحويل للاتصال المباشر (1ms Wi-Fi)' : '⚡ Switch to Direct LAN (1ms)';
+            lb.classList.remove('hidden');
+          }
         }
         if (meta && meta.video) {
           if (meta.video.w && meta.video.h) {
@@ -1218,6 +1223,10 @@
     else document.exitFullscreen().catch(function () {});
     iosDockWrap.classList.remove('menu-open');
     canvas.focus();
+  };
+  document.getElementById('lanDirectBtn').onclick = function () {
+    if (!detectedLanUrl || !activeWebToken) return;
+    location.href = detectedLanUrl + '/remote#token=' + encodeURIComponent(activeWebToken) + '&pc=' + encodeURIComponent(activePcName || 'PC');
   };
   document.getElementById('discBtn').onclick = stopRemoteSession;
   document.getElementById('newQrAfterDiscBtn').onclick = stopRemoteSession;
