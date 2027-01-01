@@ -141,39 +141,134 @@
     display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
   #pcCanvas {
-    max-width: 100%; max-height: 100%; width: auto; height: auto;
+    width: 100%; height: 100%; object-fit: contain;
     display: block; outline: none; cursor: default; background: #040509;
     touch-action: none; user-select: none; -webkit-user-select: none;
   }
-  #topHoverZone { position: fixed; top: 0; left: 0; right: 0; height: 24px; z-index: 30; }
-  #topBar {
-    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-    z-index: 40; display: flex; align-items: center; gap: 7px; flex-wrap: nowrap;
-    padding: 7px 11px; border-radius: 99px;
-    background: rgba(15, 17, 24, 0.88); border: 1px solid rgba(255,255,255,0.12);
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-    box-shadow: 0 14px 40px rgba(0,0,0,0.62);
-    transition: opacity 0.22s ease, transform 0.22s ease;
-    direction: ltr; font-family: "Plus Jakarta Sans", "Cairo", sans-serif;
+
+  /* Premium iOS Floating Pill + Hover Control Center Menu (zero click-blocking!) */
+  #iosDockWrap {
+    position: fixed; top: 6px; left: 50%; transform: translateX(-50%);
+    z-index: 40; display: flex; flex-direction: column; align-items: center;
+    pointer-events: none;
+    direction: ltr; font-family: "Plus Jakarta Sans", "Cairo", -apple-system, BlinkMacSystemFont, sans-serif;
   }
-  #topBar.auto-hide { opacity: 0; pointer-events: none; transform: translate(-50%, -18px); }
-  #topBar:hover, #topHoverZone:hover + #topBar, #topBar.pinned {
-    opacity: 1; pointer-events: auto; transform: translate(-50%, 0);
+  #iosTriggerBtn {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 26px; padding: 0 11px; border-radius: 999px;
+    background: rgba(16, 18, 26, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    color: #f8fafc; font-size: 11px; font-weight: 700; letter-spacing: -0.01em;
+    cursor: pointer; user-select: none;
+    opacity: 0.50;
+    transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease, border-color 0.2s ease;
   }
-  .tb-chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 99px;
-    background: rgba(255,255,255,0.08); color: #f8fafc; border: 0;
-    font-size: 12px; font-weight: 700; font-family: inherit;
-    cursor: pointer; white-space: nowrap; transition: background 0.16s ease;
+  #iosDockWrap.menu-open #iosTriggerBtn {
+    opacity: 1;
+    background: rgba(20, 22, 32, 0.90);
+    border-color: rgba(255, 255, 255, 0.24);
+    transform: translateY(1px) scale(1.02);
   }
-  .tb-chip:hover { background: rgba(255,255,255,0.16); }
-  .tb-chip.on { background: rgba(229,9,20,0.28); color: #fca5a5; }
-  .tb-chip.pin-on { background: rgba(255,255,255,0.18); color: #ffffff; }
-  .tb-chip.danger { background: rgba(229,9,20,0.88); color: #fff; }
-  .tb-chip.danger:hover { background: #e50914; }
-  .tb-sep { width: 1px; height: 18px; background: rgba(255,255,255,0.14); }
-  select.tb-chip { outline: none; background: rgba(255,255,255,0.10); }
-  select.tb-chip option { background: #141620; color: #fff; }
+  #iosTriggerBtn .live-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(229, 9, 20, 0.85);
+    flex: 0 0 auto;
+  }
+  #iosTriggerBtn .live-dot.err { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.7); }
+  #iosTriggerBtn .fps-pill {
+    color: rgba(226, 232, 240, 0.74); font-weight: 600; font-size: 10.5px;
+  }
+  #iosTriggerBtn .chev {
+    width: 11px; height: 11px; opacity: 0.65;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #iosDockWrap.menu-open #iosTriggerBtn .chev {
+    transform: rotate(180deg); opacity: 1;
+  }
+
+  #iosMenuPanel {
+    margin-top: 7px;
+    width: 288px;
+    padding: 12px;
+    border-radius: 22px;
+    background: rgba(16, 18, 26, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-10px) scale(0.96);
+    transform-origin: top center;
+    transition: opacity 0.18s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #iosDockWrap.menu-open #iosMenuPanel {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+  }
+
+  .ios-sec-lbl {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+    color: rgba(148, 163, 184, 0.78); margin: 0 0 6px 4px;
+  }
+  .ios-seg {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    padding: 3px; border-radius: 13px;
+    background: rgba(255, 255, 255, 0.06);
+    margin-bottom: 10px;
+  }
+  .ios-seg-btn {
+    border: 0; background: transparent; color: rgba(226, 232, 240, 0.74);
+    font-size: 11px; font-weight: 700; font-family: inherit;
+    padding: 7px 4px; border-radius: 10px; cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .ios-seg-btn:hover { color: #ffffff; }
+  .ios-seg-btn.active {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+
+  .ios-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
+    margin-bottom: 10px;
+  }
+  .ios-tile {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    padding: 10px 6px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f1f5f9; font-size: 11px; font-weight: 700; font-family: inherit;
+    cursor: pointer; transition: background 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+  }
+  .ios-tile:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.16);
+    transform: translateY(-1px);
+  }
+  .ios-tile:active { transform: scale(0.96); }
+  .ios-tile.on {
+    background: rgba(229, 9, 20, 0.26);
+    border-color: rgba(229, 9, 20, 0.55);
+    color: #ffffff;
+  }
+  .ios-tile svg { width: 16px; height: 16px; opacity: 0.92; }
+
+  .ios-disc-btn {
+    width: 100%; border: 0; border-radius: 13px;
+    padding: 9px 12px;
+    background: rgba(229, 9, 20, 0.88);
+    color: #ffffff; font-size: 12px; font-weight: 700; font-family: inherit;
+    cursor: pointer; transition: background 0.16s ease, transform 0.14s ease;
+  }
+  .ios-disc-btn:hover { background: #e50914; }
+  .ios-disc-btn:active { transform: scale(0.98); }
 
   .disc-overlay {
     position: fixed; inset: 0; z-index: 50;
@@ -252,27 +347,48 @@
 </div>
 
 <div id="remoteView" class="hidden">
-  <div id="topHoverZone"></div>
-  <div id="topBar" class="pinned">
-    <span class="tb-chip" style="cursor:default">
-      <span class="dot ok" id="connDot"></span>
+  <div id="iosDockWrap">
+    <div id="iosTriggerBtn" role="button" tabindex="-1">
+      <span class="live-dot" id="connDot"></span>
       <span id="pcNameLbl">PC</span>
-      <span id="fpsLbl" style="color:#94A3B8;margin-left:4px">-- FPS</span>
-    </span>
-    <select class="tb-chip" id="qualSelect" title="Quality">
-      <option value="ultra">Ultra 60</option>
-      <option value="hd">HD 30</option>
-      <option value="eco">Eco 24</option>
-    </select>
-    <button class="tb-chip" id="audioBtn" type="button">Audio Off</button>
-    <button class="tb-chip" id="kfBtn" type="button">Refresh</button>
-    <button class="tb-chip" id="pasteBtn" type="button">Paste</button>
-    <button class="tb-chip" id="altTabBtn" type="button">Alt+Tab</button>
-    <button class="tb-chip" id="winBtn" type="button">Win</button>
-    <button class="tb-chip pin-on" id="pinBtn" type="button">Pin</button>
-    <button class="tb-chip" id="fsBtn" type="button">Fullscreen</button>
-    <span class="tb-sep"></span>
-    <button class="tb-chip danger" id="discBtn" type="button">Disconnect</button>
+      <span class="fps-pill" id="fpsLbl">-- FPS</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </div>
+    <div id="iosMenuPanel">
+      <div class="ios-sec-lbl" id="qualSecLbl">Display Quality</div>
+      <div class="ios-seg" id="qualSeg">
+        <button class="ios-seg-btn active" data-q="ultra" type="button">Full HD</button>
+        <button class="ios-seg-btn" data-q="hd" type="button">HD</button>
+        <button class="ios-seg-btn" data-q="eco" type="button">Eco</button>
+      </div>
+      <div class="ios-grid">
+        <button class="ios-tile" id="audioBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span id="audioLbl">Audio</span>
+        </button>
+        <button class="ios-tile" id="fsBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <span id="fsLbl">Fullscreen</span>
+        </button>
+        <button class="ios-tile" id="kfBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span id="kfLbl">Refresh</span>
+        </button>
+        <button class="ios-tile" id="pasteBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+          <span id="pasteLbl">Paste</span>
+        </button>
+        <button class="ios-tile" id="altTabBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="10" rx="2"/><rect x="8" y="10" width="13" height="10" rx="2"/></svg>
+          <span>Alt+Tab</span>
+        </button>
+        <button class="ios-tile" id="winBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+          <span>Win</span>
+        </button>
+      </div>
+      <button class="ios-disc-btn" id="discBtn" type="button">Disconnect</button>
+    </div>
   </div>
   <canvas id="pcCanvas" tabindex="0"></canvas>
   <div class="disc-overlay hidden" id="discOverlay">
@@ -325,14 +441,14 @@
   var pendingMove = null;
   var moveRaf = 0;
   var rxBuf = new Uint8Array(0);
-  var barPinned = true;
+  var currentQual = 'ultra';
 
   var loginView = document.getElementById('loginView');
   var remoteView = document.getElementById('remoteView');
   var canvas = document.getElementById('pcCanvas');
   var ctx2d = canvas.getContext('2d', { alpha: false, desynchronized: true });
   if (ctx2d) { ctx2d.imageSmoothingEnabled = true; ctx2d.imageSmoothingQuality = 'high'; }
-  var topBar = document.getElementById('topBar');
+  var iosDockWrap = document.getElementById('iosDockWrap');
   var toastEl = document.getElementById('toast');
   var discOverlay = document.getElementById('discOverlay');
 
@@ -359,8 +475,12 @@
         + '<div class="step-item"><span class="step-num">2.</span><span class="step-txt">Tap <b>Open PC on Laptop (QR)</b></span></div>'
         + '<div class="step-item"><span class="step-num">3.</span><span class="step-txt">Scan this code and tap <b>Allow</b></span></div>';
     document.getElementById('refreshLbl').textContent = isAr ? 'تحديث الكود' : 'Refresh QR';
-    document.getElementById('discBtn').textContent = isAr ? 'إنهاء' : 'Disconnect';
-    document.getElementById('fsBtn').textContent = isAr ? 'ملء الشاشة' : 'Fullscreen';
+    document.getElementById('discBtn').textContent = isAr ? 'إنهاء الجلسة' : 'Disconnect';
+    document.getElementById('fsLbl').textContent = isAr ? 'ملء الشاشة' : 'Fullscreen';
+    document.getElementById('kfLbl').textContent = isAr ? 'تحديث' : 'Refresh';
+    document.getElementById('pasteLbl').textContent = isAr ? 'لصق' : 'Paste';
+    document.getElementById('audioLbl').textContent = isAr ? 'الصوت' : 'Audio';
+    document.getElementById('qualSecLbl').textContent = isAr ? 'جودة العرض' : 'Display Quality';
     document.getElementById('discTitle').textContent = isAr ? 'تم قطع الاتصال' : 'Disconnected';
     document.getElementById('discSub').textContent = isAr ? 'انتهت جلسة التحكم عن بُعد أو انقطع الاتصال بالكمبيوتر.' : 'The remote session ended or the PC became unreachable.';
     document.getElementById('newQrAfterDiscBtn').textContent = isAr ? 'إنشاء كود QR جديد' : 'Generate New QR';
@@ -545,10 +665,9 @@
 
   function sendStreamCfg() {
     if (!videoWs || videoWs.readyState !== 1) return;
-    var qMode = document.getElementById('qualSelect').value;
-    var fps = 60, cq = 15, maxKbps = 12000, w = 0, q = 90;
-    if (qMode === 'hd') { fps = 45; cq = 18; maxKbps = 6000; w = 1600; q = 84; }
-    else if (qMode === 'eco') { fps = 30; cq = 22; maxKbps = 2200; w = 1280; q = 74; }
+    var fps = 50, cq = 15, maxKbps = 9500, w = 0, q = 92;
+    if (currentQual === 'hd') { fps = 40; cq = 18; maxKbps = 5500; w = 1600; q = 84; }
+    else if (currentQual === 'eco') { fps = 30; cq = 22; maxKbps = 2200; w = 1280; q = 74; }
     var cfg = {
       type: 'stream',
       active: true,
@@ -706,11 +825,7 @@
     remoteView.classList.remove('hidden');
     document.getElementById('pcNameLbl').textContent = pcName || 'PC';
     canvas.focus();
-
-    barPinned = true;
-    topBar.classList.add('pinned');
-    topBar.classList.remove('auto-hide');
-    document.getElementById('pinBtn').classList.add('pin-on');
+    iosDockWrap.classList.remove('menu-open');
 
     clearInterval(fpsTimerId);
     fpsTimerId = setInterval(function () {
@@ -721,14 +836,14 @@
     videoWs = new WebSocket(toWssUrl(remoteUrl, '/ws-pc-remote'));
     videoWs.binaryType = 'arraybuffer';
     videoWs.onopen = function () {
-      document.getElementById('connDot').className = 'dot ok';
+      document.getElementById('connDot').className = 'live-dot';
       sendStreamCfg();
     };
     videoWs.onmessage = function (ev) {
       if (ev.data instanceof ArrayBuffer) appendAndDrainPackets(ev.data);
     };
     videoWs.onclose = function () {
-      document.getElementById('connDot').className = 'dot err';
+      document.getElementById('connDot').className = 'live-dot err';
       if (!remoteView.classList.contains('hidden')) {
         discOverlay.classList.remove('hidden');
       }
@@ -755,7 +870,6 @@
     rxBuf = new Uint8Array(0);
     audioEnabled = false;
     document.getElementById('audioBtn').classList.remove('on');
-    document.getElementById('audioBtn').textContent = 'Audio Off';
     discOverlay.classList.add('hidden');
     remoteView.classList.add('hidden');
     loginView.classList.remove('hidden');
@@ -764,8 +878,14 @@
 
   function normCoords(ev) {
     var r = canvas.getBoundingClientRect();
-    var x = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
-    var y = Math.max(0, Math.min(1, (ev.clientY - r.top) / Math.max(1, r.height)));
+    var cw = Math.max(1, r.width), ch = Math.max(1, r.height);
+    var vw = Math.max(1, canvas.width || vidW), vh = Math.max(1, canvas.height || vidH);
+    var scale = Math.min(cw / vw, ch / vh);
+    var drawW = vw * scale, drawH = vh * scale;
+    var offX = r.left + (cw - drawW) * 0.5;
+    var offY = r.top + (ch - drawH) * 0.5;
+    var x = Math.max(0, Math.min(1, (ev.clientX - offX) / Math.max(1, drawW)));
+    var y = Math.max(0, Math.min(1, (ev.clientY - offY) / Math.max(1, drawH)));
     return { x: x, y: y };
   }
   function btnName(b) { return b === 2 ? 'right' : (b === 1 ? 'middle' : 'left'); }
@@ -907,34 +1027,59 @@
     if (document.hidden && !remoteView.classList.contains('hidden')) releaseAllRemoteKeys();
   });
 
-  document.getElementById('qualSelect').onchange = sendStreamCfg;
+  var qualBtns = document.querySelectorAll('#qualSeg .ios-seg-btn');
+  for (var qi = 0; qi < qualBtns.length; qi++) {
+    qualBtns[qi].onclick = function () {
+      currentQual = this.getAttribute('data-q') || 'ultra';
+      for (var j = 0; j < qualBtns.length; j++) qualBtns[j].classList.toggle('active', qualBtns[j] === this);
+      sendStreamCfg();
+      canvas.focus();
+    };
+  }
+  var iosTriggerBtn = document.getElementById('iosTriggerBtn');
+  var iosMenuPanel = document.getElementById('iosMenuPanel');
+  var menuCloseTimer = 0;
+  function openIosMenu() {
+    clearTimeout(menuCloseTimer);
+    iosDockWrap.classList.add('menu-open');
+  }
+  function scheduleCloseIosMenu() {
+    clearTimeout(menuCloseTimer);
+    menuCloseTimer = setTimeout(function () {
+      iosDockWrap.classList.remove('menu-open');
+    }, 200);
+  }
+  iosTriggerBtn.addEventListener('mouseenter', openIosMenu);
+  iosTriggerBtn.addEventListener('mouseleave', scheduleCloseIosMenu);
+  iosMenuPanel.addEventListener('mouseenter', openIosMenu);
+  iosMenuPanel.addEventListener('mouseleave', scheduleCloseIosMenu);
+  iosTriggerBtn.onclick = function () {
+    if (iosDockWrap.classList.contains('menu-open')) iosDockWrap.classList.remove('menu-open');
+    else openIosMenu();
+  };
   document.getElementById('kfBtn').onclick = function () {
     if (videoWs && videoWs.readyState === 1) {
       try { videoWs.send('{"type":"keyframe"}\n'); } catch (_) {}
       showToast(isAr ? 'جاري تحديث الصورة...' : 'Refreshing frame...');
     }
+    iosDockWrap.classList.remove('menu-open');
     canvas.focus();
   };
-  document.getElementById('pinBtn').onclick = function () {
-    barPinned = !barPinned;
-    this.classList.toggle('pin-on', barPinned);
-    topBar.classList.toggle('pinned', barPinned);
-    topBar.classList.toggle('auto-hide', !barPinned);
-    canvas.focus();
-  };
-  document.getElementById('altTabBtn').onclick = function () { sendInput({ type: 'key', key: 'alt_tab' }); canvas.focus(); };
-  document.getElementById('winBtn').onclick = function () { sendInput({ type: 'key', key: 'win' }); canvas.focus(); };
+  document.getElementById('altTabBtn').onclick = function () { sendInput({ type: 'key', key: 'alt_tab' }); iosDockWrap.classList.remove('menu-open'); canvas.focus(); };
+  document.getElementById('winBtn').onclick = function () { sendInput({ type: 'key', key: 'win' }); iosDockWrap.classList.remove('menu-open'); canvas.focus(); };
   document.getElementById('pasteBtn').onclick = function () {
     if (navigator.clipboard && navigator.clipboard.readText) {
       navigator.clipboard.readText().then(function (txt) {
         if (txt) { sendInput({ type: 'text', text: txt }); showToast(isAr ? 'تم اللصق' : 'Pasted'); }
       }).catch(function () {});
     }
+    iosDockWrap.classList.remove('menu-open');
     canvas.focus();
   };
   document.getElementById('fsBtn').onclick = function () {
     if (!document.fullscreenElement) remoteView.requestFullscreen().catch(function () {});
     else document.exitFullscreen().catch(function () {});
+    iosDockWrap.classList.remove('menu-open');
     canvas.focus();
   };
   document.getElementById('discBtn').onclick = stopRemoteSession;
@@ -946,12 +1091,10 @@
       audioEnabled = false;
       if (audioWs) { try { audioWs.close(); } catch (_) {} audioWs = null; }
       btn.classList.remove('on');
-      btn.textContent = 'Audio Off';
       return;
     }
     audioEnabled = true;
     btn.classList.add('on');
-    btn.textContent = 'Audio On';
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
     nextAudioTime = audioCtx.currentTime;

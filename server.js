@@ -7313,12 +7313,12 @@ server.on('upgrade', async (req, socket) => {
       } catch (_) {}
       if (closed || !streamCfg.active || !useH264 || myReqGen !== ffReqGen) return;
 
-      const isSwFast = (!canNvenc && sw > 1600 && maxKbps < 7000);
-      const useScale = (maxKbps <= 1800 && reqW >= 720 && reqW < Math.round(sw * 0.85)) || isSwFast;
-      const targetScaleW = (maxKbps <= 1800 && reqW >= 720) ? Math.min(1280, reqW) : Math.min(1600, sw);
+      const isSwFast = (!canNvenc && sw > 1920 && maxKbps < 7000);
+      const useScale = (reqW > 0 && maxKbps <= 1800 && reqW >= 720 && reqW < Math.round(sw * 0.85)) || isSwFast;
+      const targetScaleW = (maxKbps <= 1800 && reqW >= 720) ? Math.min(1280, reqW) : Math.min(1920, sw);
       const outW = useScale ? (Math.min(sw, targetScaleW) & ~1) : sw;
       const outH = useScale ? (Math.max(240, Math.round((sh * outW) / sw)) & ~1) : sh;
-      const fps = (!canNvenc && outW > 1280 && rawFps > 45) ? 45 : rawFps;
+      const fps = (!canNvenc && outW > 1280 && rawFps > 50) ? 50 : rawFps;
       const nextKey = `${fps}|${cq}|${maxKbps}|${gop}|${outW}x${outH}|${canNvenc ? 'nv' : 'sw'}|m${drawMouse}`;
       if (ffProc && ffKey === nextKey) return;
 
@@ -7361,7 +7361,7 @@ server.on('upgrade', async (req, socket) => {
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
         const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
-        const x264Preset = (fps <= 35) ? 'veryfast' : 'superfast';
+        const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
@@ -7369,7 +7369,7 @@ server.on('upgrade', async (req, socket) => {
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', (fps <= 35 ? 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=2:aq-strength=0.9:deblock=-1,-1' : 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1'),
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7377,14 +7377,14 @@ server.on('upgrade', async (req, socket) => {
         ];
       } else if (ffInfo.hasX264) {
         const bufKbps = Math.max(1800, Math.round(effMaxKbps * 1.15));
-        const x264Preset = (fps <= 35) ? 'veryfast' : 'superfast';
+        const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', 'nobuffer',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', (fps <= 35 ? 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=2:aq-strength=0.9:deblock=-1,-1' : 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1'),
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7712,7 +7712,8 @@ server.on('upgrade', async (req, socket) => {
               fps: nfps,
               cq: obj.cq,
               maxKbps: obj.maxKbps,
-              gop: obj.gop
+              gop: obj.gop,
+              hideMouse: !!obj.hideMouse
             };
             if (!streamCfg.active) {
               stopH264Proc();
