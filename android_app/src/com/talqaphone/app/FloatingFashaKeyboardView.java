@@ -111,7 +111,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private boolean isArabic = false;
     private boolean resizeMode = false;
+    private boolean navPadMode = false;
     private boolean mouseGhosted = false;
+    private static final int NAV_PAD_W_DP = 218;
+    private static final int NAV_PAD_H_DP = 174;
 
     private final Runnable restoreGhostTask = new Runnable() {
         @Override public void run() {
@@ -130,6 +133,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private final LinearLayout toolbarRow;
     private final View dragGripPill;
     private final TextView langBtn;
+    private final ToolbarIconView navPadBtn;
     private final ToolbarIconView themeBtn;
     private final ToolbarIconView resizeBtn;
     private final ToolbarIconView closeBtn;
@@ -137,6 +141,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private final LinearLayout resizePresetRow;
     private final List<TextView> presetChips = new ArrayList<TextView>();
     private final FashaMiniGridView keyGrid;
+    private final NavPadGridView navPadGrid;
     private final ResizeFrameOverlay resizeFrameOverlay;
 
     private float dragStartRawX, dragStartRawY, dragStartX, dragStartY;
@@ -174,12 +179,22 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 setArabic(!isArabic);
             }
         });
-        toolbarRow.addView(langBtn, new LinearLayout.LayoutParams(dp(40), dp(30)));
+        toolbarRow.addView(langBtn, new LinearLayout.LayoutParams(dp(34), dp(30)));
+
+        navPadBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_ARROWS, new OnClickListener() {
+            @Override public void onClick(View v) {
+                taptic(v);
+                setNavPadMode(!navPadMode);
+            }
+        });
+        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        npLp.setMarginStart(dp(4));
+        toolbarRow.addView(navPadBtn, npLp);
 
         // Center Drag Handle
         FrameLayout dragArea = new FrameLayout(ctx);
         dragGripPill = new View(ctx);
-        dragArea.addView(dragGripPill, new FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER));
+        dragArea.addView(dragGripPill, new FrameLayout.LayoutParams(dp(32), dp(4), Gravity.CENTER));
         dragArea.setOnTouchListener(cardDragTouchListener);
         toolbarRow.addView(dragArea, new LinearLayout.LayoutParams(0, dp(30), 1f));
 
@@ -191,8 +206,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 applyTheme();
             }
         });
-        LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(34), dp(30));
-        thLp.setMarginEnd(dp(5));
+        LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        thLp.setMarginEnd(dp(4));
         toolbarRow.addView(themeBtn, thLp);
 
         resizeBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_RESIZE, new OnClickListener() {
@@ -201,8 +216,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 setResizeMode(!resizeMode);
             }
         });
-        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(dp(34), dp(30));
-        rsLp.setMarginEnd(dp(5));
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        rsLp.setMarginEnd(dp(4));
         toolbarRow.addView(resizeBtn, rsLp);
 
         closeBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_CLOSE, new OnClickListener() {
@@ -213,7 +228,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 }
             }
         });
-        toolbarRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(34), dp(30)));
+        toolbarRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         cardRoot.addView(toolbarRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
@@ -229,6 +244,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         keyGrid.setArabic(isArabic);
         cardRoot.addView(keyGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(kbHeightDp)));
+
+        // ─── 3b. Compact Arrow & Navigation Pad Grid ───
+        navPadGrid = new NavPadGridView(ctx);
+        navPadGrid.setVisibility(GONE);
+        cardRoot.addView(navPadGrid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(NAV_PAD_H_DP)));
 
         // ─── 4. Interactive 4-Edge Drag-Resize Frame Overlay ───
         resizeFrameOverlay = new ResizeFrameOverlay(ctx);
@@ -287,7 +308,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null) {
-            rlp.width = dp(kbWidthDp);
+            rlp.width = dp(navPadMode ? NAV_PAD_W_DP : kbWidthDp);
             cardRoot.setLayoutParams(rlp);
         }
         ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
@@ -296,6 +317,46 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             keyGrid.setLayoutParams(glp);
         }
         updatePresetHighlights();
+    }
+
+    private void setNavPadMode(boolean on) {
+        if (navPadMode == on) return;
+        navPadMode = on;
+        if (on && resizeMode) {
+            resizeMode = false;
+            resizePresetRow.setVisibility(GONE);
+            resizeFrameOverlay.setVisibility(GONE);
+        }
+        langBtn.setVisibility(on ? GONE : VISIBLE);
+        resizeBtn.setVisibility(on ? GONE : VISIBLE);
+        keyGrid.setVisibility(on ? GONE : VISIBLE);
+        navPadGrid.setVisibility(on ? VISIBLE : GONE);
+        ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
+        if (rlp != null) {
+            rlp.width = dp(on ? NAV_PAD_W_DP : kbWidthDp);
+            cardRoot.setLayoutParams(rlp);
+        }
+        ViewGroup.LayoutParams nlp = navPadGrid.getLayoutParams();
+        if (nlp != null) {
+            nlp.height = dp(NAV_PAD_H_DP);
+            navPadGrid.setLayoutParams(nlp);
+        }
+        if (!on) {
+            navPadGrid.cancelRepeat();
+            ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
+            if (glp != null) {
+                glp.height = dp(kbHeightDp);
+                keyGrid.setLayoutParams(glp);
+            }
+        }
+        if (navPadBtn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams npLp = (LinearLayout.LayoutParams) navPadBtn.getLayoutParams();
+            npLp.setMarginStart(on ? 0 : dp(4));
+            navPadBtn.setLayoutParams(npLp);
+        }
+        updateToolbarStates();
+        clampToParent();
+        postClamp();
     }
 
     private void setResizeMode(boolean on) {
@@ -492,6 +553,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     }
 
     private void enforceSizeWithinParent() {
+        if (navPadMode) return;
         int clampedW = clampInt(kbWidthDp, MIN_WIDTH_DP, getMaxAllowedWidthDp());
         int clampedH = clampInt(kbHeightDp, MIN_HEIGHT_DP, getMaxAllowedHeightDp());
         boolean changed = (clampedW != kbWidthDp || clampedH != kbHeightDp);
@@ -555,6 +617,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         dragGripPill.setBackground(makePillBg(t.light ? 0x3A000000 : 0x44FFFFFF, 99));
         keyGrid.setTheme(t);
+        navPadGrid.setTheme(t);
         resizeFrameOverlay.setTheme(t);
         updateToolbarStates();
         updatePresetHighlights();
@@ -565,6 +628,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         langBtn.setText(isArabic ? "ع" : "EN");
         styleToolPill(langBtn, false, t);
 
+        styleIconBtn(navPadBtn, navPadMode, false, t);
         styleIconBtn(themeBtn, false, false, t);
         styleIconBtn(resizeBtn, resizeMode, false, t);
         styleIconBtn(closeBtn, false, true, t);
@@ -778,16 +842,18 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private static int clampInt(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
     private static float clampFloat(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
-    // ─── Crisp Vector Toolbar Icons (Palette without Blue, Resize Arrows, Red Close X) ───
+    // ─── Crisp Vector Toolbar Icons (Palette without Blue, Resize Arrows, Red Close X, Nav Arrows) ───
     private final class ToolbarIconView extends View {
         static final int ICON_PALETTE = 1;
         static final int ICON_RESIZE = 2;
         static final int ICON_CLOSE = 3;
+        static final int ICON_ARROWS = 4;
 
         private final int kind;
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        private final RectF tmpRect = new RectF();
         private int iconColor = Color.WHITE;
 
         ToolbarIconView(Context ctx, int kind, OnClickListener click) {
@@ -844,7 +910,189 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 c.drawCircle(cx + 2.5f * d, cy - 1.8f * d, dotR, fillPaint);
                 fillPaint.setColor(0xFF34C759);
                 c.drawCircle(cx + 0.2f * d, cy + 2.7f * d, dotR, fillPaint);
+            } else if (kind == ICON_ARROWS) {
+                strokePaint.setColor(iconColor);
+                strokePaint.setStrokeWidth(1.8f * d);
+                if (navPadMode) {
+                    // Mini keyboard grid icon (switch back to typing)
+                    float bw = 13f * d, bh = 9f * d;
+                    tmpRect.set(cx - bw * 0.5f, cy - bh * 0.5f, cx + bw * 0.5f, cy + bh * 0.5f);
+                    c.drawRoundRect(tmpRect, 2f * d, 2f * d, strokePaint);
+                    fillPaint.setColor(iconColor);
+                    for (int row = 0; row < 2; row++) {
+                        float py = cy - 1.8f * d + row * 3.6f * d;
+                        for (int col = -1; col <= 1; col++) {
+                            c.drawCircle(cx + col * 3.2f * d, py, 0.9f * d, fillPaint);
+                        }
+                    }
+                } else {
+                    // 4-way navigation arrows cross
+                    float arm = 5.6f * d;
+                    float ah = 2.4f * d;
+                    c.drawLine(cx, cy - arm, cx, cy + arm, strokePaint);
+                    c.drawLine(cx - arm, cy, cx + arm, cy, strokePaint);
+                    path.reset();
+                    path.moveTo(cx - ah, cy - arm + ah); path.lineTo(cx, cy - arm); path.lineTo(cx + ah, cy - arm + ah);
+                    path.moveTo(cx - ah, cy + arm - ah); path.lineTo(cx, cy + arm); path.lineTo(cx + ah, cy + arm - ah);
+                    path.moveTo(cx - arm + ah, cy - ah); path.lineTo(cx - arm, cy); path.lineTo(cx - arm + ah, cy + ah);
+                    path.moveTo(cx + arm - ah, cy - ah); path.lineTo(cx + arm, cy); path.lineTo(cx + arm - ah, cy + ah);
+                    c.drawPath(path, strokePaint);
+                }
             }
+        }
+    }
+
+    // ─── Compact 4x4 Arrow & Productivity Navigation Pad ───
+    private final class NavPadGridView extends View {
+        private final String[][] LABELS = new String[][] {
+            { "Esc",  "Tab",  "Undo",  "Del" },
+            { "Home", "▲",    "End",   "PgUp" },
+            { "◀",    "▼",    "▶",     "PgDn" },
+            { "All",  "Copy", "Paste", "↵" }
+        };
+        private final String[][] ACTIONS = new String[][] {
+            { "esc",        "tab",  "undo",  "delete" },
+            { "home",       "up",   "end",   "pgup" },
+            { "left",       "down", "right", "pgdn" },
+            { "select_all", "copy", "paste", "enter" }
+        };
+        private final Paint keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF cellRect = new RectF();
+        private FkbTheme theme = THEMES[0];
+        private int pressedRow = -1, pressedCol = -1;
+        private String repeatAction = null;
+
+        private final Runnable repeatTick = new Runnable() {
+            @Override public void run() {
+                if (repeatAction != null && listener != null) {
+                    listener.onKeyAction(repeatAction);
+                    uiHandler.postDelayed(this, 55L);
+                }
+            }
+        };
+
+        private final Runnable startRepeat = new Runnable() {
+            @Override public void run() {
+                if (repeatAction != null && listener != null) {
+                    listener.onKeyAction(repeatAction);
+                    uiHandler.postDelayed(repeatTick, 55L);
+                }
+            }
+        };
+
+        NavPadGridView(Context ctx) {
+            super(ctx);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(1.1f * ctx.getResources().getDisplayMetrics().density);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        }
+
+        void cancelRepeat() {
+            pressedRow = -1;
+            pressedCol = -1;
+            repeatAction = null;
+            uiHandler.removeCallbacks(startRepeat);
+            uiHandler.removeCallbacks(repeatTick);
+            invalidate();
+        }
+
+        void setTheme(FkbTheme t) {
+            this.theme = t;
+            invalidate();
+        }
+
+        private boolean isRepeatable(String act) {
+            return "up".equals(act) || "down".equals(act) || "left".equals(act) || "right".equals(act)
+                    || "delete".equals(act) || "pgup".equals(act) || "pgdn".equals(act);
+        }
+
+        private boolean isArrowCell(int r, int c) {
+            return (r == 1 && c == 1) || (r == 2 && (c == 0 || c == 1 || c == 2));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float d = getResources().getDisplayMetrics().density;
+            float gap = 5f * d;
+            float padX = 2f * d, padY = 2f * d;
+            float cellW = (w - padX * 2f - gap * 3f) / 4f;
+            float cellH = (h - padY * 2f - gap * 3f) / 4f;
+            float rad = 10f * d;
+
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) {
+                    float l = padX + c * (cellW + gap);
+                    float t = padY + r * (cellH + gap);
+                    cellRect.set(l, t, l + cellW, t + cellH);
+                    boolean pressed = (r == pressedRow && c == pressedCol);
+                    boolean isEnter = (r == 3 && c == 3);
+                    boolean isArrow = isArrowCell(r, c);
+                    if (pressed) {
+                        keyPaint.setColor(theme.pressedBg);
+                    } else if (isEnter) {
+                        keyPaint.setColor(theme.accent);
+                    } else if (isArrow) {
+                        keyPaint.setColor(theme.keyBg);
+                    } else {
+                        keyPaint.setColor(theme.specialBg);
+                    }
+                    canvas.drawRoundRect(cellRect, rad, rad, keyPaint);
+                    if (isArrow && !pressed) {
+                        strokePaint.setColor((theme.accent & 0x00FFFFFF) | 0x55000000);
+                        canvas.drawRoundRect(cellRect, rad, rad, strokePaint);
+                    }
+
+                    textPaint.setColor(isEnter && !pressed ? theme.accentInk : theme.text);
+                    textPaint.setTextSize(((isArrow || isEnter) ? 16.5f : 10.5f) * d);
+                    Paint.FontMetrics fm = textPaint.getFontMetrics();
+                    float ty = cellRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
+                    canvas.drawText(LABELS[r][c], cellRect.centerX(), ty, textPaint);
+                }
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            int act = ev.getActionMasked();
+            float x = ev.getX(), y = ev.getY();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+                int c = Math.max(0, Math.min(3, (int) ((x / w) * 4f)));
+                int r = Math.max(0, Math.min(3, (int) ((y / h) * 4f)));
+                pressedRow = r;
+                pressedCol = c;
+                String kAct = ACTIONS[r][c];
+                taptic(this);
+                if (listener != null) listener.onKeyAction(kAct);
+                uiHandler.removeCallbacks(startRepeat);
+                uiHandler.removeCallbacks(repeatTick);
+                if (isRepeatable(kAct)) {
+                    repeatAction = kAct;
+                    uiHandler.postDelayed(startRepeat, 260L);
+                } else {
+                    repeatAction = null;
+                }
+                invalidate();
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE) {
+                int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+                int c = Math.max(0, Math.min(3, (int) ((x / w) * 4f)));
+                int r = Math.max(0, Math.min(3, (int) ((y / h) * 4f)));
+                if (r != pressedRow || c != pressedCol) {
+                    cancelRepeat();
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                cancelRepeat();
+                return true;
+            }
+            return true;
         }
     }
 
@@ -1951,6 +2199,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
+        navPadGrid.cancelRepeat();
         uiHandler.removeCallbacksAndMessages(null);
         super.onDetachedFromWindow();
     }

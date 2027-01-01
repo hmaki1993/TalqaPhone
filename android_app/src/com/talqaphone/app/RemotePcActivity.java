@@ -190,6 +190,7 @@ public class RemotePcActivity extends Activity {
     private View bottomStatusDot;
     private TextView bottomStatusTxt;
     private LinearLayout pcAudioPill;
+    private LinearLayout appSwitchPill;
     private android.widget.ImageView pcAudioPillIco;
     private PcVolumeBarOverlayView pcVolumeOverlay;
     private int pcVolumeLevel = 50;
@@ -812,11 +813,11 @@ public class RemotePcActivity extends Activity {
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 30; hCq = 19; hKbps = 4500; hGop = 60;
+                            hFps = 30; hCq = 17; hKbps = 6500; hGop = 60;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 24; hCq = 24; hKbps = 1200; hGop = 48;
+                            hFps = 24; hCq = 23; hKbps = 1800; hGop = 48;
                         } else {
-                            hFps = 30; hCq = 21; hKbps = 2500; hGop = 60;
+                            hFps = 30; hCq = 19; hKbps = 4500; hGop = 60;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -1493,7 +1494,7 @@ public class RemotePcActivity extends Activity {
                         ? ((float) h264VideoW / (float) h264VideoH)
                         : (1440f / 900f);
                 int idealW = Math.round(fullH * aspectWOverH);
-                int minCtrlW = dp(96) + insetR;
+                int minCtrlW = dp(108) + insetR;
                 int screenW = Math.min(idealW, Math.max(dp(220), fullW - notchL - minCtrlW));
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                         screenW, ViewGroup.LayoutParams.MATCH_PARENT, 0f);
@@ -1604,6 +1605,22 @@ public class RemotePcActivity extends Activity {
                 if (alp.bottomMargin != wantBm) {
                     alp.bottomMargin = wantBm;
                     pcAudioPill.setLayoutParams(alp);
+                }
+            }
+        }
+        if (appSwitchPill != null) {
+            boolean showSwitch = (activeTab == TAB_SCREEN && (!keyboardOpen || !isLandscape));
+            appSwitchPill.setVisibility(showSwitch ? View.VISIBLE : View.GONE);
+            if (appSwitchPill.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) appSwitchPill.getLayoutParams();
+                int wantGrav = isLandscape ? (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) : (Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                int wantTm = isLandscape ? 0 : dp(6);
+                int wantBm = isLandscape ? dp(12) : 0;
+                if (slp.gravity != wantGrav || slp.topMargin != wantTm || slp.bottomMargin != wantBm) {
+                    slp.gravity = wantGrav;
+                    slp.topMargin = wantTm;
+                    slp.bottomMargin = wantBm;
+                    appSwitchPill.setLayoutParams(slp);
                 }
             }
         }
@@ -1898,7 +1915,7 @@ public class RemotePcActivity extends Activity {
         attachRocketTrackpadListener(liveTrackpadArea);
 
         // Sleek iOS-style App-Switcher Scrubber Pill at top-center of empty trackpad
-        final LinearLayout appSwitchPill = new LinearLayout(this);
+        appSwitchPill = new LinearLayout(this);
         appSwitchPill.setOrientation(LinearLayout.HORIZONTAL);
         appSwitchPill.setGravity(Gravity.CENTER);
         appSwitchPill.setPadding(dp(14), dp(4), dp(14), dp(4));
@@ -5282,8 +5299,9 @@ public class RemotePcActivity extends Activity {
             int vw = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
             int vh = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
             if (sideMode) {
-                ringRadius = Math.max(dp(72), Math.min(dp(84), vh * 0.24f));
-                outerRingRadius = Math.min(ringRadius + dp(54), vh * 0.5f - dp(26));
+                ringRadius = Math.max(dp(70), Math.min(dp(84), vh * 0.24f));
+                outerRingRadius = Math.min(ringRadius + dp(52), Math.min(vh * 0.5f - dp(28), centerX - dp(38)));
+                centerY = Math.max(outerRingRadius + dp(28), Math.min(vh - outerRingRadius - dp(28), centerY));
             } else {
                 ringRadius = Math.max(dp(76), Math.min(dp(86), vw * 0.24f));
                 outerRingRadius = Math.min(ringRadius + dp(56), vw * 0.5f - dp(26));
@@ -6511,19 +6529,35 @@ public class RemotePcActivity extends Activity {
         private void computeCapsuleRect(int idx, int total, RectF out) {
             float vw = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
             float vh = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
+            if (topRightMode) {
+                float rightEdge = Math.min(anchorRightX, vw - dp(76) - Math.max(0, lastInsetRight));
+                float capH = dp(34);
+                float step = dp(40);
+                float topBase = dp(12);
+                int maxRows = Math.max(3, (int) Math.floor((vh - dp(24)) / step));
+                if (total <= maxRows) {
+                    float capW = Math.min(dp(232), Math.max(dp(150), rightEdge - dp(14)));
+                    float l = Math.max(dp(10), rightEdge - capW);
+                    float t = topBase + idx * step;
+                    out.set(l, t, l + capW, t + capH);
+                } else {
+                    int col = idx / maxRows;
+                    int row = idx % maxRows;
+                    float colGap = dp(10);
+                    float capW = Math.min(dp(206), Math.max(dp(140), (rightEdge - dp(14) - colGap) * 0.5f));
+                    float l = Math.max(dp(10), rightEdge - capW - col * (capW + colGap));
+                    float t = topBase + row * step;
+                    out.set(l, t, l + capW, t + capH);
+                }
+                return;
+            }
             float capW = Math.min(dp(258), vw - dp(28));
-            float capH = topRightMode ? dp(40) : dp(44);
-            float step = topRightMode ? Math.min(dp(46), Math.max(dp(40), (vh - anchorTopY - dp(20)) / Math.max(1, total))) : dp(50);
+            float capH = dp(44);
+            float step = dp(50);
             float frac = total > 1 ? (float) idx / (float) (total - 1) : 0f;
             float arcBow = (float) Math.sin(frac * Math.PI) * dp(22);
-            float l, t;
-            if (topRightMode) {
-                l = Math.max(dp(10), anchorRightX - capW - arcBow);
-                t = anchorTopY + idx * step;
-            } else {
-                l = Math.min(vw - capW - dp(10), Math.max(dp(10), anchorX + arcBow));
-                t = Math.max(dp(16), anchorBottomY - capH - idx * step);
-            }
+            float l = Math.min(vw - capW - dp(10), Math.max(dp(10), anchorX + arcBow));
+            float t = Math.max(dp(16), anchorBottomY - capH - idx * step);
             out.set(l, t, l + capW, t + capH);
         }
 
@@ -6773,12 +6807,17 @@ public class RemotePcActivity extends Activity {
             // Subtle curved orbital rail connecting the capsules (same aesthetic as radial arcs)
             if (total > 1) {
                 arcGuidePath.reset();
+                float prevL = Float.NaN;
                 for (int idx = 0; idx < total; idx++) {
                     computeCapsuleRect(idx, total, tmpRowRect);
                     float gx = tmpRowRect.left + dp(22);
                     float gy = tmpRowRect.centerY();
-                    if (idx == 0) arcGuidePath.moveTo(gx, gy);
-                    else arcGuidePath.lineTo(gx, gy);
+                    if (idx == 0 || (topRightMode && !Float.isNaN(prevL) && Math.abs(tmpRowRect.left - prevL) > dp(24))) {
+                        arcGuidePath.moveTo(gx, gy);
+                    } else {
+                        arcGuidePath.lineTo(gx, gy);
+                    }
+                    prevL = tmpRowRect.left;
                 }
                 tileStrokePaint.setStrokeWidth(dp(2));
                 tileStrokePaint.setColor(Color.argb(Math.round(78f * clampedP), 229, 9, 20));
@@ -6786,7 +6825,7 @@ public class RemotePcActivity extends Activity {
             }
 
             Paint.FontMetrics fm = labelPaint.getFontMetrics();
-            float baseAnchorY = topRightMode ? anchorTopY : anchorBottomY;
+            float baseAnchorY = topRightMode ? dp(12) : anchorBottomY;
             for (int idx = 0; idx < total; idx++) {
                 float delay = idx * 0.045f;
                 float itemP = Math.max(0f, Math.min(1.18f, (p - delay) / Math.max(0.25f, 1f - delay)));
