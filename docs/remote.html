@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
@@ -7,7 +7,7 @@
 <link rel="icon" href="./logo_talqaphone.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <script src="./qrcode.min.js"></script>
 <style>
   :root {
@@ -41,8 +41,21 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
   }
   .brand-lockup { display: flex; align-items: center; }
-  .brand-lockup img {
-    height: 28px; width: auto; object-fit: contain; display: block;
+  .brand-wordmark {
+    margin: 0;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    line-height: 1;
+    color: #ffffff;
+    white-space: nowrap;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  .brand-wordmark .brand-sub {
+    font-weight: 400;
+    color: #a1a1aa;
   }
   .lang-btn {
     border: none; background: transparent; color: var(--muted);
@@ -191,7 +204,7 @@
 <div id="loginView">
   <div class="topbar-login">
     <div class="brand-lockup">
-      <img src="./logo_talqaphone.png" alt="TalqaPhone" />
+      <h1 class="brand-wordmark">Talqa<span class="brand-sub">Phone</span></h1>
     </div>
     <button class="lang-btn" id="langToggleBtn" type="button">EN</button>
   </div>
@@ -274,7 +287,12 @@
 
 <script>
 (function () {
-  var isAr = true;
+  var urlLang = '';
+  try { urlLang = (new URLSearchParams(location.search).get('lang') || '').toLowerCase(); } catch (_) {}
+  var savedLang = '';
+  try { savedLang = (localStorage.getItem('talqaRemoteLang') || '').toLowerCase(); } catch (_) {}
+  var browserIsAr = ((navigator.language || '').toLowerCase().indexOf('ar') === 0);
+  var isAr = urlLang ? (urlLang === 'ar') : (savedLang ? (savedLang === 'ar') : browserIsAr);
   var sessionId = '';
   var aesKey = null;
   var qrExpireSec = 180;
@@ -348,7 +366,11 @@
       document.getElementById('loginStatusTxt').textContent = isAr ? 'في انتظار المسح من الموبايل...' : 'Waiting for phone scan...';
     }
   }
-  document.getElementById('langToggleBtn').onclick = function () { isAr = !isAr; applyLang(); };
+  document.getElementById('langToggleBtn').onclick = function () {
+    isAr = !isAr;
+    try { localStorage.setItem('talqaRemoteLang', isAr ? 'ar' : 'en'); } catch (_) {}
+    applyLang();
+  };
   applyLang();
 
   function renderQrToBox(text) {
