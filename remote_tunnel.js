@@ -58,6 +58,8 @@ class WsDuplexSocket extends Duplex {
     this._rxBuf = Buffer.alloc(0);
     this._closed = false;
     this._writing = false;
+    this._lastRxAt = Date.now();
+    this._drainingRx = false;
     this.isRemoteCloud = true;
     this.remoteAddress = rawSocket.remoteAddress || '';
 
@@ -85,71 +87,86 @@ class WsDuplexSocket extends Duplex {
 
   _onRawData(chunk) {
     if (this._closed) return;
+    this._lastRxAt = Date.now();
     this._rxBuf = this._rxBuf.length ? Buffer.concat([this._rxBuf, chunk]) : chunk;
+    this._drainRx();
+  }
 
-    while (this._rxBuf.length >= 2) {
-      const b0 = this._rxBuf[0];
-      const b1 = this._rxBuf[1];
-      const opcode = b0 & 0x0f;
-      const masked = (b1 & 0x80) !== 0;
-      let payloadLen = b1 & 0x7f;
-      let offset = 2;
+  _drainRx() {
+    if (this._closed || this._drainingRx) return;
+    this._drainingRx = true;
+    try {
+      while (!this._closed && this._rxBuf.length >= 2) {
+        const b0 = this._rxBuf[0];
+        const b1 = this._rxBuf[1];
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
 
-      if (payloadLen === 126) {
-        if (this._rxBuf.length < 4) return;
-        payloadLen = this._rxBuf.readUInt16BE(2);
-        offset = 4;
-      } else if (payloadLen === 127) {
-        if (this._rxBuf.length < 10) return;
-        const hi = this._rxBuf.readUInt32BE(2);
-        const lo = this._rxBuf.readUInt32BE(6);
-        payloadLen = hi * 0x100000000 + lo;
-        offset = 10;
-      }
+        if (payloadLen === 126) {
+          if (this._rxBuf.length < 4) return;
+          payloadLen = this._rxBuf.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (this._rxBuf.length < 10) return;
+          const hi = this._rxBuf.readUInt32BE(2);
+          const lo = this._rxBuf.readUInt32BE(6);
+          payloadLen = hi * 0x100000000 + lo;
+          offset = 10;
+        }
 
-      if (payloadLen > 16 * 1024 * 1024) {
-        this._cleanup();
-        return;
-      }
+        if (payloadLen > 16 * 1024 * 1024) {
+          this._cleanup();
+          return;
+        }
 
-      const maskLen = masked ? 4 : 0;
-      if (this._rxBuf.length < offset + maskLen + payloadLen) return;
+        const maskLen = masked ? 4 : 0;
+        if (this._rxBuf.length < offset + maskLen + payloadLen) return;
 
-      let payload;
-      if (masked) {
-        const mask = this._rxBuf.subarray(offset, offset + 4);
-        const enc = this._rxBuf.subarray(offset + 4, offset + 4 + payloadLen);
-        payload = Buffer.allocUnsafe(payloadLen);
-        for (let i = 0; i < payloadLen; i++) payload[i] = enc[i] ^ mask[i & 3];
-      } else {
-        payload = Buffer.from(this._rxBuf.subarray(offset, offset + payloadLen));
-      }
+        let payload;
+        if (masked) {
+          const mask = this._rxBuf.subarray(offset, offset + 4);
+          const enc = this._rxBuf.subarray(offset + 4, offset + 4 + payloadLen);
+          payload = Buffer.allocUnsafe(payloadLen);
+          for (let i = 0; i < payloadLen; i++) payload[i] = enc[i] ^ mask[i & 3];
+        } else {
+          payload = Buffer.from(this._rxBuf.subarray(offset, offset + payloadLen));
+        }
 
-      this._rxBuf = this._rxBuf.subarray(offset + maskLen + payloadLen);
+        this._rxBuf = this._rxBuf.subarray(offset + maskLen + payloadLen);
+        this._lastRxAt = Date.now();
 
-      if (opcode === 0x8) {
-        // Close
-        try { this._raw.write(encodeWsFrame(0x8, Buffer.alloc(0))); } catch (_) {}
-        this._cleanup();
-        return;
-      } else if (opcode === 0x9) {
-        // Ping -> Pong
-        try { this._raw.write(encodeWsFrame(0xA, payload)); } catch (_) {}
-      } else if (opcode === 0xA) {
-        // Pong -> ignore
-      } else if (opcode === 0x2 || opcode === 0x1 || opcode === 0x0) {
-        if (payload.length > 0) {
-          if (!this.push(payload)) {
-            try { this._raw.pause(); } catch (_) {}
-            break;
+        if (opcode === 0x8) {
+          // Close
+          try { this._raw.write(encodeWsFrame(0x8, Buffer.alloc(0))); } catch (_) {}
+          this._cleanup();
+          return;
+        } else if (opcode === 0x9) {
+          // Ping -> Pong
+          try { this._raw.write(encodeWsFrame(0xA, payload)); } catch (_) {}
+        } else if (opcode === 0xA) {
+          // Pong -> ignore
+        } else if (opcode === 0x2 || opcode === 0x1 || opcode === 0x0) {
+          if (payload.length > 0) {
+            if (!this.push(payload)) {
+              try { this._raw.pause(); } catch (_) {}
+              break;
+            }
           }
         }
       }
+    } finally {
+      this._drainingRx = false;
     }
   }
 
   _read() {
-    try { if (!this._closed && !this._raw.destroyed) this._raw.resume(); } catch (_) {}
+    if (this._closed) return;
+    try { if (!this._raw.destroyed) this._raw.resume(); } catch (_) {}
+    if (this._rxBuf.length >= 2) {
+      setImmediate(() => this._drainRx());
+    }
   }
 
   _write(chunk, encoding, callback) {
@@ -215,6 +232,9 @@ class WsDuplexSocket extends Duplex {
     clearInterval(this._pingTimer);
     try { this.push(null); } catch (_) {}
     try { if (!this._raw.destroyed) this._raw.destroy(); } catch (_) {}
+    if (!this.destroyed) {
+      try { this.destroy(); } catch (_) {}
+    }
   }
 }
 

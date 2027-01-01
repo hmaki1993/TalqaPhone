@@ -7011,9 +7011,16 @@ server.on('upgrade', async (req, socket) => {
       }
       if (lineBuf.length > 65536) lineBuf = '';
     });
-    const resetModsOnClose = () => { sendPcRemoteCmd('MOD_RESET', 1000).catch(() => {}); };
+    let modsResetDone = false;
+    const resetModsOnClose = () => {
+      if (modsResetDone) return;
+      modsResetDone = true;
+      sendPcRemoteCmd('MOD_RESET', 1000).catch(() => {});
+    };
     ws.on('close', resetModsOnClose);
+    ws.on('end', resetModsOnClose);
     ws.on('error', resetModsOnClose);
+    socket.on('close', resetModsOnClose);
     return;
   }
   if (req.url && req.url.startsWith('/ws-pc-audio')) {
@@ -7144,12 +7151,15 @@ server.on('upgrade', async (req, socket) => {
     });
 
     const cleanup = () => {
+      if (closed) return;
       closed = true;
       clearInterval(pollIv);
       if (watcher) { try { watcher.close(); } catch (_) {} watcher = null; }
     };
     ws.on('close', cleanup);
+    ws.on('end', cleanup);
     ws.on('error', cleanup);
+    socket.on('close', cleanup);
     return;
   }
 
@@ -7166,6 +7176,8 @@ server.on('upgrade', async (req, socket) => {
 
     // Binary packet writer: [1-byte type][4-byte uint32BE len][payload]
     // type 1 = JSON event, type 2 = raw JPEG frame, type 3 = H.264 Annex-B AU [1B flags][NALs]
+    let lastPktSentAt = Date.now();
+    let lastClientActivityAt = Date.now();
     const sendPacket = (pktType, payloadBuf) => {
       if (ws.destroyed || ws._closed) return false;
       try {
@@ -7173,6 +7185,7 @@ server.on('upgrade', async (req, socket) => {
         hdr[0] = pktType & 0xff;
         hdr.writeUInt32BE(payloadBuf.length >>> 0, 1);
         ws.write(Buffer.concat([hdr, payloadBuf]));
+        lastPktSentAt = Date.now();
         return true;
       } catch (_) { return false; }
     };
@@ -7193,6 +7206,7 @@ server.on('upgrade', async (req, socket) => {
     let ffProc = null;
     let ffKey = '';
     let ffGen = 0;
+    let ffReqGen = 0;
     let h264Failed = false;
     let h264WaitingIdr = true;
     let lastKfRestartAt = 0;
@@ -7212,6 +7226,7 @@ server.on('upgrade', async (req, socket) => {
         try { p.stderr && p.stderr.removeAllListeners(); } catch (_) {}
         try { p.removeAllListeners(); } catch (_) {}
         try { p.kill('SIGKILL'); } catch (_) {}
+        try { if (p.pid) process.kill(p.pid, 'SIGKILL'); } catch (_) {}
       }
     };
 
@@ -7235,6 +7250,7 @@ server.on('upgrade', async (req, socket) => {
     activePcStreamKickFn = myKickFn;
 
     const startH264Stream = async (cfg) => {
+      const myReqGen = ++ffReqGen;
       const ffInfo = findFfmpegForPcStream();
       if (!ffInfo) {
         h264Failed = true;
@@ -7264,7 +7280,7 @@ server.on('upgrade', async (req, socket) => {
           }
         }
       } catch (_) {}
-      if (closed || !streamCfg.active || !useH264) return;
+      if (closed || !streamCfg.active || !useH264 || myReqGen !== ffReqGen) return;
 
       const isSwFast = (!canNvenc && sw > 1600 && maxKbps < 7000);
       const useScale = (maxKbps <= 1800 && reqW >= 720 && reqW < Math.round(sw * 0.85)) || isSwFast;
@@ -7278,12 +7294,12 @@ server.on('upgrade', async (req, socket) => {
       stopH264Proc();
       clearTimeout(pushTimer);
       const myGen = ++ffGen;
-      if (closed || !streamCfg.active || !useH264 || myGen !== ffGen) return;
+      if (closed || !streamCfg.active || !useH264 || myReqGen !== ffReqGen || myGen !== ffGen) return;
 
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
-      const effMaxKbps = isEco ? maxKbps : (isLowBw ? Math.max(maxKbps, 3600) : maxKbps);
-      const effCq = isEco ? cq : (isLowBw ? Math.min(cq, 19) : cq);
+      const effMaxKbps = maxKbps;
+      const effCq = cq;
       const effGop = isLowBw ? Math.min(Math.max(gop, 36), 60) : gop;
       const useVfrDda = false;
       const ddaSrc = ffInfo.hasDdaDup
@@ -7466,7 +7482,7 @@ server.on('upgrade', async (req, socket) => {
             midSessionRestarts = 0;
             h264WaitingIdr = false;
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            if (qBytes > 384 * 1024) {
+            if (qBytes > 768 * 1024) {
               h264WaitingIdr = true;
               continue;
             }
@@ -7477,7 +7493,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (maxKbps && maxKbps <= 3000) ? 80 * 1024 : 140 * 1024;
+            const maxQ = (maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024;
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
@@ -7607,12 +7623,17 @@ server.on('upgrade', async (req, socket) => {
 
     let lineBuf = '';
     ws.on('data', (chunk) => {
+      lastClientActivityAt = Date.now();
       lineBuf += chunk.toString('utf8');
       let nl;
       while ((nl = lineBuf.indexOf('\n')) >= 0) {
         const ln = lineBuf.slice(0, nl).trim();
         lineBuf = lineBuf.slice(nl + 1);
-        if (!ln || ln === 'PING') continue;
+        if (!ln) continue;
+        if (ln === 'PING') {
+          sendPacket(0x01, Buffer.from('{"event":"pong"}', 'utf8'));
+          continue;
+        }
         try {
           const obj = JSON.parse(ln);
           if (obj.type === 'ack') {
@@ -7687,8 +7708,25 @@ server.on('upgrade', async (req, socket) => {
       }
       if (lineBuf.length > 65536) lineBuf = '';
     });
+    const hbTimer = setInterval(() => {
+      if (closed || ws.destroyed || ws._closed) { cleanupWs(); return; }
+      const now = Date.now();
+      const lastRx = Math.max(lastClientActivityAt, ws._lastRxAt || 0);
+      if (now - lastRx > 65000) {
+        try { ws.destroy(); } catch (_) {}
+        cleanupWs();
+        return;
+      }
+      if (now - lastPktSentAt >= 8000) {
+        sendPacket(0x01, Buffer.from('{"event":"hb"}', 'utf8'));
+      }
+    }, 10000);
+    if (hbTimer.unref) hbTimer.unref();
+
     const cleanupWs = () => {
+      if (closed) return;
       closed = true;
+      clearInterval(hbTimer);
       streamCfg.active = false;
       useH264 = false;
       if (activePcStreamKickFn === myKickFn) activePcStreamKickFn = null;
@@ -7696,7 +7734,9 @@ server.on('upgrade', async (req, socket) => {
       clearTimeout(pushTimer);
     };
     ws.on('close', cleanupWs);
+    ws.on('end', cleanupWs);
     ws.on('error', cleanupWs);
+    socket.on('close', cleanupWs);
     return;
   }
 

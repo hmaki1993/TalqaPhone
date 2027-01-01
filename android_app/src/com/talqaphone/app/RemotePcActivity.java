@@ -157,6 +157,10 @@ public class RemotePcActivity extends Activity {
     private volatile boolean wsLoopRunning = false;
     private volatile boolean inputWsLoopRunning = false;
     private volatile boolean pcWsStreaming = false;
+    private volatile long lastWsPacketMs = 0L;
+    private volatile long lastWsDisconnectMs = 0L;
+    private final java.util.concurrent.atomic.AtomicInteger wsLoopGen = new java.util.concurrent.atomic.AtomicInteger(0);
+    private final java.util.concurrent.atomic.AtomicInteger inputWsLoopGen = new java.util.concurrent.atomic.AtomicInteger(0);
     private int pendingEditBs = 0;
     private final StringBuilder pendingEditText = new StringBuilder();
     private boolean editFlushScheduled = false;
@@ -613,13 +617,13 @@ public class RemotePcActivity extends Activity {
 
     // Dedicated zero-head-of-line-blocking input WebSocket (/ws-pc-input) for instant typing, scroll & taps!
     private void startDedicatedInputSocketLoop() {
-        if (inputWsLoopRunning) return;
+        final int myGen = inputWsLoopGen.incrementAndGet();
         inputWsLoopRunning = true;
         new Thread(new Runnable() {
             @Override
             public void run() {
                 byte[] buf = new byte[512];
-                while (alive) {
+                while (alive && inputWsLoopGen.get() == myGen) {
                     String base = !activeBaseUrl.isEmpty() ? activeBaseUrl : resolveBestPcUrl();
                     if (base.isEmpty() || authToken == null || authToken.isEmpty()) {
                         SystemClock.sleep(400);
@@ -721,9 +725,9 @@ public class RemotePcActivity extends Activity {
                         }
                         if (sock != null) try { sock.close(); } catch (Exception ignored) {}
                     }
-                    if (alive) SystemClock.sleep(1000);
+                    if (alive && inputWsLoopGen.get() == myGen) SystemClock.sleep(1000);
                 }
-                inputWsLoopRunning = false;
+                if (inputWsLoopGen.get() == myGen) inputWsLoopRunning = false;
             }
         }, "TalqaPcDedicatedInput").start();
     }
@@ -813,11 +817,11 @@ public class RemotePcActivity extends Activity {
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 30; hCq = 17; hKbps = 6500; hGop = 60;
+                            hFps = 30; hCq = 18; hKbps = 4800; hGop = 60;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 24; hCq = 23; hKbps = 1800; hGop = 48;
+                            hFps = 24; hCq = 23; hKbps = 1400; hGop = 48;
                         } else {
-                            hFps = 30; hCq = 19; hKbps = 4500; hGop = 60;
+                            hFps = 28; hCq = 20; hKbps = 3000; hGop = 56;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
@@ -833,14 +837,15 @@ public class RemotePcActivity extends Activity {
     }
 
     private void startPcInputWebSocketLoop() {
-        if (wsLoopRunning) return;
+        final int myGen = wsLoopGen.incrementAndGet();
         wsLoopRunning = true;
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Exception ignored) {}
                 byte[] hdr5 = new byte[5];
-                while (alive) {
+                int wsFailStreak = 0;
+                while (alive && wsLoopGen.get() == myGen) {
                     String base = !activeBaseUrl.isEmpty() ? activeBaseUrl : resolveBestPcUrl();
                     if (base.isEmpty() || authToken == null || authToken.isEmpty()) {
                         SystemClock.sleep(400);
@@ -863,18 +868,19 @@ public class RemotePcActivity extends Activity {
                             pcWsUrl = base;
                         }
                         pcWsStreaming = true;
+                        lastWsPacketMs = SystemClock.uptimeMillis();
                         sendStreamConfigToWs();
 
                         final WsTunnelSocket keepSock = sock;
                         Thread pingT = new Thread(new Runnable() {
                             @Override public void run() {
-                                while (alive && !keepSock.isClosed()) {
-                                    SystemClock.sleep(15000);
-                                    if (!alive || keepSock.isClosed()) break;
+                                while (alive && wsLoopGen.get() == myGen && !keepSock.isClosed()) {
+                                    SystemClock.sleep(10000);
+                                    if (!alive || wsLoopGen.get() != myGen || keepSock.isClosed()) break;
                                     try {
                                         synchronized (wsLock) {
                                             OutputStream os = keepSock.getOutputStream();
-                                            os.write("PING\n".getBytes(StandardCharsets.UTF_8));
+                                            os.write(("{\"type\":\"ping\",\"ts\":" + SystemClock.uptimeMillis() + "}\n").getBytes(StandardCharsets.UTF_8));
                                             os.flush();
                                         }
                                     } catch (Exception e) {
@@ -890,7 +896,7 @@ public class RemotePcActivity extends Activity {
                         final BitmapFactory.Options fastOpts = new BitmapFactory.Options();
                         fastOpts.inPreferredConfig = Bitmap.Config.RGB_565;
                         InputStream is = sock.getInputStream();
-                        while (alive && !sock.isClosed()) {
+                        while (alive && wsLoopGen.get() == myGen && !sock.isClosed()) {
                             if (!readExact(is, hdr5, 5)) break;
                             int pktType = hdr5[0] & 0xff;
                             int pktLen = ((hdr5[1] & 0xff) << 24)
@@ -900,6 +906,8 @@ public class RemotePcActivity extends Activity {
                             if (pktLen <= 0 || pktLen > 4 * 1024 * 1024) break;
                             byte[] payload = new byte[pktLen];
                             if (!readExact(is, payload, pktLen)) break;
+                            lastWsPacketMs = SystemClock.uptimeMillis();
+                            wsFailStreak = 0;
 
                             if (pktType == 0x01) {
                                 String ln = new String(payload, StandardCharsets.UTF_8);
@@ -958,17 +966,42 @@ public class RemotePcActivity extends Activity {
                     } finally {
                         boolean wasStreaming = pcWsStreaming;
                         pcWsStreaming = false;
+                        lastWsDisconnectMs = SystemClock.uptimeMillis();
                         releaseH264Decoder();
                         synchronized (wsLock) {
                             if (pcWs == sock) { pcWs = null; pcWsUrl = ""; }
                         }
                         if (sock != null) try { sock.close(); } catch (Exception ignored) {}
-                        if (wasStreaming && alive) showOfflineUi();
+                        if (alive && wsLoopGen.get() == myGen) {
+                            wsFailStreak++;
+                            if (wsFailStreak >= 3) {
+                                showOfflineUi();
+                            } else if (wasStreaming || uiShowingOnline) {
+                                showReconnectingUi();
+                            }
+                            if (wsFailStreak >= 2) {
+                                if (base.startsWith("http://")) {
+                                    SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
+                                    String rem = prefs.getString("remote_url", "").trim();
+                                    if (rem.endsWith("/")) rem = rem.substring(0, rem.length() - 1);
+                                    if (rem.startsWith("https://")) {
+                                        activeBaseUrl = rem;
+                                    } else {
+                                        refreshPcInfoAsync();
+                                    }
+                                } else {
+                                    refreshPcInfoAsync();
+                                }
+                            }
+                        }
                         wakeScreenLoopNow();
                     }
-                    if (alive) SystemClock.sleep(900);
+                    if (alive && wsLoopGen.get() == myGen) {
+                        int sleepMs = wsFailStreak <= 1 ? 350 : (wsFailStreak == 2 ? 900 : 1800);
+                        SystemClock.sleep(sleepMs);
+                    }
                 }
-                wsLoopRunning = false;
+                if (wsLoopGen.get() == myGen) wsLoopRunning = false;
             }
         }, "TalqaPcWsInput").start();
     }
@@ -1129,7 +1162,7 @@ public class RemotePcActivity extends Activity {
                                         @Override public void run() { updateIslandPillLabel(); }
                                     });
                                 }
-                                if (!notifiedOnline && decodedFrames >= 3) {
+                                if (!notifiedOnline && decodedFrames >= 1) {
                                     notifiedOnline = true;
                                     pcOnline = true;
                                     mainHandler.postDelayed(new Runnable() {
@@ -1200,7 +1233,7 @@ public class RemotePcActivity extends Activity {
         if (firstH264PktMs == 0L) firstH264PktMs = SystemClock.uptimeMillis();
         if (isKey) lastH264KeyPacket = payload;
 
-        if (!h264Active && firstH264PktMs > 0L && (SystemClock.uptimeMillis() - firstH264PktMs) > 4500L) {
+        if (!h264Active && firstH264PktMs > 0L && (SystemClock.uptimeMillis() - firstH264PktMs) > 8500L) {
             releaseH264Decoder();
             h264Supported = false;
             sendStreamConfigToWs();
@@ -1282,6 +1315,18 @@ public class RemotePcActivity extends Activity {
         if (statusDot != null) statusDot.setBackground(makeCard(hex, 99));
         if (islandDot != null) islandDot.setBackground(makeCard(hex, 99));
         if (bottomStatusDot != null) bottomStatusDot.setBackground(makeCard(hex, 99));
+    }
+
+    private void showReconnectingUi() {
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                uiShowingOnline = false;
+                setStatusDotColor("#F59E0B");
+                if (headerSub != null) {
+                    headerSub.setText(t("Reconnecting...", "\u062c\u0627\u0631\u064a \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0627\u062a\u0635\u0627\u0644..."));
+                }
+            }
+        });
     }
 
     private void showOfflineUi() {
@@ -4175,7 +4220,7 @@ public class RemotePcActivity extends Activity {
                     pcOnline = true;
                     privacyOn = j.optBoolean("privacy", false);
                     if (!qualityUserPicked) {
-                        qualityMode = isRem ? QUAL_ECO : QUAL_FAST;
+                        qualityMode = QUAL_FAST;
                     }
                     final String nm = j.optString("pcName", pcName);
                     final String mc = j.optString("mac", "");
@@ -4223,7 +4268,9 @@ public class RemotePcActivity extends Activity {
                         if (tryConnectInfoAt(freshUrl, freshIp, prefs)) return;
                     }
                 }
-                showOfflineUi();
+                if (!pcWsStreaming || (SystemClock.uptimeMillis() - lastWsPacketMs) > 12000L) {
+                    showOfflineUi();
+                }
             }
         });
     }
@@ -4247,10 +4294,10 @@ public class RemotePcActivity extends Activity {
                 int failStreak = 0;
                 int sameStreak = 0;
                 while (alive && streaming && activeTab == TAB_SCREEN) {
-                    if (pcWsStreaming) {
-                        // Persistent binary WebSocket stream is actively pushing frames — zero HTTP polling!
+                    if (pcWsStreaming || (lastWsDisconnectMs > 0L && (SystemClock.uptimeMillis() - lastWsDisconnectMs) < 2500L)) {
+                        // Persistent binary WebSocket stream is actively pushing frames (or cleanly reconnecting) — zero HTTP polling!
                         synchronized (frameWakeMonitor) {
-                            try { frameWakeMonitor.wait(600L); } catch (InterruptedException ignored) {}
+                            try { frameWakeMonitor.wait(400L); } catch (InterruptedException ignored) {}
                         }
                         continue;
                     }
@@ -4316,18 +4363,22 @@ public class RemotePcActivity extends Activity {
                             }
                         } else {
                             failStreak++;
-                            if (failStreak >= 1) showOfflineUi();
                             if (failStreak == 2) {
+                                if (!pcWsStreaming) showReconnectingUi();
                                 lastFrameHash = "";
                                 refreshPcInfoAsync();
+                            } else if (failStreak >= 3 && !pcWsStreaming) {
+                                showOfflineUi();
                             }
                         }
                     } catch (Exception e) {
                         failStreak++;
-                        if (failStreak >= 1) showOfflineUi();
                         if (failStreak == 2) {
+                            if (!pcWsStreaming) showReconnectingUi();
                             lastFrameHash = "";
                             refreshPcInfoAsync();
+                        } else if (failStreak >= 3 && !pcWsStreaming) {
+                            showOfflineUi();
                         }
                     }
                     long elapsed = SystemClock.uptimeMillis() - t0;
