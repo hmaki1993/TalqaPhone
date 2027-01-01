@@ -692,9 +692,16 @@
     .nav-item.active .ico { color: var(--accent); stroke-width: 2.1; transform: scale(1.06); }
 
     /* Borderless Device & Storage Section in Sidebar */
+    .side-divider {
+      height: 1px;
+      background: var(--line);
+      margin: 10px 4px 2px;
+      opacity: 0.72;
+      flex-shrink: 0;
+    }
     .device-card {
-      margin-top: 12px;
-      padding: 6px 4px;
+      margin-top: 4px;
+      padding: 4px 4px 2px;
       border-radius: 0;
       background: transparent;
       border: none;
@@ -3261,8 +3268,8 @@
       margin-top: auto;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 12px 8px 0;
+      gap: 9px;
+      padding: 4px 6px 0;
     }
     .toggle-row {
       display: flex;
@@ -6439,6 +6446,7 @@
       <input type="hidden" id="ipInput" />
     </div>
 
+    <div class="side-divider"></div>
     <div class="section-title" data-i18n="phoneFiles">ملفات الموبايل</div>
     <div class="nav-list" id="navList">
       <div class="nav-hover-pill" id="navHoverPill"></div>
@@ -6474,6 +6482,8 @@
     </div>
 
     <div class="device-card" id="deviceCard">
+      <div class="side-divider" style="margin:6px 0 2px;"></div>
+      <div class="section-title" style="margin:0;padding:2px 0 0;" data-i18n="secDevice">الموبايل</div>
       <div class="device-top">
         <div class="device-name-wrap">
           <svg class="ico ico-sm" style="color:var(--text-strong);flex-shrink:0;" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
@@ -6490,6 +6500,8 @@
         <span id="devStorageFree">—</span>
       </div>
       <span id="devStoragePct" style="display:none;">0%</span>
+      <div class="side-divider" style="margin:4px 0 0;"></div>
+      <div class="section-title" style="margin:0;padding:2px 0 0;" data-i18n="secMedia">ميديا الكمبيوتر</div>
       <div class="dev-now-playing" id="devNowPlaying">
         <div class="dev-np-head">
           <div class="dev-np-eq"><span></span><span></span><span></span></div>
@@ -6541,6 +6553,8 @@
     </div>
 
     <div class="toggles">
+      <div class="side-divider" style="margin:2px 0 4px;"></div>
+      <div class="section-title" style="margin:0 0 2px;padding:0;" data-i18n="secSettings">الإعدادات</div>
       <label class="toggle-row"><span data-i18n="optAutoShot">نسخ سكرين شوت الموبايل تلقائياً</span><input type="checkbox" id="optAutoShot" checked onchange="toggleAutoShot(this.checked)" /></label>
       <label class="toggle-row"><span data-i18n="optScreenOff">إطفاء شاشة الموبايل</span><input type="checkbox" id="optScreenOff" checked onchange="sendCtrl({type:'power',on:!this.checked})" /></label>
       <label class="toggle-row"><span data-i18n="optFps">سلاسة عالية 60fps</span><input type="checkbox" id="optFps" checked /></label>
@@ -7690,6 +7704,9 @@
         guideShort: 'الدليل',
         disconnectBtn: 'فصل الاتصال',
         phoneFiles: 'ملفات الموبايل',
+        secDevice: 'الموبايل',
+        secMedia: 'ميديا الكمبيوتر',
+        secSettings: 'الإعدادات',
         navAlbums: 'المعرض',
         navCamera: 'الكاميرا',
         navPictures: 'الصور',
@@ -7778,6 +7795,9 @@
         guideShort: 'Guide',
         disconnectBtn: 'Disconnect',
         phoneFiles: 'Storage',
+        secDevice: 'Device',
+        secMedia: 'PC Media',
+        secSettings: 'Settings',
         navAlbums: 'Gallery',
         navCamera: 'Camera',
         navPictures: 'Pictures',
