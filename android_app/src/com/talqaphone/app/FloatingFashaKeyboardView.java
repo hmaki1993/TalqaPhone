@@ -352,6 +352,13 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         if (numpadActive == on && keyGrid != null && keyGrid.isNumpadMode() == on) return;
         numpadActive = on;
         if (keyGrid != null) keyGrid.setNumpadMode(on);
+        langBtn.setVisibility((on || navPadMode) ? GONE : VISIBLE);
+        themeBtn.setVisibility(on ? GONE : VISIBLE);
+        if (navPadBtn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams npLp = (LinearLayout.LayoutParams) navPadBtn.getLayoutParams();
+            npLp.setMarginStart((on || navPadMode) ? 0 : dp(4));
+            navPadBtn.setLayoutParams(npLp);
+        }
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null) {
             rlp.width = dp(activeWdp());
@@ -376,7 +383,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             resizePresetRow.setVisibility(GONE);
             resizeFrameOverlay.setVisibility(GONE);
         }
-        langBtn.setVisibility(on ? GONE : VISIBLE);
+        langBtn.setVisibility((on || numpadActive) ? GONE : VISIBLE);
+        themeBtn.setVisibility((!on && numpadActive) ? GONE : VISIBLE);
         numPadBtn.setVisibility(on ? GONE : VISIBLE);
         resizeBtn.setVisibility(on ? GONE : VISIBLE);
         keyGrid.setVisibility(on ? GONE : VISIBLE);
@@ -401,7 +409,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         }
         if (navPadBtn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams npLp = (LinearLayout.LayoutParams) navPadBtn.getLayoutParams();
-            npLp.setMarginStart(on ? 0 : dp(4));
+            npLp.setMarginStart((on || numpadActive) ? 0 : dp(4));
             navPadBtn.setLayoutParams(npLp);
         }
         updateToolbarStates();
