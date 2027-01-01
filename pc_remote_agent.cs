@@ -334,8 +334,11 @@ class PcRemoteAgent
     static void Main(string[] args)
     {
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
-        Console.InputEncoding = new UTF8Encoding(false);
-        Console.OutputEncoding = new UTF8Encoding(false);
+        var utf8 = new UTF8Encoding(false);
+        try { Console.InputEncoding = utf8; } catch { }
+        try { Console.OutputEncoding = utf8; } catch { }
+        Console.SetIn(new StreamReader(Console.OpenStandardInput(), utf8));
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
 
         foreach (var c in ImageCodecInfo.GetImageEncoders())
             if (c.MimeType == "image/jpeg") { jpegCodec = c; break; }
