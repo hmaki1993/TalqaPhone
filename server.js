@@ -680,7 +680,8 @@ function ensurePcInputDaemon() {
 }
 
 function isFireAndForgetInputCmd(cmdLine) {
-  return typeof cmdLine === 'string' && (
+  if (typeof cmdLine !== 'string') return false;
+  if (
     cmdLine.startsWith('MOVE_ABS|') ||
     cmdLine.startsWith('MOVE_REL|') ||
     cmdLine.startsWith('DOWN_ABS|') ||
@@ -690,8 +691,11 @@ function isFireAndForgetInputCmd(cmdLine) {
     cmdLine.startsWith('KEY_DOWN|') ||
     cmdLine.startsWith('KEY_UP|') ||
     cmdLine.startsWith('KEY|') ||
-    cmdLine.startsWith('TEXT|')
-  );
+    cmdLine.startsWith('TEXT|') ||
+    cmdLine.startsWith('EDIT|')
+  ) return true;
+  if ((cmdLine.startsWith('CLICK|') || cmdLine.startsWith('TAP_ABS|')) && !cmdLine.endsWith('|CHECK')) return true;
+  return false;
 }
 
 function drainPcInputQueue() {
@@ -7401,16 +7405,15 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
-        const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
-        const x264Prof = useVfr ? 'baseline' : 'high';
+        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1600, Math.round(effMaxKbps * 0.75));
+        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfr) ? 'superfast' : 'ultrafast';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', x264Prof, '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
@@ -7418,15 +7421,14 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
-        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.55)) : Math.max(1800, Math.round(effMaxKbps * 1.15));
-        const x264Preset = (fps <= 30 && maxKbps <= 4500) ? 'superfast' : 'ultrafast';
-        const x264Prof = useVfr ? 'baseline' : 'high';
+        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1600, Math.round(effMaxKbps * 0.75));
+        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfr) ? 'superfast' : 'ultrafast';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', x264Prof, '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',

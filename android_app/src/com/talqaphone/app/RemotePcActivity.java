@@ -807,26 +807,27 @@ public class RemotePcActivity extends Activity {
                 }
                 if (h264Supported) {
                     int hFps, hCq, hKbps, hGop;
+                    boolean useVfr = isRem;
                     if (!isRem) {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 60; hCq = 19; hKbps = 7500; hGop = 120;
+                            hFps = 60; hCq = 18; hKbps = 8000; hGop = 120;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 45; hCq = 26; hKbps = 1600; hGop = 90;
+                            hFps = 45; hCq = 24; hKbps = 1800; hGop = 90;
                         } else {
-                            hFps = 60; hCq = 21; hKbps = 5500; hGop = 120;
+                            hFps = 60; hCq = 20; hKbps = 6000; hGop = 120;
                         }
                     } else {
                         if (qualityMode == QUAL_HD) {
-                            hFps = 30; hCq = 18; hKbps = 4800; hGop = 60;
+                            hFps = 45; hCq = 18; hKbps = 4200; hGop = 120;
                         } else if (qualityMode == QUAL_ECO) {
-                            hFps = 24; hCq = 23; hKbps = 1400; hGop = 48;
+                            hFps = 30; hCq = 23; hKbps = 1400; hGop = 90;
                         } else {
-                            hFps = 28; hCq = 20; hKbps = 3000; hGop = 56;
+                            hFps = 40; hCq = 19; hKbps = 2800; hGop = 120;
                         }
                     }
                     writePcWsJson(String.format(Locale.US,
-                            "{\"type\":\"stream\",\"active\":true,\"codec\":\"h264\",\"fps\":%d,\"cq\":%d,\"maxKbps\":%d,\"gop\":%d,\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d}",
-                            hFps, hCq, hKbps, hGop, w, q, sw, sq));
+                            "{\"type\":\"stream\",\"active\":true,\"codec\":\"h264\",\"vfr\":%s,\"fps\":%d,\"cq\":%d,\"maxKbps\":%d,\"gop\":%d,\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d}",
+                            useVfr ? "true" : "false", hFps, hCq, hKbps, hGop, w, q, sw, sq));
                 } else {
                     writePcWsJson(String.format(Locale.US,
                             "{\"type\":\"stream\",\"active\":true,\"codec\":\"jpeg\",\"w\":%d,\"q\":%d,\"settleW\":%d,\"settleQ\":%d,\"fps\":%d}",
@@ -3091,7 +3092,7 @@ public class RemotePcActivity extends Activity {
                     accDx += dx * gain;
                     accDy += dy * gain;
                     boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                    long moveStepMs = isRem ? 12L : 0L;
+                    long moveStepMs = isRem ? 10L : 6L;
                     if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
                         int sx = Math.round(accDx);
                         int sy = Math.round(accDy);
@@ -7969,7 +7970,7 @@ public class RemotePcActivity extends Activity {
                     } else if (dragHoldActive) {
                         if (dragDirectMode) {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 8L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 10L : 6L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);
@@ -8003,7 +8004,7 @@ public class RemotePcActivity extends Activity {
                         accRelX += dx * gain;
                         accRelY += dy * gain;
                         boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                        long moveStepMs = isRem ? 12L : 8L;
+                        long moveStepMs = isRem ? 10L : 6L;
                         if ((Math.abs(accRelX) >= 1.0f || Math.abs(accRelY) >= 1.0f) && now - lastMoveSendTs >= moveStepMs) {
                             int sx = Math.round(accRelX);
                             int sy = Math.round(accRelY);
@@ -8053,7 +8054,7 @@ public class RemotePcActivity extends Activity {
                             invalidate();
                         } else {
                             long now = SystemClock.uptimeMillis();
-                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 12L : 8L;
+                            long minMoveMs = (pcWsUrl != null && pcWsUrl.startsWith("https://")) ? 10L : 6L;
                             if (now - lastMoveSendTs >= minMoveMs) {
                                 lastMoveSendTs = now;
                                 float[] norm = viewToNormalized(cx, cy);

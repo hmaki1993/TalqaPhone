@@ -448,7 +448,7 @@ class PcRemoteAgent
                 bool hasCaret = CheckEditableCaretAfterClick(x, y);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
-            return "OK";
+            return null;
         }
         if (op == "DOWN_ABS" && parts.Length >= 4)
         {
@@ -588,7 +588,7 @@ class PcRemoteAgent
                 bool hasCaret = CheckEditableCaretAfterClick(cx, cy);
                 return hasCaret ? "OK|CARET" : "OK|NONE";
             }
-            return "OK";
+            return null;
         }
         if (op == "EDIT" && parts.Length >= 3)
         {
@@ -613,7 +613,7 @@ class PcRemoteAgent
                 string txt = Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]));
                 if (!string.IsNullOrEmpty(txt)) SendUnicodeText(txt);
             }
-            return "OK";
+            return null;
         }
         if (op == "SCROLL" && parts.Length >= 2)
         {
