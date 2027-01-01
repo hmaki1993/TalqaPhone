@@ -53,31 +53,29 @@ public class PullToRefreshLayout extends FrameLayout {
         this.ctx = ctx;
         this.pal = pal;
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-        this.thresholdPx = TalqaTheme.dp(ctx, 68);
-        this.maxPullPx = TalqaTheme.dp(ctx, 118);
+        this.thresholdPx = TalqaTheme.dp(ctx, 50);
+        this.maxPullPx = TalqaTheme.dp(ctx, 108);
         this.restHiddenY = -TalqaTheme.dp(ctx, 64);
 
         pill = new LinearLayout(ctx);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        int ph = TalqaTheme.dp(ctx, 12);
-        int pv = TalqaTheme.dp(ctx, 6);
-        pill.setPadding(ph, pv, TalqaTheme.dp(ctx, 16), pv);
-        pill.setBackground(TalqaTheme.strokeCard(ctx, pal.dialogBg, pal.line, 99));
-        if (Build.VERSION.SDK_INT >= 21) pill.setElevation(TalqaTheme.dp(ctx, 10));
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setGravity(Gravity.CENTER_HORIZONTAL);
+        pill.setPadding(TalqaTheme.dp(ctx, 8), TalqaTheme.dp(ctx, 4), TalqaTheme.dp(ctx, 8), TalqaTheme.dp(ctx, 4));
+        pill.setBackground(null);
 
         orbitBadge = new TalqaOrbitBadgeView(ctx);
-        int badgeSz = TalqaTheme.dp(ctx, 36);
+        int badgeSz = TalqaTheme.dp(ctx, 38);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(badgeSz, badgeSz);
-        ilp.setMarginEnd(TalqaTheme.dp(ctx, 9));
         pill.addView(orbitBadge, ilp);
 
         labelTv = new TextView(ctx);
-        labelTv.setText(TalqaTheme.t(ctx, "Pull to refresh", "\u0627\u0633\u062d\u0628 \u0644\u0644\u062a\u062d\u062f\u064a\u062b"));
-        labelTv.setTextColor(pal.textStrong);
-        labelTv.setTextSize(12.5f);
+        labelTv.setText(TalqaTheme.t(ctx, "Refresh", "\u062a\u062d\u062f\u064a\u062b"));
+        labelTv.setTextColor(pal.muted);
+        labelTv.setTextSize(11.5f);
         labelTv.setTypeface(TalqaTheme.fontBold(ctx));
-        pill.addView(labelTv);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        llp.topMargin = TalqaTheme.dp(ctx, 4);
+        pill.addView(labelTv, llp);
 
         pill.setTranslationY(restHiddenY);
         pill.setAlpha(0f);
@@ -86,9 +84,9 @@ public class PullToRefreshLayout extends FrameLayout {
 
     public void addContentAndOverlay(View content) {
         this.contentView = content;
-        addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         LayoutParams plp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         addView(pill, plp);
+        addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
     public void setScrollTarget(View target) {
@@ -174,7 +172,7 @@ public class PullToRefreshLayout extends FrameLayout {
         int act = ev.getActionMasked();
         if (act == MotionEvent.ACTION_MOVE) {
             float dy = Math.max(0f, ev.getY() - startY);
-            pullDist = Math.min(maxPullPx, dy * 0.50f);
+            pullDist = Math.min(maxPullPx, dy * 0.62f);
             if (pill.getVisibility() != VISIBLE) {
                 pill.animate().cancel();
                 pill.setScaleX(1f);
@@ -182,13 +180,15 @@ public class PullToRefreshLayout extends FrameLayout {
                 pill.setVisibility(VISIBLE);
             }
             float frac = Math.min(1f, pullDist / (float) thresholdPx);
-            pill.setTranslationY(restHiddenY + (pullDist * 0.80f));
+            int headerH = pill.getHeight() > 0 ? pill.getHeight() : TalqaTheme.dp(ctx, 60);
+            float openSpaceY = Math.max(TalqaTheme.dp(ctx, 6), (pullDist - headerH) * 0.5f);
+            pill.setTranslationY(pullDist < headerH ? (pullDist - headerH) : openSpaceY);
             pill.setAlpha(Math.min(1f, frac * 1.25f));
             if (contentView != null) {
-                contentView.setTranslationY(pullDist * 0.42f);
+                contentView.setTranslationY(pullDist);
             }
             orbitBadge.setCompleted(false);
-            orbitBadge.setPullProgress(frac, pullDist * 3.4f);
+            orbitBadge.setPullProgress(frac, pullDist * 3.6f);
 
             boolean ready = pullDist >= thresholdPx;
             if (ready && !thresholdHapticFired) {
@@ -206,17 +206,18 @@ public class PullToRefreshLayout extends FrameLayout {
             }
             labelTv.setText(ready
                     ? TalqaTheme.t(ctx, "Release to refresh", "\u0627\u062a\u0631\u0643 \u0644\u0644\u062a\u062d\u062f\u064a\u062b")
-                    : TalqaTheme.t(ctx, "Pull to refresh", "\u0627\u0633\u062d\u0628 \u0644\u0644\u062a\u062d\u062f\u064a\u062b"));
+                    : TalqaTheme.t(ctx, "Refresh", "\u062a\u062d\u062f\u064a\u062b"));
             return true;
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             dragging = false;
             if (act == MotionEvent.ACTION_UP && pullDist >= thresholdPx) {
                 refreshing = true;
-                labelTv.setText(TalqaTheme.t(ctx, "Updating TalqaPhone...", "\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u062d\u062f\u064a\u062b..."));
-                pill.animate().translationY(TalqaTheme.dp(ctx, 12)).alpha(1f).setDuration(170)
-                        .setInterpolator(new OvershootInterpolator(1.2f)).start();
+                labelTv.setText(TalqaTheme.t(ctx, "Refreshing...", "\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u062d\u062f\u064a\u062b..."));
+                int openH = TalqaTheme.dp(ctx, 74);
+                pill.animate().translationY(TalqaTheme.dp(ctx, 8)).alpha(1f).setDuration(170)
+                        .setInterpolator(new DecelerateInterpolator()).start();
                 if (contentView != null) {
-                    contentView.animate().translationY(TalqaTheme.dp(ctx, 20)).setDuration(170)
+                    contentView.animate().translationY(openH).setDuration(170)
                             .setInterpolator(new DecelerateInterpolator()).start();
                 }
                 if (orbitAnim != null) orbitAnim.cancel();
