@@ -105,6 +105,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private boolean landscapeProfile = false;
     private int kbWidthDp = DEFAULT_PORTRAIT_W_DP;
     private int kbHeightDp = DEFAULT_PORTRAIT_H_DP;
+    private int numWidthDp = 216;
+    private int numHeightDp = 208;
+    private static final int MIN_NUM_W_DP = 168;
+    private static final int MIN_NUM_H_DP = 164;
+    private static final String KEY_NUM_W_DP_BASE = "num_w_dp";
+    private static final String KEY_NUM_H_DP_BASE = "num_h_dp";
     private float posXFrac = 0.94f;
     private float posYFrac = 0.92f;
     private boolean hasPositioned = false;
@@ -112,6 +118,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private boolean isArabic = false;
     private boolean resizeMode = false;
     private boolean navPadMode = false;
+    private boolean numpadActive = false;
     private boolean mouseGhosted = false;
     private static final int NAV_PAD_W_DP = 218;
     private static final int NAV_PAD_H_DP = 202;
@@ -134,6 +141,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private final View dragGripPill;
     private final TextView langBtn;
     private final ToolbarIconView navPadBtn;
+    private final TextView numPadBtn;
     private final ToolbarIconView themeBtn;
     private final ToolbarIconView resizeBtn;
     private final ToolbarIconView closeBtn;
@@ -190,6 +198,17 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(dp(30), dp(30));
         npLp.setMarginStart(dp(4));
         toolbarRow.addView(navPadBtn, npLp);
+
+        numPadBtn = makeToolPill("123", new OnClickListener() {
+            @Override public void onClick(View v) {
+                taptic(v);
+                setNumpadMode(!numpadActive);
+            }
+        });
+        numPadBtn.setTextSize(11f);
+        LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(dp(34), dp(30));
+        numLp.setMarginStart(dp(4));
+        toolbarRow.addView(numPadBtn, numLp);
 
         // Center Drag Handle
         FrameLayout dragArea = new FrameLayout(ctx);
@@ -302,26 +321,51 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         int defH = landscape ? DEFAULT_LANDSCAPE_H_DP : DEFAULT_PORTRAIT_H_DP;
         kbWidthDp = clampInt(prefs.getInt(KEY_WIDTH_DP_BASE + sfx, defW), MIN_WIDTH_DP, MAX_WIDTH_DP);
         kbHeightDp = clampInt(prefs.getInt(KEY_HEIGHT_DP_BASE + sfx, defH), MIN_HEIGHT_DP, MAX_HEIGHT_DP);
+        numWidthDp = clampInt(prefs.getInt(KEY_NUM_W_DP_BASE + sfx, 216), MIN_NUM_W_DP, MAX_WIDTH_DP);
+        numHeightDp = clampInt(prefs.getInt(KEY_NUM_H_DP_BASE + sfx, 208), MIN_NUM_H_DP, MAX_HEIGHT_DP);
         posXFrac = clampFloat(prefs.getFloat(KEY_POS_X_FRAC_BASE + sfx, 0.94f), 0f, 1f);
         posYFrac = clampFloat(prefs.getFloat(KEY_POS_Y_FRAC_BASE + sfx, 0.92f), 0f, 1f);
         hasPositioned = false;
 
+        int activeW = navPadMode ? NAV_PAD_W_DP : (numpadActive ? numWidthDp : kbWidthDp);
+        int activeH = numpadActive ? numHeightDp : kbHeightDp;
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null) {
-            rlp.width = dp(navPadMode ? NAV_PAD_W_DP : kbWidthDp);
+            rlp.width = dp(activeW);
             cardRoot.setLayoutParams(rlp);
         }
         ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
         if (glp != null) {
-            glp.height = dp(kbHeightDp);
+            glp.height = dp(activeH);
             keyGrid.setLayoutParams(glp);
         }
         updatePresetHighlights();
     }
 
+    private int activeMinW() { return numpadActive ? MIN_NUM_W_DP : MIN_WIDTH_DP; }
+    private int activeMinH() { return numpadActive ? MIN_NUM_H_DP : MIN_HEIGHT_DP; }
+    private int activeWdp() { return numpadActive ? numWidthDp : kbWidthDp; }
+    private int activeHdp() { return numpadActive ? numHeightDp : kbHeightDp; }
+
     public void setNumpadMode(boolean on) {
         if (on && navPadMode) setNavPadMode(false);
+        if (numpadActive == on && keyGrid != null && keyGrid.isNumpadMode() == on) return;
+        numpadActive = on;
         if (keyGrid != null) keyGrid.setNumpadMode(on);
+        ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
+        if (rlp != null) {
+            rlp.width = dp(activeWdp());
+            cardRoot.setLayoutParams(rlp);
+        }
+        ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
+        if (glp != null) {
+            glp.height = dp(activeHdp());
+            keyGrid.setLayoutParams(glp);
+        }
+        updateToolbarStates();
+        updatePresetHighlights();
+        clampToParent();
+        postClamp();
     }
 
     private void setNavPadMode(boolean on) {
@@ -333,12 +377,13 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             resizeFrameOverlay.setVisibility(GONE);
         }
         langBtn.setVisibility(on ? GONE : VISIBLE);
+        numPadBtn.setVisibility(on ? GONE : VISIBLE);
         resizeBtn.setVisibility(on ? GONE : VISIBLE);
         keyGrid.setVisibility(on ? GONE : VISIBLE);
         navPadGrid.setVisibility(on ? VISIBLE : GONE);
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null) {
-            rlp.width = dp(on ? NAV_PAD_W_DP : kbWidthDp);
+            rlp.width = dp(on ? NAV_PAD_W_DP : activeWdp());
             cardRoot.setLayoutParams(rlp);
         }
         ViewGroup.LayoutParams nlp = navPadGrid.getLayoutParams();
@@ -350,7 +395,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             navPadGrid.cancelRepeat();
             ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
             if (glp != null) {
-                glp.height = dp(kbHeightDp);
+                glp.height = dp(activeHdp());
                 keyGrid.setLayoutParams(glp);
             }
         }
@@ -481,7 +526,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private void applySizePreset(int idx) {
         int maxW = getMaxAllowedWidthDp();
         int targetW, targetH;
-        if (idx == 0) {
+        if (numpadActive) {
+            if (idx == 0) { targetW = 180; targetH = 176; }
+            else if (idx == 1) { targetW = 216; targetH = 208; }
+            else if (idx == 2) { targetW = 264; targetH = 244; }
+            else { targetW = Math.min(maxW, 330); targetH = 276; }
+        } else if (idx == 0) {
             targetW = landscapeProfile ? 290 : 250;
             targetH = landscapeProfile ? 170 : 178;
         } else if (idx == 1) {
@@ -559,39 +609,56 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private void enforceSizeWithinParent() {
         if (navPadMode) return;
-        int clampedW = clampInt(kbWidthDp, MIN_WIDTH_DP, getMaxAllowedWidthDp());
-        int clampedH = clampInt(kbHeightDp, MIN_HEIGHT_DP, getMaxAllowedHeightDp());
-        boolean changed = (clampedW != kbWidthDp || clampedH != kbHeightDp);
-        kbWidthDp = clampedW;
-        kbHeightDp = clampedH;
+        int curW = activeWdp(), curH = activeHdp();
+        int clampedW = clampInt(curW, activeMinW(), getMaxAllowedWidthDp());
+        int clampedH = clampInt(curH, activeMinH(), getMaxAllowedHeightDp());
+        boolean changed = (clampedW != curW || clampedH != curH);
+        if (numpadActive) {
+            numWidthDp = clampedW;
+            numHeightDp = clampedH;
+        } else {
+            kbWidthDp = clampedW;
+            kbHeightDp = clampedH;
+        }
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
-        if (rlp != null && rlp.width != dp(kbWidthDp)) {
-            rlp.width = dp(kbWidthDp);
+        if (rlp != null && rlp.width != dp(clampedW)) {
+            rlp.width = dp(clampedW);
             cardRoot.setLayoutParams(rlp);
         }
         ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
-        if (glp != null && glp.height != dp(kbHeightDp)) {
-            glp.height = dp(kbHeightDp);
+        if (glp != null && glp.height != dp(clampedH)) {
+            glp.height = dp(clampedH);
             keyGrid.setLayoutParams(glp);
         }
         if (changed) updatePresetHighlights();
     }
 
     private void setKeyboardSizeDp(int newW, int newH, boolean savePrefs) {
-        kbWidthDp = clampInt(newW, MIN_WIDTH_DP, getMaxAllowedWidthDp());
-        kbHeightDp = clampInt(newH, MIN_HEIGHT_DP, getMaxAllowedHeightDp());
-        if (savePrefs) {
-            String sfx = orientSuffix();
-            prefs.edit().putInt(KEY_WIDTH_DP_BASE + sfx, kbWidthDp).putInt(KEY_HEIGHT_DP_BASE + sfx, kbHeightDp).apply();
+        int cw = clampInt(newW, activeMinW(), getMaxAllowedWidthDp());
+        int ch = clampInt(newH, activeMinH(), getMaxAllowedHeightDp());
+        if (numpadActive) {
+            numWidthDp = cw;
+            numHeightDp = ch;
+            if (savePrefs) {
+                String sfx = orientSuffix();
+                prefs.edit().putInt(KEY_NUM_W_DP_BASE + sfx, numWidthDp).putInt(KEY_NUM_H_DP_BASE + sfx, numHeightDp).apply();
+            }
+        } else {
+            kbWidthDp = cw;
+            kbHeightDp = ch;
+            if (savePrefs) {
+                String sfx = orientSuffix();
+                prefs.edit().putInt(KEY_WIDTH_DP_BASE + sfx, kbWidthDp).putInt(KEY_HEIGHT_DP_BASE + sfx, kbHeightDp).apply();
+            }
         }
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null) {
-            rlp.width = dp(kbWidthDp);
+            rlp.width = dp(cw);
             cardRoot.setLayoutParams(rlp);
         }
         ViewGroup.LayoutParams glp = keyGrid.getLayoutParams();
         if (glp != null) {
-            glp.height = dp(kbHeightDp);
+            glp.height = dp(ch);
             keyGrid.setLayoutParams(glp);
         }
         updatePresetHighlights();
@@ -601,12 +668,17 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private void saveCurrentSize() {
         String sfx = orientSuffix();
-        prefs.edit().putInt(KEY_WIDTH_DP_BASE + sfx, kbWidthDp).putInt(KEY_HEIGHT_DP_BASE + sfx, kbHeightDp).apply();
+        if (numpadActive) {
+            prefs.edit().putInt(KEY_NUM_W_DP_BASE + sfx, numWidthDp).putInt(KEY_NUM_H_DP_BASE + sfx, numHeightDp).apply();
+        } else {
+            prefs.edit().putInt(KEY_WIDTH_DP_BASE + sfx, kbWidthDp).putInt(KEY_HEIGHT_DP_BASE + sfx, kbHeightDp).apply();
+        }
     }
 
     private void setArabic(boolean ar) {
         isArabic = ar;
         prefs.edit().putBoolean(KEY_LANG_AR, isArabic).apply();
+        if (numpadActive) setNumpadMode(false);
         keyGrid.setArabic(isArabic);
         updateToolbarStates();
     }
@@ -632,6 +704,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         FkbTheme t = THEMES[themeIdx];
         langBtn.setText(isArabic ? "ع" : "EN");
         styleToolPill(langBtn, false, t);
+        styleToolPill(numPadBtn, numpadActive, t);
 
         styleIconBtn(navPadBtn, navPadMode, false, t);
         styleIconBtn(themeBtn, false, false, t);
@@ -721,12 +794,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private int currentCardWidthPx() {
         ViewGroup.LayoutParams rlp = cardRoot.getLayoutParams();
         if (rlp != null && rlp.width > 0) return rlp.width;
-        return Math.max(getWidth(), dp(kbWidthDp));
+        return Math.max(getWidth(), dp(activeWdp()));
     }
 
     private int currentCardHeightPx() {
         if (cardRoot.getHeight() > 0) return cardRoot.getHeight();
-        return Math.max(getHeight(), dp(kbHeightDp + 52));
+        return Math.max(getHeight(), dp(activeHdp() + 52));
     }
 
     public void clampToParent() {
@@ -1237,8 +1310,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 downRawY = e.getRawY();
                 startX = FloatingFashaKeyboardView.this.getX();
                 startY = FloatingFashaKeyboardView.this.getY();
-                startWdp = kbWidthDp;
-                startHdp = kbHeightDp;
+                startWdp = activeWdp();
+                startHdp = activeHdp();
                 startWpx = currentCardWidthPx();
                 startHpx = currentCardHeightPx();
                 taptic(this);
@@ -1268,30 +1341,32 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     return true;
                 }
 
-                int newW = kbWidthDp;
-                int newH = kbHeightDp;
+                int newW = activeWdp();
+                int newH = activeHdp();
                 float newX = FloatingFashaKeyboardView.this.getX();
                 float newY = FloatingFashaKeyboardView.this.getY();
+                int minW = activeMinW();
+                int minH = activeMinH();
 
                 if ((dragMask & EDGE_RIGHT) != 0) {
-                    int maxWThisPos = Math.max(MIN_WIDTH_DP, (int) Math.floor((pw - marginX - startX) / d));
-                    newW = clampInt(startWdp + Math.round(dxPx / d), MIN_WIDTH_DP, Math.min(getMaxAllowedWidthDp(), maxWThisPos));
+                    int maxWThisPos = Math.max(minW, (int) Math.floor((pw - marginX - startX) / d));
+                    newW = clampInt(startWdp + Math.round(dxPx / d), minW, Math.min(getMaxAllowedWidthDp(), maxWThisPos));
                 } else if ((dragMask & EDGE_LEFT) != 0) {
                     float rightEdge = startX + startWpx;
-                    int maxWThisPos = Math.max(MIN_WIDTH_DP, (int) Math.floor((rightEdge - marginX) / d));
-                    newW = clampInt(startWdp - Math.round(dxPx / d), MIN_WIDTH_DP, Math.min(getMaxAllowedWidthDp(), maxWThisPos));
+                    int maxWThisPos = Math.max(minW, (int) Math.floor((rightEdge - marginX) / d));
+                    newW = clampInt(startWdp - Math.round(dxPx / d), minW, Math.min(getMaxAllowedWidthDp(), maxWThisPos));
                     newX = rightEdge - dp(newW);
                 }
 
                 if ((dragMask & EDGE_BOTTOM) != 0) {
                     int overheadPx = Math.max(0, startHpx - dp(startHdp));
-                    int maxHThisPos = Math.max(MIN_HEIGHT_DP, (int) Math.floor((ph - marginY - startY - overheadPx) / d));
-                    newH = clampInt(startHdp + Math.round(dyPx / d), MIN_HEIGHT_DP, Math.min(getMaxAllowedHeightDp(), maxHThisPos));
+                    int maxHThisPos = Math.max(minH, (int) Math.floor((ph - marginY - startY - overheadPx) / d));
+                    newH = clampInt(startHdp + Math.round(dyPx / d), minH, Math.min(getMaxAllowedHeightDp(), maxHThisPos));
                 } else if ((dragMask & EDGE_TOP) != 0) {
                     float bottomEdge = startY + startHpx;
                     int overheadPx = Math.max(0, startHpx - dp(startHdp));
-                    int maxHThisPos = Math.max(MIN_HEIGHT_DP, (int) Math.floor((bottomEdge - marginY - overheadPx) / d));
-                    newH = clampInt(startHdp - Math.round(dyPx / d), MIN_HEIGHT_DP, Math.min(getMaxAllowedHeightDp(), maxHThisPos));
+                    int maxHThisPos = Math.max(minH, (int) Math.floor((bottomEdge - marginY - overheadPx) / d));
+                    newH = clampInt(startHdp - Math.round(dyPx / d), minH, Math.min(getMaxAllowedHeightDp(), maxHThisPos));
                     newY = bottomEdge - (dp(newH) + overheadPx);
                 }
 
@@ -1434,6 +1509,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             if (getWidth() > 0 && getHeight() > 0) buildLayout(getWidth(), getHeight());
             invalidate();
         }
+
+        boolean isNumpadMode() { return numpadMode; }
 
         void setNumpadMode(boolean on) {
             if (this.numpadMode == on) return;
@@ -2119,7 +2196,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 symbolsMode = false;
                 advSymbolsMode = false;
                 emojiMode = false;
-                numpadMode = false;
+                if (numpadMode) {
+                    FloatingFashaKeyboardView.this.setNumpadMode(false);
+                    return;
+                }
                 buildLayout(getWidth(), getHeight());
                 return;
             }

@@ -1547,21 +1547,30 @@ class PcRemoteAgent
             if (el.TryGetCurrentPattern(System.Windows.Automation.RangeValuePattern.Pattern, out rvObj)) return true;
 
             string loc = (el.Current.LocalizedControlType ?? "").ToLowerInvariant();
-            if (loc.Contains("spin") || loc.Contains("numeric") || loc.Contains("number")) return true;
+            if (loc.Contains("spin") || loc.Contains("numeric")) return true;
 
             string cls = (el.Current.ClassName ?? "").ToLowerInvariant();
-            if (cls.Contains("numeric") || cls.Contains("spin") || cls.Contains("calc")) return true;
+            if (cls.Contains("numericupdown") || cls.Contains("calc")) return true;
 
             string meta = ((el.Current.Name ?? "") + " " + (el.Current.AutomationId ?? "") + " " + (el.Current.HelpText ?? "")).ToLowerInvariant();
             if (meta.Length > 0)
             {
+                string[] textExcludes = new string[] {
+                    "chat", "message", "ask", "search", "prompt", "comment", "reply", "note",
+                    "email", "mail", "url", "address", "title", "subject", "body", "description",
+                    "mention", "editor", "compose", "post", "status", "name", "username", "password",
+                    "\u0631\u0633\u0627\u0644\u0629", "\u0628\u062d\u062b", "\u0645\u062d\u0627\u062f\u062b\u0629", "\u0627\u0643\u062a\u0628"
+                };
+                for (int i = 0; i < textExcludes.Length; i++)
+                {
+                    if (meta.Contains(textExcludes[i])) return false;
+                }
                 string[] numHints = new string[] {
-                    "phone", "mobile", "tel", "otp", "pin", "passcode", "zip", "postal",
-                    "amount", "price", "qty", "quantity", "number", "age", "port", "cvv",
-                    "card number", "salary", "total", "count", "percent", "digit", "numeric",
-                    "\u0631\u0642\u0645", "\u0645\u0648\u0628\u0627\u064a\u0644", "\u0647\u0627\u062a\u0641", "\u062a\u0644\u064a\u0641\u0648\u0646",
-                    "\u0643\u0648\u062f", "\u0631\u0645\u0632", "\u0633\u0639\u0631", "\u0645\u0628\u0644\u063a",
-                    "\u0643\u0645\u064a\u0629", "\u0627\u0644\u0639\u062f\u062f", "\u0627\u0644\u0633\u0646", "\u0627\u0644\u0639\u0645\u0631"
+                    "phone", "mobile", "otp", "pin", "passcode", "zip", "postal",
+                    "amount", "price", "qty", "quantity", "cvv", "card number", "salary",
+                    "numeric", "\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062a\u0641", "\u0631\u0642\u0645 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644",
+                    "\u0631\u0645\u0632 \u0627\u0644\u062a\u062d\u0642\u0642", "\u0643\u0648\u062f \u0627\u0644\u062a\u062d\u0642\u0642",
+                    "\u0627\u0644\u0633\u0639\u0631", "\u0627\u0644\u0645\u0628\u0644\u063a", "\u0627\u0644\u0643\u0645\u064a\u0629"
                 };
                 for (int i = 0; i < numHints.Length; i++)
                 {
