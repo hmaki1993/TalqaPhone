@@ -403,6 +403,21 @@
       display: flex;
       flex-direction: column;
       gap: 12px;
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+    .sidebar::-webkit-scrollbar { width: 3px; }
+    .sidebar::-webkit-scrollbar-track { background: transparent; }
+    .sidebar::-webkit-scrollbar-thumb {
+      background: transparent;
+      border-radius: 99px;
+      transition: background 0.2s ease;
+    }
+    .sidebar:hover::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    html[data-theme="light"] .sidebar:hover::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.18);
     }
     .brand {
       display: flex;
