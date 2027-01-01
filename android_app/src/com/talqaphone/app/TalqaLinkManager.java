@@ -913,46 +913,114 @@ public class TalqaLinkManager {
                 pcReachable = true;
                 if (switchedToCloud) closeAllTunnels();
                 updateState(STATE_CONNECTED, "Cloud");
+            } else {
+                hbFailStreak++;
+                if (hbFailStreak >= 1) {
+                    pcReachable = false;
+                    updateState(STATE_SEARCHING, pcHost);
+                }
                 return;
             }
-
-            hbFailStreak++;
-            if (hbFailStreak >= 1) {
-                pcReachable = false;
-                updateState(STATE_SEARCHING, pcHost);
-            }
-            return;
         }
 
         long now = System.currentTimeMillis();
-        if (lastUpdateCheckTs != 0L && (now - lastUpdateCheckTs) < 1800000L) return;
+        if (lastUpdateCheckTs != 0L && (now - lastUpdateCheckTs) < 900000L) return;
         lastUpdateCheckTs = now;
 
         HttpURLConnection conn = null;
         try {
             int myVerCode = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
-            URL url = new URL("http://" + pcHost + ":" + pcPort + "/api/qr-info");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(2500);
-            conn.setReadTimeout(2500);
-            if (conn.getResponseCode() == 200) {
-                InputStream is = conn.getInputStream();
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            int bestCode = 0;
+            String bestVer = "";
+            String bestUrl = "";
+
+            if (!usingRemoteCloud && !pcHost.isEmpty()) {
                 try {
-                    byte[] buf = new byte[4096];
-                    int rd;
-                    while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                    URL url = new URL("http://" + pcHost + ":" + pcPort + "/api/qr-info");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(2500);
+                    conn.setReadTimeout(2500);
+                    if (conn.getResponseCode() == 200) {
+                        InputStream is = conn.getInputStream();
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        try {
+                            byte[] buf = new byte[4096];
+                            int rd;
+                            while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                        } finally {
+                            try { is.close(); } catch (Exception ignored) {}
+                        }
+                        JSONObject obj = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                        int pcApkVer = obj.optInt("apkVersion", 0);
+                        String pcAppVer = obj.optString("appVersion", "");
+                        if (pcApkVer > bestCode) {
+                            bestCode = pcApkVer;
+                            bestVer = pcAppVer;
+                            bestUrl = "http://" + pcHost + ":" + pcPort + "/download/TalqaPhone.apk";
+                        }
+                    }
+                } catch (Exception ignored) {
                 } finally {
-                    try { is.close(); } catch (Exception ignored) {}
+                    if (conn != null) { conn.disconnect(); conn = null; }
                 }
-                JSONObject obj = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
-                int pcApkVer = obj.optInt("apkVersion", 0);
-                String pcAppVer = obj.optString("appVersion", "");
-                String apkUrl = "http://" + pcHost + ":" + pcPort + "/download/TalqaPhone.apk";
-                if (pcApkVer > myVerCode && pcApkVer != lastNotifiedApkVer) {
-                    lastNotifiedApkVer = pcApkVer;
-                    if (callbacks != null) callbacks.onUpdateAvailable(pcAppVer, apkUrl);
+            } else if (usingRemoteCloud && remoteUrl.startsWith("https://")) {
+                try {
+                    String edgeIp = prefs.getString("remote_edge_ip", "").trim();
+                    String cleanRem = remoteUrl.endsWith("/") ? remoteUrl.substring(0, remoteUrl.length() - 1) : remoteUrl;
+                    RemoteRendezvous.HttpResp rr = RemoteRendezvous.httpRequestWithDnsFallback(
+                            "GET", cleanRem + "/api/qr-info", edgeIp, token, null, null, 3500, 3500);
+                    if (rr != null && rr.code == 200 && rr.body != null && rr.body.length > 0) {
+                        JSONObject obj = new JSONObject(new String(rr.body, StandardCharsets.UTF_8));
+                        int pcApkVer = obj.optInt("apkVersion", 0);
+                        String pcAppVer = obj.optString("appVersion", "");
+                        String ghApk = obj.optString("apkUrl", "");
+                        if (pcApkVer > bestCode) {
+                            bestCode = pcApkVer;
+                            bestVer = pcAppVer;
+                            bestUrl = ghApk.startsWith("https://github.com/hmaki1993/TalqaPhone/")
+                                    ? ghApk
+                                    : (cleanRem + "/download/TalqaPhone.apk");
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            if (bestCode <= myVerCode) {
+                try {
+                    URL ghUrl = new URL("https://raw.githubusercontent.com/hmaki1993/TalqaPhone/main/version.json?t=" + now);
+                    conn = (HttpURLConnection) ghUrl.openConnection();
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setRequestProperty("User-Agent", "TalqaPhone/2.15");
+                    if (conn.getResponseCode() == 200) {
+                        InputStream is = conn.getInputStream();
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        try {
+                            byte[] buf = new byte[4096];
+                            int rd;
+                            while ((rd = is.read(buf)) > 0) baos.write(buf, 0, rd);
+                        } finally {
+                            try { is.close(); } catch (Exception ignored) {}
+                        }
+                        JSONObject ghObj = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                        int ghCode = ghObj.optInt("versionCode", 0);
+                        String ghVer = ghObj.optString("version", "");
+                        String ghApkUrl = ghObj.optString("downloadUrl", "");
+                        if (ghCode > bestCode && ghApkUrl.startsWith("https://github.com/hmaki1993/TalqaPhone/")) {
+                            bestCode = ghCode;
+                            bestVer = ghVer;
+                            bestUrl = ghApkUrl;
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) { conn.disconnect(); conn = null; }
                 }
+            }
+
+            if (bestCode > myVerCode && bestCode != lastNotifiedApkVer && !bestUrl.isEmpty()) {
+                lastNotifiedApkVer = bestCode;
+                if (callbacks != null) callbacks.onUpdateAvailable(bestVer, bestUrl);
             }
         } catch (Exception ignored) {
         } finally {
