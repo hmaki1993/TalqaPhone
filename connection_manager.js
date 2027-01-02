@@ -239,6 +239,8 @@ function createConnectionManager(opts) {
   let savedWifiIpBeforeUsb = '';
   let lastUsbTetherHit = null;
   let lastUsbTetherProbeAt = 0;
+  let lastUsbCompanionProbeAt = 0;
+  let directLanFailStreak = 0;
 
   let cachedSerial = null;
   let cachedSerialTs = 0;
@@ -1200,8 +1202,8 @@ function createConnectionManager(opts) {
       return Promise.resolve(null);
     }
     const now = Date.now();
-    // Fast passive freshness: if we got a valid response < 2.2s ago, return immediately (0ms!)
-    if (!force && companionAlive && (now - lastCompanionRxAt < 2200)) {
+    // Fast passive freshness: if we got a valid response < 5s ago, return immediately (0ms!)
+    if (!force && companionAlive && (now - lastCompanionRxAt < 5000)) {
       return Promise.resolve(companionState);
     }
     if (!force && !companionAlive && companionCheckedAt > 0 && (now - companionCheckedAt < 1800)) {
@@ -1209,40 +1211,56 @@ function createConnectionManager(opts) {
     }
     if (companionCheckInFlight) return companionCheckInFlight;
     companionCheckInFlight = (async () => {
-      // 1. Highest priority: USB cable fast companion (adb forward 8791 -> 8790, 35-45 MB/s)
-      if (await probeUsbCompanion()) {
-        companionCheckedAt = Date.now();
-        emitStatusIfChanged();
-        return companionState;
+      // 1. Highest priority: USB cable fast companion (skip frequent ADB probing when already healthy on Wi-Fi Direct)
+      const shouldProbeUsb = force || !companionAlive || activeChannel !== 'wifi-direct' || (Date.now() - lastUsbCompanionProbeAt > 12000);
+      if (shouldProbeUsb) {
+        lastUsbCompanionProbeAt = Date.now();
+        if (await probeUsbCompanion()) {
+          directLanFailStreak = 0;
+          companionCheckedAt = Date.now();
+          emitStatusIfChanged();
+          return companionState;
+        }
+        // 1.5. Second highest priority: USB Tethering (RNDIS Ethernet over USB — ZERO Dev Options, 35-40 MB/s!)
+        const usbComp = await probeUsbTetherCompanion();
+        if (usbComp) {
+          directLanFailStreak = 0;
+          companionCheckedAt = Date.now();
+          emitStatusIfChanged();
+          return usbComp;
+        }
       }
 
-      // 1.5. Second highest priority: USB Tethering (RNDIS Ethernet over USB — ZERO Dev Options, 35-40 MB/s!)
-      const usbComp = await probeUsbTetherCompanion();
-      if (usbComp) {
-        companionCheckedAt = Date.now();
-        emitStatusIfChanged();
-        return usbComp;
-      }
-
-      // 2. Direct LAN Wi-Fi Companion (fastest wireless, 1-5ms)
+      // 2. Direct LAN Wi-Fi Companion (fastest wireless, 1-5ms) — generous timeout + retry so busy Wi-Fi never flaps to Cloud/ADB!
       if (companionState.phoneIp && companionState.phoneIp !== 'remote') {
-        const r = await rawHttpReq({
+        const pingLanOnce = (toMs) => rawHttpReq({
           host: companionState.phoneIp,
           port: companionState.phonePort || 8790,
           path: '/ping',
           method: 'GET',
           headers: { 'X-Talqa-Token': companionState.token || '', 'Connection': 'keep-alive' },
-          timeout: 650,
+          timeout: toMs,
           agent: companionAgent
         });
+        let r = await pingLanOnce(1800);
+        if (!r.ok && activeChannel === 'wifi-direct') {
+          r = await pingLanOnce(1500);
+        }
         if (r.ok) {
           lastCompanionRxAt = Date.now();
           lastLatencyMs = r.elapsed;
           companionAlive = true;
           companionFailStreak = 0;
+          directLanFailStreak = 0;
           activeChannel = 'wifi-direct';
           companionCheckedAt = Date.now();
           emitStatusIfChanged();
+          return companionState;
+        }
+        directLanFailStreak++;
+        // Hysteresis: keep wifi-direct sticky on a single transient miss instead of flapping to Cloud/ADB
+        if (companionAlive && activeChannel === 'wifi-direct' && directLanFailStreak < 2) {
+          companionCheckedAt = Date.now();
           return companionState;
         }
       }
@@ -1252,19 +1270,25 @@ function createConnectionManager(opts) {
         const isCloud = hasRemoteCloudTunnel();
         const prev = activeChannel;
         activeChannel = isCloud ? 'remote-cloud' : 'wifi-tunnel';
-        const rt = await companionReqOnce('GET', '/ping', null, {}, isCloud ? 2200 : 900, false);
+        const rt = await companionReqOnce('GET', '/ping', null, {}, isCloud ? 3000 : 1400, false);
         if (rt.ok) {
+          companionFailStreak = 0;
           companionCheckedAt = Date.now();
           emitStatusIfChanged();
           return companionState;
         }
         activeChannel = prev;
-        if (!isCloud || companionFailStreak >= 1) {
+        if (!isCloud || companionFailStreak >= 2) {
           purgeTunnelPool();
         }
       }
 
       companionFailStreak++;
+      // Hysteresis: require 3 consecutive failed health checks before dropping companionAlive (prevents flashing wifi-adb!)
+      if (companionAlive && companionFailStreak < 3) {
+        companionCheckedAt = Date.now();
+        return companionState;
+      }
       companionAlive = false;
       if (activeChannel === 'usb-companion' || activeChannel === 'wifi-direct' || activeChannel === 'wifi-tunnel' || activeChannel === 'remote-cloud' || activeChannel === 'usb-tether') {
         activeChannel = 'none';
