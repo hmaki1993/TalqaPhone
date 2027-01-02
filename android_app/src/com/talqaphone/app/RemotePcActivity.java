@@ -7093,7 +7093,8 @@ public class RemotePcActivity extends Activity {
                 removeCallbacks(longMaxTask);
                 if (confirmCloseIdx >= 0 && confirmCloseIdx < stackWins.size()) {
                     computeCapsuleRect(confirmCloseIdx, totalSlots(), tmpRowRect);
-                    if (lx >= tmpRowRect.left - dp(6) && lx <= tmpRowRect.left + dp(62)
+                    float subIndent = stackWins.get(confirmCloseIdx).isTab() ? dp(18) : 0f;
+                    if (lx >= tmpRowRect.left + subIndent - dp(6) && lx <= tmpRowRect.left + subIndent + dp(48)
                             && ly >= tmpRowRect.top - dp(4) && ly <= tmpRowRect.bottom + dp(4)) {
                         triggerTaptic(HAPTIC_CONFIRM, this);
                         executeSlot(confirmCloseIdx, 3);
@@ -7128,8 +7129,8 @@ public class RemotePcActivity extends Activity {
                         removeCallbacks(longMaxTask);
                     }
                     if (swipeHorizontal) {
-                        float base = (confirmCloseIdx == swipingIdx) ? dp(62) : 0f;
-                        swipeDx = Math.max(-dp(115), Math.min(dp(170), base + dx));
+                        float base = (confirmCloseIdx == swipingIdx) ? dp(46) : 0f;
+                        swipeDx = Math.max(-dp(115), Math.min(dp(150), base + dx));
                         invalidate();
                         return true;
                     }
@@ -7228,25 +7229,36 @@ public class RemotePcActivity extends Activity {
                 if (Math.abs(targetScale - itemScales[idx]) > 0.008f) needMoreFrames = true;
 
                 float curY = baseAnchorY + (tmpRowRect.centerY() - baseAnchorY) * itemP;
-                float rowSwipe = (idx == swipingIdx && swipeHorizontal) ? swipeDx : (idx == confirmCloseIdx ? dp(62) : 0f);
+                float rowSwipe = (idx == swipingIdx && swipeHorizontal) ? swipeDx : (idx == confirmCloseIdx ? dp(46) : 0f);
                 float shiftX = (rowSwipe != 0f) ? rowSwipe : (hov ? (topRightMode ? -dp(6) : dp(6)) : 0f);
                 float curL = tmpRowRect.left + shiftX;
                 float curR = tmpRowRect.right + shiftX;
                 float curH = tmpRowRect.height();
 
+                boolean isCloseAll = (idx == stackWins.size());
+                boolean isSubTab = (!isCloseAll && idx < stackWins.size() && stackWins.get(idx).isTab());
+                float subIndent = isSubTab ? dp(18) : 0f;
+
                 if (idx < stackWins.size() && rowSwipe > dp(8)) {
-                    float trashW = Math.min(dp(56), rowSwipe - dp(4));
-                    if (trashW >= dp(28)) {
-                        glossRect.set(tmpRowRect.left, curY - curH * 0.5f, tmpRowRect.left + trashW, curY + curH * 0.5f);
-                        boolean armed = (idx == confirmCloseIdx && rowSwipe > dp(82));
-                        pillBgPaint.setColor(Color.argb(Math.round((armed ? 248f : 226f) * cItemP), 229, 9, 20));
-                        canvas.drawRoundRect(glossRect, curH * 0.5f, curH * 0.5f, pillBgPaint);
-                        int tSz = dp(armed ? 20 : 17);
-                        Drawable tIco = TalqaTheme.icon(RemotePcActivity.this, "trash", armed ? 20 : 17, Color.WHITE);
+                    float availW = rowSwipe - dp(6);
+                    if (availW >= dp(22)) {
+                        boolean armed = (idx == confirmCloseIdx && rowSwipe > dp(68));
+                        float dia = Math.min(dp(armed ? 36 : 32), Math.min(availW, curH - dp(6)));
+                        float r = dia * 0.5f;
+                        float cx = tmpRowRect.left + subIndent + Math.min(availW * 0.5f, r + dp(4));
+                        float cy = curY;
+                        // Translucent frosted crimson circle fitting tightly around the trash icon
+                        pillBgPaint.setColor(Color.argb(Math.round((armed ? 128f : 62f) * cItemP), 229, 9, 20));
+                        canvas.drawCircle(cx, cy, r, pillBgPaint);
+                        tileStrokePaint.setStrokeWidth(dp(1));
+                        tileStrokePaint.setColor(Color.argb(Math.round((armed ? 220f : 155f) * cItemP), 229, 9, 20));
+                        canvas.drawCircle(cx, cy, r, tileStrokePaint);
+                        int tSz = dp(armed ? 18 : 16);
+                        Drawable tIco = TalqaTheme.icon(RemotePcActivity.this, "trash", armed ? 18 : 16, Color.parseColor(armed ? "#FFFFFF" : "#FCA5A5"));
                         int th = tSz / 2;
                         tIco.setAlpha(Math.round(255f * cItemP));
-                        tIco.setBounds(Math.round(glossRect.centerX()) - th, Math.round(glossRect.centerY()) - th,
-                                Math.round(glossRect.centerX()) + th, Math.round(glossRect.centerY()) + th);
+                        tIco.setBounds(Math.round(cx) - th, Math.round(cy) - th,
+                                Math.round(cx) + th, Math.round(cy) + th);
                         tIco.draw(canvas);
                     }
                 } else if (idx < stackWins.size() && rowSwipe < -dp(8)) {
@@ -7263,12 +7275,9 @@ public class RemotePcActivity extends Activity {
 
                 pillRect.set(curL, curY - curH * 0.5f, curR, curY + curH * 0.5f);
 
-                boolean isCloseAll = (idx == stackWins.size());
-                boolean isSubTab = (!isCloseAll && idx < stackWins.size() && stackWins.get(idx).isTab());
                 if (isSubTab) {
                     // Indent browser sub-tab capsule neatly under its parent browser row
-                    float indent = dp(18);
-                    pillRect.left += indent;
+                    pillRect.left += subIndent;
                     pillRect.top += dp(3);
                     pillRect.bottom -= dp(3);
                 }
