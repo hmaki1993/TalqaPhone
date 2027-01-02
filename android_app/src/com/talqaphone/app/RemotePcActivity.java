@@ -367,11 +367,15 @@ public class RemotePcActivity extends Activity {
         }
     }
 
+    private float emaTrackpadVel = 0f;
+
     private float computeTrackpadGain(float distPx, float dtMs, int padWidthPx) {
         float dens = Math.max(1.0f, getResources().getDisplayMetrics().density);
         float distDp = distPx / dens;
-        float safeDt = Math.max(4f, Math.min(45f, dtMs));
-        float velDpPerSec = (distDp * 1000f) / safeDt;
+        float safeDt = Math.max(7f, Math.min(40f, dtMs));
+        float rawVel = (distDp * 1000f) / safeDt;
+        emaTrackpadVel = (emaTrackpadVel <= 0.1f) ? rawVel : (emaTrackpadVel * 0.65f + rawVel * 0.35f);
+        float velDpPerSec = emaTrackpadVel;
         float pcW = h264VideoW > 0 ? (float) h264VideoW : 1440f;
         float padW = Math.max(dp(120), padWidthPx > 0 ? (float) padWidthPx : (float) getResources().getDisplayMetrics().widthPixels);
         float baseScale = Math.max(2.1f, Math.min(4.2f, (pcW / padW) * 1.05f));
@@ -1882,7 +1886,7 @@ public class RemotePcActivity extends Activity {
 
     private void notifyUserActivity() {
         lastUserActionMs = SystemClock.uptimeMillis();
-        wakeScreenLoopNow();
+        if (!pcWsStreaming) wakeScreenLoopNow();
     }
 
     private void wakeScreenLoopNow() {
@@ -3095,15 +3099,15 @@ public class RemotePcActivity extends Activity {
                             sendInputJson("{\"type\":\"click\",\"btn\":\"down\"}");
                         }
                     }
-                    long now = SystemClock.uptimeMillis();
-                    float dtMs = prevMoveTs > 0L ? (float) (now - prevMoveTs) : 10f;
+                    long now = e.getEventTime();
+                    float dtMs = prevMoveTs > 0L ? (float) (now - prevMoveTs) : 12f;
                     prevMoveTs = now;
                     float gain = computeTrackpadGain((float) Math.hypot(dx, dy), dtMs, padView.getWidth());
                     accDx += dx * gain;
                     accDy += dy * gain;
                     boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                    long moveStepMs = isRem ? 10L : 6L;
-                    if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && now - lastSendTs >= moveStepMs) {
+                    long moveStepMs = isRem ? 8L : 0L;
+                    if ((Math.abs(accDx) >= 1.0f || Math.abs(accDy) >= 1.0f) && (moveStepMs == 0L || now - lastSendTs >= moveStepMs)) {
                         int sx = Math.round(accDx);
                         int sy = Math.round(accDy);
                         accDx -= sx;
@@ -8035,15 +8039,15 @@ public class RemotePcActivity extends Activity {
                         }
                     } else if (effectiveInputMode() == INPUT_TOUCHPAD) {
                         // AnyDesk Precision Touchpad: relative accelerated cursor move everywhere (even zoomed!)
-                        long now = SystemClock.uptimeMillis();
-                        float dtMs = prevTouchMoveTs > 0L ? (float) (now - prevTouchMoveTs) : 10f;
+                        long now = e.getEventTime();
+                        float dtMs = prevTouchMoveTs > 0L ? (float) (now - prevTouchMoveTs) : 12f;
                         prevTouchMoveTs = now;
                         float gain = computeTrackpadGain((float) Math.hypot(dx, dy), dtMs, getWidth());
                         accRelX += dx * gain;
                         accRelY += dy * gain;
                         boolean isRem = pcWsUrl != null && pcWsUrl.startsWith("https://");
-                        long moveStepMs = isRem ? 10L : 6L;
-                        if ((Math.abs(accRelX) >= 1.0f || Math.abs(accRelY) >= 1.0f) && now - lastMoveSendTs >= moveStepMs) {
+                        long moveStepMs = isRem ? 8L : 0L;
+                        if ((Math.abs(accRelX) >= 1.0f || Math.abs(accRelY) >= 1.0f) && (moveStepMs == 0L || now - lastMoveSendTs >= moveStepMs)) {
                             int sx = Math.round(accRelX);
                             int sy = Math.round(accRelY);
                             accRelX -= sx;
