@@ -1145,10 +1145,38 @@ class PcRemoteAgent
         {
             var root = System.Windows.Automation.AutomationElement.FromHandle(hWnd);
             if (root == null) return tabs;
-            var tabCond = new System.Windows.Automation.PropertyCondition(
-                System.Windows.Automation.AutomationElement.ControlTypeProperty,
-                System.Windows.Automation.ControlType.TabItem);
-            var found = root.FindAll(System.Windows.Automation.TreeScope.Descendants, tabCond);
+            // Only inspect native browser tab strip (never webpage DOM elements like YouTube filter chips!)
+            var tabStripCond = new System.Windows.Automation.AndCondition(
+                new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                    System.Windows.Automation.ControlType.Tab),
+                new System.Windows.Automation.OrCondition(
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ClassNameProperty, "TabContainer"),
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ClassNameProperty, "TabStrip"),
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ClassNameProperty, "BrowserTabStrip"),
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ClassNameProperty, "EdgeTabStrip")
+                ));
+            var tabStrip = root.FindFirst(System.Windows.Automation.TreeScope.Descendants, tabStripCond);
+            System.Windows.Automation.AutomationElementCollection found = null;
+            if (tabStrip != null)
+            {
+                var tiCond = new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                    System.Windows.Automation.ControlType.TabItem);
+                found = tabStrip.FindAll(System.Windows.Automation.TreeScope.Children, tiCond);
+            }
+            else
+            {
+                // Fallback for other Chromium builds: only TabItem whose ClassName is native "Tab"
+                var nativeTabCond = new System.Windows.Automation.AndCondition(
+                    new System.Windows.Automation.PropertyCondition(
+                        System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                        System.Windows.Automation.ControlType.TabItem),
+                    new System.Windows.Automation.PropertyCondition(
+                        System.Windows.Automation.AutomationElement.ClassNameProperty,
+                        "Tab"));
+                found = root.FindAll(System.Windows.Automation.TreeScope.Descendants, nativeTabCond);
+            }
             if (found == null) return tabs;
             for (int i = 0; i < found.Count && tabs.Count < maxTabs; i++)
             {
