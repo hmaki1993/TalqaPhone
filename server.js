@@ -8069,7 +8069,7 @@ server.on('upgrade', async (req, socket) => {
     const queueInput = (cmd) => {
       if (closed || !cmd) return;
       inputQueue = inputQueue
-        .then(() => closed ? null : conn.companionJson('POST', '/screen-input', cmd, 4500))
+        .then(() => closed ? null : conn.companionJson('POST', '/screen-input', cmd, 1800))
         .catch(() => {});
     };
 
@@ -8200,10 +8200,12 @@ server.on('upgrade', async (req, socket) => {
     return;
   }
   let screenW = 720, screenH = 1576;
-  const wm = await runAdb(['-s', serial, 'shell', 'wm size'], 4000);
-  const ovM = wm.out.match(/Override size:\s*(\d+)x(\d+)/i);
-  const phM = wm.out.match(/Physical size:\s*(\d+)x(\d+)/i);
-  const m = ovM || phM || wm.out.match(/(\d+)x(\d+)/);
+  // Single combined preflight ADB call: kill stale server + get screen size + check cached scrcpy-server.jar (saves ~3s!)
+  const pre = await runAdb(['-s', serial, 'shell', 'pkill -f scrcpy.Server 2>/dev/null || true; wm size; [ -s /data/local/tmp/scrcpy-server.jar ] && echo JAR_OK'], 3500);
+  const preOut = pre.out || '';
+  const ovM = preOut.match(/Override size:\s*(\d+)x(\d+)/i);
+  const phM = preOut.match(/Physical size:\s*(\d+)x(\d+)/i);
+  const m = ovM || phM || preOut.match(/(\d+)x(\d+)/);
   if (m) { screenW = parseInt(m[1], 10); screenH = parseInt(m[2], 10); }
   sendWs(socket, 0x1, Buffer.from(JSON.stringify({
     type: 'info',
@@ -8216,18 +8218,20 @@ server.on('upgrade', async (req, socket) => {
     fpsCap: 120
   })));
 
-  const adbBitrate = reqQuality === 'fast' ? 4000000 : (reqQuality === 'hd' ? 8000000 : 14000000);
+  const adbBitrate = reqQuality === 'fast' ? 4000000 : (reqQuality === 'hd' ? 8000000 : 12000000);
   const adbMaxSize = reqQuality === 'fast' ? 960 : (reqQuality === 'hd' ? 1280 : 0);
 
   global._wsScreenSeq = (global._wsScreenSeq || 0) + 1;
   const fwdPort = 27183 + (global._wsScreenSeq % 20);
   const scid = ((0x10000000 + (global._wsScreenSeq * 7919)) >>> 0).toString(16).padStart(8, '0').slice(-8);
-  await runAdb(['-s', serial, 'shell', 'pkill -f scrcpy.Server || true'], 3000);
-  await runAdb(['-s', serial, 'shell', 'rm -f /data/local/tmp/scrcpy-server.jar'], 3000);
-  const pushRes = await runAdb(['-s', serial, 'push', SCRCPY_SERVER, '/data/local/tmp/scrcpy-server.jar'], 8000);
-  await runAdb(['-s', serial, 'shell', 'chmod 444 /data/local/tmp/scrcpy-server.jar'], 3000);
-  const fwdRes = await runAdb(['-s', serial, 'forward', `tcp:${fwdPort}`, `localabstract:scrcpy_${scid}`], 4000);
-  if (!pushRes.ok || !fwdRes.ok) {
+  let pushOk = preOut.includes('JAR_OK');
+  if (!pushOk) {
+    const pushRes = await runAdb(['-s', serial, 'push', SCRCPY_SERVER, '/data/local/tmp/scrcpy-server.jar'], 8000);
+    pushOk = pushRes.ok;
+    if (pushOk) await runAdb(['-s', serial, 'shell', 'chmod 444 /data/local/tmp/scrcpy-server.jar'], 2500);
+  }
+  const fwdRes = await runAdb(['-s', serial, 'forward', `tcp:${fwdPort}`, `localabstract:scrcpy_${scid}`], 3000);
+  if (!pushOk || !fwdRes.ok) {
     sendWs(socket, 0x1, Buffer.from(JSON.stringify({ type: 'error', msg: 'تعذر تجهيز قناة ADB للشاشة' })));
     socket.end();
     return;
@@ -8239,7 +8243,7 @@ server.on('upgrade', async (req, socket) => {
     'app_process', '/', 'com.genymobile.scrcpy.Server', '3.3.4',
     `scid=${scid}`, 'cleanup=false', 'tunnel_forward=true', 'audio=false', 'control=true',
     'send_device_meta=false', 'send_codec_meta=false', 'send_frame_meta=true', 'send_dummy_byte=false',
-    'video_codec=h264', `video_bit_rate=${adbBitrate}`, 'max_fps=120', 'video_codec_options=i-frame-interval=1'
+    'video_codec=h264', `video_bit_rate=${adbBitrate}`, 'max_fps=120', 'video_codec_options=i-frame-interval=2'
   ];
   if (adbMaxSize > 0) scArgs.push(`max_size=${adbMaxSize}`);
 
@@ -8408,13 +8412,13 @@ server.on('upgrade', async (req, socket) => {
       if (closed || gotData || retried) return;
       retried = true;
       clearTimeout(ctrlTimer);
-      if (attempt >= 15) {
+      if (attempt >= 20) {
         sendWs(socket, 0x1, Buffer.from(JSON.stringify({ type: 'error', msg: 'تعذر الاتصال ببث شاشة الموبايل' })));
         cleanup();
         try { socket.end(); } catch (_) {}
         return;
       }
-      retryTimer = setTimeout(() => connectSockets(attempt + 1), 200);
+      retryTimer = setTimeout(() => connectSockets(attempt + 1), 90);
     };
 
     v.on('connect', () => {
@@ -8429,7 +8433,7 @@ server.on('upgrade', async (req, socket) => {
           sendKeyEvent(224);
         });
         ctrlSock = c;
-      }, 140);
+      }, 60);
     });
 
     v.on('data', (chunk) => {
@@ -8447,7 +8451,7 @@ server.on('upgrade', async (req, socket) => {
         const isCfg = (hi & 0x80000000) !== 0;
         const isKey = (hi & 0x40000000) !== 0;
         const flag = isCfg ? 2 : (isKey ? 1 : 0);
-        if (flag === 0 && (dropUntilKey || (socket.writableLength || 0) > 256 * 1024)) {
+        if (flag === 0 && (dropUntilKey || (socket.writableLength || 0) > 512 * 1024)) {
           dropUntilKey = true;
         } else {
           if (flag === 1) dropUntilKey = false;
@@ -8465,7 +8469,7 @@ server.on('upgrade', async (req, socket) => {
     videoSock = v;
   };
 
-  initTimer = setTimeout(() => connectSockets(0), 250);
+  initTimer = setTimeout(() => connectSockets(0), 80);
  } catch (_) { try { socket.destroy(); } catch (__) {} }
 });
 

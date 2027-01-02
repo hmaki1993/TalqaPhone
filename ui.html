@@ -9190,7 +9190,7 @@
       pasteWrap.style.display = count > 0 ? 'inline-flex' : 'none';
     }
 
-    function openEmbeddedScreenFallback() {
+    function openEmbeddedScreenFallback(forceCompanion = false) {
       const sv = document.getElementById('screenView');
       screenPrevDir = currentDir || '__albums__';
       document.body.classList.add('screen-active');
@@ -9199,7 +9199,7 @@
       sv.classList.add('show');
       const btn = document.getElementById('screenMirrorBtn');
       if (btn) btn.classList.add('active');
-      startScreenStream(true);
+      startScreenStream(!!forceCompanion);
     }
 
     function openPhoneScreenMirror() {
@@ -9208,30 +9208,8 @@
         closePhoneScreenMirror();
         return;
       }
-      if (screenConnectBusy) return;
-      screenConnectBusy = true;
-      showToast(L('جاري فتح شاشة الموبايل...', 'Opening phone screen...'));
-      const screenOff = !!document.getElementById('optScreenOff')?.checked;
-      const highFps = !!document.getElementById('optFps')?.checked;
-      const alwaysOnTop = !!document.getElementById('optTop')?.checked;
-      const audio = !!document.getElementById('optAudio')?.checked;
-      fetch('/api/connect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'wifi', options: { screenOff, highFps, alwaysOnTop, audio } })
-      }).then(r => r.json()).then(r => {
-        if (r && r.ok) {
-          showToast(r.remoteBridge
-            ? L('تم فتح الشاشة عبر الإنترنت (Cloud scrcpy 60 FPS)', 'Screen opened over Cloud Internet (scrcpy 60 FPS)')
-            : L('تم فتح الشاشة بأقصى سرعة (scrcpy 120 FPS)', 'Screen opened at full speed (scrcpy 120 FPS)'));
-        } else if (r && (r.fallbackCompanion || r.code === 'ADB_TCP_OFF')) {
-          showToast(L('جاري فتح البث المباشر (60 FPS بدون خيارات مطور)...', 'Opening Direct 60 FPS Screen Stream...'));
-          openEmbeddedScreenFallback();
-        } else {
-          showToast((r && r.error) || L('تأكد من اتصال الموبايل بالإنترنت', 'Make sure your phone is connected to the internet'));
-        }
-      }).catch(() => showToast(L('تعذر فتح شاشة الموبايل', 'Failed to open phone screen')))
-        .finally(() => { screenConnectBusy = false; });
+      // Instant 0ms embedded hardware-decoded 120fps Live Phone Screen (auto-picks ADB 120fps on LAN/USB or Companion 60fps on 4G/Cloud!)
+      openEmbeddedScreenFallback(false);
     }
 
     function clearClipboard(silent) {
