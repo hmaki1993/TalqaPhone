@@ -8225,8 +8225,21 @@ server.on('upgrade', async (req, socket) => {
     fpsCap: 120
   })));
 
-  const adbBitrate = reqQuality === 'fast' ? 4000000 : (reqQuality === 'hd' ? 8000000 : 12000000);
-  const adbMaxSize = reqQuality === 'fast' ? 960 : (reqQuality === 'hd' ? 1280 : 0);
+  const isWifiAdb = serial.includes(':') || serial.includes('_adb-tls');
+  const adbMaxFps = isWifiAdb ? 60 : 120;
+  let adbBitrate, adbMaxSize;
+  if (isWifiAdb) {
+    // Wi-Fi TLS ADB: match PC display size (1080px max side = 6x fewer pixels than 2436p -> locked 60fps, zero TLS choke!)
+    if (reqQuality === 'fast') { adbMaxSize = 800; adbBitrate = 2000000; }
+    else if (reqQuality === 'hd') { adbMaxSize = 1024; adbBitrate = 3500000; }
+    else if (reqQuality === 'ultra') { adbMaxSize = 1280; adbBitrate = 6000000; }
+    else { adbMaxSize = 1080; adbBitrate = 4200000; }
+  } else {
+    if (reqQuality === 'fast') { adbMaxSize = 960; adbBitrate = 4000000; }
+    else if (reqQuality === 'hd') { adbMaxSize = 1280; adbBitrate = 8000000; }
+    else if (reqQuality === 'ultra') { adbMaxSize = 1600; adbBitrate = 12000000; }
+    else { adbMaxSize = 1280; adbBitrate = 8500000; }
+  }
 
   global._wsScreenSeq = (global._wsScreenSeq || 0) + 1;
   const fwdPort = 27183 + (global._wsScreenSeq % 20);
@@ -8250,7 +8263,7 @@ server.on('upgrade', async (req, socket) => {
     'app_process', '/', 'com.genymobile.scrcpy.Server', '3.3.4',
     `scid=${scid}`, 'cleanup=false', 'tunnel_forward=true', 'audio=false', 'control=true',
     'send_device_meta=false', 'send_codec_meta=false', 'send_frame_meta=true', 'send_dummy_byte=false',
-    'video_codec=h264', `video_bit_rate=${adbBitrate}`, 'max_fps=120', 'video_codec_options=i-frame-interval=2'
+    'video_codec=h264', `video_bit_rate=${adbBitrate}`, `max_fps=${adbMaxFps}`, 'video_codec_options=i-frame-interval=1'
   ];
   if (adbMaxSize > 0) scArgs.push(`max_size=${adbMaxSize}`);
 

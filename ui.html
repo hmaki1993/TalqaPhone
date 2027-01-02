@@ -5531,8 +5531,8 @@
       transition: background 0.2s, box-shadow 0.2s;
     }
     .screen-live-dot.live {
-      background: #22c55e;
-      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
+      background: #E50914;
+      box-shadow: 0 0 0 3px rgba(229, 9, 20, 0.25);
     }
     .screen-fps-tag {
       color: var(--muted);
@@ -8888,8 +8888,7 @@
               if (screenEngine === 'adb') sendCtrl({ type: 'resize', w: phoneW, h: phoneH });
             }
           }
-          phoneCtx.imageSmoothingEnabled = true;
-          phoneCtx.imageSmoothingQuality = 'high';
+          phoneCtx.imageSmoothingEnabled = false;
           phoneCtx.drawImage(frame, 0, 0);
           frame.close();
           screenFramesCount++;
@@ -9011,8 +9010,8 @@
         }
         if (!decoderConfigured || !videoDecoder || videoDecoder.state !== 'configured') return;
 
-        // Zero-lag congestion guard: if decoder backs up, drop deltas until next keyframe
-        if (flag === 0 && (waitingForKeyAfterDrop || videoDecoder.decodeQueueSize > 3)) {
+        // Zero-lag congestion guard: only drop if decoder truly backs up (>14 frames), never on tiny bursts!
+        if (flag === 0 && (waitingForKeyAfterDrop || videoDecoder.decodeQueueSize > 14)) {
           waitingForKeyAfterDrop = true;
           return;
         }
