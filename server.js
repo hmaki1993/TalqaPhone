@@ -7540,8 +7540,10 @@ server.on('upgrade', async (req, socket) => {
 
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
-      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, isLowBw ? 4200 : 6000) : maxKbps;
-      const effCq = cq;
+      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup)
+        ? (isLowBw ? Math.min(maxKbps, 4200) : Math.max(Math.min(maxKbps, 9500), 8000))
+        : maxKbps;
+      const effCq = (!canNvenc && !isEco) ? Math.max(14, cq - (isLowBw ? 2 : 4)) : cq;
       // CRITICAL: ddagrab dup_frames=0 skips pointer-only updates (dropping mouse cursor to ~1.6 FPS!).
       // Only allow VFR dup_frames=0 when drawMouse === 0 (e.g. TalqaViewer with local cursor).
       // Whenever drawMouse === 1 (mobile Live Screen), force dup_frames=1 + CFR (-r fps) for locked 60fps cursor!
@@ -7583,8 +7585,8 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : ['-fps_mode', 'passthrough']),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:aq-mode=1:deblock=-1,-1',
+          '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7598,8 +7600,8 @@ server.on('upgrade', async (req, socket) => {
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
-          '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:aq-mode=1:deblock=-1,-1',
+          '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
