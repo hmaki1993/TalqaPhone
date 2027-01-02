@@ -1753,14 +1753,15 @@ function createConnectionManager(opts) {
       const ts = popTunnelSocket(true);
       if (ts) {
         channelUsed = (activeChannel === 'remote-cloud' || !hasDirectIp) ? 'remote-cloud' : 'wifi-tunnel';
+        const oneShotAgent = new http.Agent({ keepAlive: false });
+        oneShotAgent.createConnection = () => ts;
         reqOpts = {
           host: '127.0.0.1',
           port: companionState.phonePort || 8790,
           path: urlPath,
           method: 'GET',
           headers: hdrs,
-          agent: false,
-          createConnection: () => ts
+          agent: oneShotAgent
         };
       } else if (hasDirectIp) {
         channelUsed = activeChannel === 'usb-tether' ? 'usb-tether' : 'wifi-direct';
