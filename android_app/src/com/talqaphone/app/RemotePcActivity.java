@@ -5007,9 +5007,10 @@ public class RemotePcActivity extends Activity {
         private final float[] innerRelDeg = new float[]{ 15f, 45f, 75f, 105f, 135f, 165f };
         private final float[] itemScales = new float[]{ 1f, 1f, 1f, 1f, 1f, 1f };
         private final int[] innerOrder = new int[]{ 0, 1, 2, 3, 4, 5 };
-        private final float[] outerRelDeg = new float[]{ 9f, 29.25f, 49.5f, 69.75f, 90f, 110.25f, 130.5f, 150.75f, 171f };
-        private final float[] outerScales = new float[]{ 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
-        private final int[] outerOrder = new int[]{ 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+        private final float[] outerRelDeg = new float[]{ 12.86f, 38.57f, 64.29f, 90f, 115.71f, 141.43f, 167.14f };
+        private final float[] outerScales = new float[]{ 1f, 1f, 1f, 1f, 1f, 1f, 1f };
+        private final int[] outerOrder = new int[]{ 7, 8, 9, 10, 11, 12, 14 };
+        private final int[] defaultOuterIds = new int[]{ 7, 8, 9, 10, 11, 12, 14 };
         private final RectF reorderPillRect = new RectF();
         private final RectF resetPillRect = new RectF();
         private final float[] clipRelDeg = new float[]{ 62f, 90f, 118f };
@@ -5080,29 +5081,24 @@ public class RemotePcActivity extends Activity {
                 String rawAll = sp.getString("radial_all_order", "");
                 if (!rawAll.isEmpty()) {
                     String[] ps = rawAll.split(",");
-                    if (ps.length == 15) {
-                        boolean[] seen = new boolean[15];
-                        int[] tmp = new int[15];
-                        boolean ok = true;
-                        for (int i = 0; i < 15; i++) {
-                            int v = Integer.parseInt(ps[i].trim());
-                            if (v < 0 || v >= 15 || seen[v]) { ok = false; break; }
+                    java.util.ArrayList<Integer> valid = new java.util.ArrayList<Integer>();
+                    boolean[] seen = new boolean[15];
+                    for (int i = 0; i < ps.length; i++) {
+                        int v = Integer.parseInt(ps[i].trim());
+                        if (v == 6 || v == 13) continue; // Alt+Tab & Alt+F4 removed from radial arc
+                        if (v >= 0 && v < 15 && !seen[v]) {
                             seen[v] = true;
-                            tmp[i] = v;
-                        }
-                        if (ok) {
-                            System.arraycopy(tmp, 0, innerOrder, 0, 6);
-                            System.arraycopy(tmp, 6, outerOrder, 0, 9);
-                            return;
+                            valid.add(v);
                         }
                     }
+                    if (valid.size() == 13) {
+                        for (int i = 0; i < 6; i++) innerOrder[i] = valid.get(i);
+                        for (int i = 0; i < 7; i++) outerOrder[i] = valid.get(6 + i);
+                        return;
+                    }
                 }
-                int[] legIn = new int[]{ 0, 1, 2, 3, 4, 5 };
-                int[] legOut = new int[]{ 0, 1, 2, 3, 4, 5, 6, 7, 8 };
-                parseOrderPref(sp.getString("radial_inner_order", ""), legIn);
-                parseOrderPref(sp.getString("radial_outer_order", ""), legOut);
-                for (int i = 0; i < 6; i++) innerOrder[i] = legIn[i];
-                for (int i = 0; i < 9; i++) outerOrder[i] = 6 + legOut[i];
+                for (int i = 0; i < innerOrder.length; i++) innerOrder[i] = i;
+                System.arraycopy(defaultOuterIds, 0, outerOrder, 0, defaultOuterIds.length);
             } catch (Exception ignored) {}
         }
 
@@ -5124,7 +5120,7 @@ public class RemotePcActivity extends Activity {
 
         private void resetOrderPrefs() {
             for (int i = 0; i < innerOrder.length; i++) innerOrder[i] = i;
-            for (int i = 0; i < outerOrder.length; i++) outerOrder[i] = 6 + i;
+            System.arraycopy(defaultOuterIds, 0, outerOrder, 0, defaultOuterIds.length);
             saveOrderPrefs();
             invalidate();
         }
@@ -5147,7 +5143,7 @@ public class RemotePcActivity extends Activity {
         private int slotActionId(int ring, int slot) {
             if (ring == 1 && slot >= 0 && slot < innerOrder.length) return innerOrder[slot];
             if (ring == 2 && slot >= 0 && slot < outerOrder.length) return outerOrder[slot];
-            return ring == 1 ? slot : (6 + slot);
+            return ring == 1 ? slot : defaultOuterIds[Math.max(0, Math.min(defaultOuterIds.length - 1, slot))];
         }
 
         private void setSlotActionId(int ring, int slot, int aid) {
