@@ -1833,47 +1833,47 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
             if (kbScrollAlpha > 0.02f) {
                 float a = kbScrollAlpha;
-                // Subtle dim veil over keys while scrolling
-                popupPaint.setColor(Color.argb(Math.round(92f * a), 8, 9, 14));
+                // Ultra-subtle veil so scroll blends seamlessly into the keyboard surface
+                popupPaint.setColor(Color.argb(Math.round(42f * a), 6, 7, 12));
                 c.drawRoundRect(0f, 0f, getWidth(), getHeight(), 12f * d, 12f * d, popupPaint);
 
-                float barW = 28f * d;
-                float barH = Math.min(getHeight() - 16f * d, Math.max(96f * d, getHeight() * 0.80f));
-                float barCx = clampFloat(kbScrollX, barW * 0.5f + 8f * d, getWidth() - barW * 0.5f - 8f * d);
+                float barW = 20f * d;
+                float barH = Math.min(getHeight() - 22f * d, Math.max(88f * d, getHeight() * 0.76f));
+                float barCx = clampFloat(kbScrollX, barW * 0.5f + 10f * d, getWidth() - barW * 0.5f - 10f * d);
                 float barTop = (getHeight() - barH) * 0.5f;
                 float barBot = barTop + barH;
                 tmpRect.set(barCx - barW * 0.5f, barTop, barCx + barW * 0.5f, barBot);
 
-                // Frosted dark glass capsule
-                popupPaint.setColor(Color.argb(Math.round(236f * a), 16, 18, 26));
+                // Borderless translucent recessed groove melted into keyboard (ZERO stroke/frame!)
+                popupPaint.setColor(theme.light
+                        ? Color.argb(Math.round(52f * a), 15, 23, 42)
+                        : Color.argb(Math.round(118f * a), 12, 14, 22));
                 c.drawRoundRect(tmpRect, barW * 0.5f, barW * 0.5f, popupPaint);
 
-                // Hairline crimson border
-                iconStrokePaint.setColor(Color.argb(Math.round(165f * a), 229, 9, 20));
-                iconStrokePaint.setStrokeWidth(1.2f * d);
-                c.drawRoundRect(tmpRect, barW * 0.5f, barW * 0.5f, iconStrokePaint);
-
-                // Moving precision wheel grip ticks inside capsule
-                c.save();
-                c.clipRect(tmpRect.left + 3f * d, barTop + 10f * d, tmpRect.right - 3f * d, barBot - 10f * d);
-                float tickGap = 11f * d;
+                // Soft feathered scroll-wheel ridges fading naturally toward top & bottom edges
+                float tickGap = 10f * d;
                 float startY = barTop + ((kbScrollWheelOffset % tickGap) + tickGap) % tickGap;
-                iconStrokePaint.setStrokeWidth(1.5f * d);
+                float barMidY = (barTop + barBot) * 0.5f;
+                float halfBarH = Math.max(1f, barH * 0.5f);
+                iconStrokePaint.setStrokeWidth(1.3f * d);
                 for (float ty = startY; ty <= barBot; ty += tickGap) {
-                    float distF = Math.abs(ty - kbScrollY) / (barH * 0.45f);
-                    float intensity = Math.max(0.18f, 1f - distF);
-                    iconStrokePaint.setColor(Color.argb(Math.round(140f * intensity * a), 229, 231, 235));
-                    float halfTw = (4.5f + 2.5f * intensity) * d;
+                    float edgeFade = Math.max(0f, 1f - Math.abs(ty - barMidY) / halfBarH);
+                    if (edgeFade <= 0.08f) continue;
+                    float nearFinger = Math.max(0.22f, 1f - Math.abs(ty - kbScrollY) / (barH * 0.42f));
+                    float intensity = edgeFade * nearFinger;
+                    iconStrokePaint.setColor(theme.light
+                            ? Color.argb(Math.round(110f * intensity * a), 30, 41, 59)
+                            : Color.argb(Math.round(135f * intensity * a), 229, 231, 235));
+                    float halfTw = (3.0f + 2.6f * nearFinger) * d;
                     c.drawLine(barCx - halfTw, ty, barCx + halfTw, ty, iconStrokePaint);
                 }
-                c.restore();
 
-                // Active crimson thumb tracking finger Y
-                float thumbH = 26f * d;
+                // Slim borderless crimson thumb gliding under finger
+                float thumbH = 22f * d;
                 float thumbCy = clampFloat(kbScrollY, barTop + thumbH * 0.5f + 4f * d, barBot - thumbH * 0.5f - 4f * d);
-                tmpRect.set(barCx - 3f * d, thumbCy - thumbH * 0.5f, barCx + 3f * d, thumbCy + thumbH * 0.5f);
-                keyPaint.setColor(Color.argb(Math.round(235f * a), 229, 9, 20));
-                c.drawRoundRect(tmpRect, 3f * d, 3f * d, keyPaint);
+                tmpRect.set(barCx - 2.2f * d, thumbCy - thumbH * 0.5f, barCx + 2.2f * d, thumbCy + thumbH * 0.5f);
+                keyPaint.setColor(Color.argb(Math.round(215f * a), 229, 9, 20));
+                c.drawRoundRect(tmpRect, 2.2f * d, 2.2f * d, keyPaint);
             }
         }
 
