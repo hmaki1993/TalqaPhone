@@ -2084,9 +2084,12 @@ public class RemotePcActivity extends Activity {
                     downRawX = ev.getRawX();
                     switchedAny = false;
                     java.util.List<TalqaHubData.PcWindow> src = cachedOpenWindows;
-                    snapWins = (src != null && !src.isEmpty())
-                            ? new java.util.ArrayList<TalqaHubData.PcWindow>(src)
-                            : new java.util.ArrayList<TalqaHubData.PcWindow>();
+                    snapWins = new java.util.ArrayList<TalqaHubData.PcWindow>();
+                    if (src != null) {
+                        for (TalqaHubData.PcWindow pw : src) {
+                            if (pw != null && !pw.isTab()) snapWins.add(pw);
+                        }
+                    }
                     curIdx = 0;
                     for (int i = 0; i < snapWins.size(); i++) {
                         if (snapWins.get(i).active) { curIdx = i; break; }
@@ -6707,7 +6710,7 @@ public class RemotePcActivity extends Activity {
         private final Rect iconDstRect = new Rect();
 
         private final java.util.List<TalqaHubData.PcWindow> stackWins = new java.util.ArrayList<TalqaHubData.PcWindow>();
-        private float[] itemScales = new float[10];
+        private float[] itemScales = new float[24];
         private boolean open = false;
         private boolean lockedOpen = false;
         private boolean topRightMode = false;
@@ -6752,6 +6755,46 @@ public class RemotePcActivity extends Activity {
 
         boolean isOpen() { return open; }
 
+        private void populateStackWins(java.util.List<TalqaHubData.PcWindow> src) {
+            stackWins.clear();
+            if (src == null || src.isEmpty()) return;
+            // Group each parent window with its browser sub-tabs (if any)
+            java.util.List<java.util.List<TalqaHubData.PcWindow>> groups = new java.util.ArrayList<java.util.List<TalqaHubData.PcWindow>>();
+            java.util.List<TalqaHubData.PcWindow> curGrp = null;
+            for (TalqaHubData.PcWindow pw : src) {
+                if (pw == null) continue;
+                if (!pw.isTab() || curGrp == null) {
+                    curGrp = new java.util.ArrayList<TalqaHubData.PcWindow>();
+                    groups.add(curGrp);
+                }
+                curGrp.add(pw);
+            }
+            int limit = topRightMode ? 12 : 11;
+            for (java.util.List<TalqaHubData.PcWindow> grp : groups) {
+                if (stackWins.size() >= limit) break;
+                if (topRightMode) {
+                    // Landscape (top-down): parent on top, tabs directly underneath it
+                    for (TalqaHubData.PcWindow item : grp) {
+                        if (stackWins.size() >= limit) break;
+                        stackWins.add(item);
+                    }
+                } else {
+                    // Portrait (bottom-up: idx 0 is lowest, idx++ goes upward):
+                    // add tabs in reverse first, then parent above them so tabs appear visually UNDER Chrome!
+                    int rem = limit - stackWins.size();
+                    if (grp.size() == 1 || rem <= 1) {
+                        stackWins.add(grp.get(0));
+                    } else {
+                        int maxTabs = Math.min(grp.size() - 1, rem - 1);
+                        for (int ti = maxTabs; ti >= 1; ti--) {
+                            stackWins.add(grp.get(ti));
+                        }
+                        stackWins.add(grp.get(0));
+                    }
+                }
+            }
+        }
+
         void openAtPill(View pillView) {
             int[] pLoc = new int[2];
             int[] ovLoc = new int[2];
@@ -6769,12 +6812,7 @@ public class RemotePcActivity extends Activity {
             anchorRightX = (pLoc[0] - ovLoc[0]) + pillView.getWidth() - dp(4);
             anchorTopY = (pLoc[1] - ovLoc[1]) + pillView.getHeight() + dp(8);
 
-            stackWins.clear();
-            java.util.List<TalqaHubData.PcWindow> snap = cachedOpenWindows;
-            if (snap != null) {
-                int count = Math.min(snap.size(), 8);
-                for (int i = 0; i < count; i++) stackWins.add(snap.get(i));
-            }
+            populateStackWins(cachedOpenWindows);
             for (int i = 0; i < itemScales.length; i++) {
                 itemScales[i] = 1f;
             }
@@ -6809,15 +6847,14 @@ public class RemotePcActivity extends Activity {
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
                             if (!open) return;
-                            stackWins.clear();
-                            int count = Math.min(fresh.size(), 8);
-                            for (int i = 0; i < count; i++) stackWins.add(fresh.get(i));
+                            populateStackWins(fresh);
                             invalidate();
                         }
                     });
-                    int count = Math.min(fresh.size(), 8);
+                    int count = Math.min(fresh.size(), 14);
                     for (int i = 0; i < count; i++) {
                         final TalqaHubData.PcWindow pw = fresh.get(i);
+                        if (pw.isTab()) continue;
                         final String ck = (pw.proc != null ? pw.proc : "") + "#" + pw.pid;
                         if (!winIconCache.containsKey(ck)) {
                             final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, pw.pid, pw.proc);
@@ -6929,7 +6966,9 @@ public class RemotePcActivity extends Activity {
                 infoExec.execute(new Runnable() {
                     @Override public void run() {
                         for (TalqaHubData.PcWindow w : toClose) {
-                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "close");
+                            if (!w.isTab()) {
+                                TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "close", -1);
+                            }
                         }
                         notifyUserActivity();
                         lastFrameHash = "";
@@ -6945,7 +6984,7 @@ public class RemotePcActivity extends Activity {
                     close(true);
                     infoExec.execute(new Runnable() {
                         @Override public void run() {
-                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "focus");
+                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "focus", w.tabIdx);
                             notifyUserActivity();
                             lastFrameHash = "";
                             wakeScreenLoopNow();
@@ -6970,7 +7009,7 @@ public class RemotePcActivity extends Activity {
                     }
                     infoExec.execute(new Runnable() {
                         @Override public void run() {
-                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, action);
+                            TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, action, w.tabIdx);
                             notifyUserActivity();
                             lastFrameHash = "";
                             wakeScreenLoopNow();
@@ -7224,22 +7263,34 @@ public class RemotePcActivity extends Activity {
 
                 pillRect.set(curL, curY - curH * 0.5f, curR, curY + curH * 0.5f);
 
+                boolean isCloseAll = (idx == stackWins.size());
+                boolean isSubTab = (!isCloseAll && idx < stackWins.size() && stackWins.get(idx).isTab());
+                if (isSubTab) {
+                    // Indent browser sub-tab capsule neatly under its parent browser row
+                    float indent = dp(18);
+                    pillRect.left += indent;
+                    pillRect.top += dp(3);
+                    pillRect.bottom -= dp(3);
+                }
+
                 canvas.save();
                 canvas.scale(itemScales[idx] * (0.86f + 0.14f * cItemP), itemScales[idx] * (0.86f + 0.14f * cItemP),
                         topRightMode ? pillRect.right : pillRect.left, pillRect.centerY());
 
                 // Soft capsule drop shadow (completely borderless capsule)
+                float pillRad = pillRect.height() * 0.5f;
                 shadowRect.set(pillRect.left, pillRect.top + dp(2), pillRect.right, pillRect.bottom + dp(5));
                 shadowPaint.setColor(Color.argb(Math.round(96f * cItemP), 0, 0, 0));
-                canvas.drawRoundRect(shadowRect, curH * 0.5f, curH * 0.5f, shadowPaint);
+                canvas.drawRoundRect(shadowRect, pillRad, pillRad, shadowPaint);
 
-                int capAlpha = Math.round((hov ? 246f : 234f) * cItemP);
-                tileBgPaint.setColor(Color.argb(capAlpha, 18, 20, 29));
-                canvas.drawRoundRect(pillRect, curH * 0.5f, curH * 0.5f, tileBgPaint);
+                int capAlpha = Math.round((hov ? 246f : (isSubTab ? 220f : 234f)) * cItemP);
+                tileBgPaint.setColor(isSubTab
+                        ? Color.argb(capAlpha, 14, 16, 24)
+                        : Color.argb(capAlpha, 18, 20, 29));
+                canvas.drawRoundRect(pillRect, pillRad, pillRad, tileBgPaint);
 
-                boolean isCloseAll = (idx == stackWins.size());
-                float icoBoxSz = dp(28);
-                float icx = pillRect.left + dp(22);
+                float icoBoxSz = dp(isSubTab ? 22 : 28);
+                float icx = pillRect.left + dp(isSubTab ? 18 : 22);
                 float icy = pillRect.centerY();
                 glossRect.set(icx - icoBoxSz * 0.5f, icy - icoBoxSz * 0.5f, icx + icoBoxSz * 0.5f, icy + icoBoxSz * 0.5f);
 
@@ -7254,6 +7305,14 @@ public class RemotePcActivity extends Activity {
                     ico.setAlpha(Math.round(255f * cItemP));
                     ico.setBounds(Math.round(icx) - half, Math.round(icy) - half, Math.round(icx) + half, Math.round(icy) + half);
                     ico.draw(canvas);
+                } else if (isSubTab) {
+                    TalqaHubData.PcWindow w = stackWins.get(idx);
+                    lbl = (w.title != null && !w.title.isEmpty()) ? w.title : "Tab";
+                    // Sleek crimson dot for active tab, subtle slate dot for background tab
+                    activeDotPaint.setColor(w.active ? Color.parseColor("#E50914") : Color.parseColor("#6B7280"));
+                    activeDotPaint.setAlpha(Math.round(255f * cItemP));
+                    canvas.drawCircle(icx, icy, dp(w.active ? 4 : 3), activeDotPaint);
+                    activeDotPaint.setColor(Color.parseColor("#E50914"));
                 } else {
                     TalqaHubData.PcWindow w = stackWins.get(idx);
                     lbl = cleanWinAppName(w);
@@ -7305,10 +7364,10 @@ public class RemotePcActivity extends Activity {
                     }
                 }
 
-                labelPaint.setColor(hov ? Color.WHITE : Color.parseColor("#E5E7EB"));
+                labelPaint.setColor(hov ? Color.WHITE : (isSubTab ? Color.parseColor("#CBD5E1") : Color.parseColor("#E5E7EB")));
                 labelPaint.setAlpha(Math.round(255f * cItemP));
-                float textX = pillRect.left + dp(43);
-                float maxTextW = pillRect.width() - dp(58);
+                float textX = pillRect.left + dp(isSubTab ? 32 : 43);
+                float maxTextW = pillRect.width() - dp(isSubTab ? 44 : 58);
                 String drawnLbl = android.text.TextUtils.ellipsize(lbl, new android.text.TextPaint(labelPaint), maxTextW, android.text.TextUtils.TruncateAt.END).toString();
                 float ty = icy - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(drawnLbl, textX, ty, labelPaint);

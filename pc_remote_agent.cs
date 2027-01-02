@@ -675,7 +675,9 @@ class PcRemoteAgent
         {
             long hwndVal = 0;
             if (!long.TryParse(parts[1], out hwndVal) || hwndVal == 0) return "ERR|BadHwnd";
-            return HandleWindowAction(new IntPtr(hwndVal), parts[2]);
+            int tabIdx = -1;
+            if (parts.Length >= 4) int.TryParse(parts[3], out tabIdx);
+            return HandleWindowAction(new IntPtr(hwndVal), parts[2], tabIdx);
         }
         if (op == "PC_THUMB" && parts.Length >= 3)
         {
@@ -1129,11 +1131,45 @@ class PcRemoteAgent
         return "ERR|UnknownAction";
     }
 
+    static bool IsBrowserProc(string proc)
+    {
+        if (string.IsNullOrEmpty(proc)) return false;
+        string p = proc.ToLowerInvariant();
+        return p == "chrome" || p == "msedge" || p == "brave" || p == "opera" || p == "vivaldi";
+    }
+
+    static System.Collections.Generic.List<System.Windows.Automation.AutomationElement> GetBrowserTabElements(IntPtr hWnd, int maxTabs)
+    {
+        var tabs = new System.Collections.Generic.List<System.Windows.Automation.AutomationElement>();
+        try
+        {
+            var root = System.Windows.Automation.AutomationElement.FromHandle(hWnd);
+            if (root == null) return tabs;
+            var tabCond = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.TabItem);
+            var found = root.FindAll(System.Windows.Automation.TreeScope.Descendants, tabCond);
+            if (found == null) return tabs;
+            for (int i = 0; i < found.Count && tabs.Count < maxTabs; i++)
+            {
+                var el = found[i];
+                if (el == null) continue;
+                string nm = "";
+                try { nm = (el.Current.Name ?? "").Trim(); } catch { }
+                if (string.IsNullOrEmpty(nm)) continue;
+                tabs.Add(el);
+            }
+        }
+        catch { }
+        return tabs;
+    }
+
     static string ListOpenWindows()
     {
         IntPtr fg = GetForegroundWindow();
-        var items = new System.Collections.Generic.List<string>();
-        string activeItem = null;
+        var topGroups = new System.Collections.Generic.List<System.Collections.Generic.List<string>>();
+        System.Collections.Generic.List<string> activeGroup = null;
+        int totalRows = 0;
         EnumWindows((hWnd, lParam) =>
         {
             try
@@ -1170,20 +1206,114 @@ class PcRemoteAgent
                 bool isFg = (hWnd == fg);
                 string isAct = isFg ? "1" : "0";
                 string isMin = IsIconic(hWnd) ? "1" : "0";
-                string row = hWnd.ToInt64() + "," + pid + "," + procB64 + "," + titleB64 + "," + isAct + "," + isMin;
-                if (isFg && activeItem == null) activeItem = row;
-                else items.Add(row);
+                var grp = new System.Collections.Generic.List<string>();
+                grp.Add(hWnd.ToInt64() + "," + pid + "," + procB64 + "," + titleB64 + "," + isAct + "," + isMin + ",-1,0");
+                totalRows++;
+
+                if (IsBrowserProc(proc) && !IsIconic(hWnd))
+                {
+                    var tabEls = GetBrowserTabElements(hWnd, 6);
+                    if (tabEls.Count >= 2)
+                    {
+                        for (int ti = 0; ti < tabEls.Count; ti++)
+                        {
+                            string tName = "";
+                            bool tSel = false;
+                            try { tName = (tabEls[ti].Current.Name ?? "").Trim(); } catch { }
+                            try
+                            {
+                                object patObj;
+                                if (tabEls[ti].TryGetCurrentPattern(System.Windows.Automation.SelectionItemPattern.Pattern, out patObj))
+                                {
+                                    tSel = ((System.Windows.Automation.SelectionItemPattern)patObj).Current.IsSelected;
+                                }
+                            }
+                            catch { }
+                            if (string.IsNullOrEmpty(tName)) continue;
+                            // Strip trailing " - Audio playing" / " - Google Chrome" noise for crisp display
+                            if (tName.Length > 72) tName = tName.Substring(0, 72);
+                            string tB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tName));
+                            grp.Add(hWnd.ToInt64() + "," + pid + "," + procB64 + "," + tB64 + "," + (tSel ? "1" : "0") + ",0," + ti + "," + (tSel ? "1" : "0"));
+                            totalRows++;
+                        }
+                    }
+                }
+
+                if (isFg && activeGroup == null) activeGroup = grp;
+                else topGroups.Add(grp);
             }
             catch { }
-            return items.Count < 35;
+            return totalRows < 40;
         }, IntPtr.Zero);
-        if (activeItem != null) items.Insert(0, activeItem);
+        var items = new System.Collections.Generic.List<string>();
+        if (activeGroup != null) items.AddRange(activeGroup);
+        foreach (var g in topGroups) items.AddRange(g);
         return "WINS|" + string.Join(";", items.ToArray());
     }
 
-    static string HandleWindowAction(IntPtr hWnd, string act)
+    static string HandleWindowAction(IntPtr hWnd, string act, int tabIdx = -1)
     {
         string a = (act ?? "").ToLowerInvariant();
+        if (tabIdx >= 0 && (a == "focus" || a == "close"))
+        {
+            if (!IsWindow(hWnd)) return "ERR|NoWindow";
+            var tabs = GetBrowserTabElements(hWnd, 12);
+            if (tabIdx < tabs.Count)
+            {
+                var tabEl = tabs[tabIdx];
+                if (a == "focus")
+                {
+                    HandleWindowAction(hWnd, "focus", -1);
+                    try
+                    {
+                        object patObj;
+                        if (tabEl.TryGetCurrentPattern(System.Windows.Automation.SelectionItemPattern.Pattern, out patObj))
+                        {
+                            ((System.Windows.Automation.SelectionItemPattern)patObj).Select();
+                            return "OK";
+                        }
+                        if (tabEl.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out patObj))
+                        {
+                            ((System.Windows.Automation.InvokePattern)patObj).Invoke();
+                            return "OK";
+                        }
+                    }
+                    catch { }
+                    // Fallback: Ctrl+1..8
+                    if (tabIdx >= 0 && tabIdx <= 7)
+                    {
+                        TapCombo(0x11, (byte)(0x31 + tabIdx));
+                    }
+                    return "OK";
+                }
+                if (a == "close")
+                {
+                    try
+                    {
+                        var btnCond = new System.Windows.Automation.PropertyCondition(
+                            System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                            System.Windows.Automation.ControlType.Button);
+                        var closeBtn = tabEl.FindFirst(System.Windows.Automation.TreeScope.Descendants, btnCond);
+                        if (closeBtn != null)
+                        {
+                            object invObj;
+                            if (closeBtn.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out invObj))
+                            {
+                                ((System.Windows.Automation.InvokePattern)invObj).Invoke();
+                                return "OK";
+                            }
+                        }
+                    }
+                    catch { }
+                    // Fallback: focus tab and send Ctrl+W
+                    HandleWindowAction(hWnd, "focus", tabIdx);
+                    Thread.Sleep(60);
+                    TapCombo(0x11, 0x57);
+                    return "OK";
+                }
+            }
+            return a == "focus" ? HandleWindowAction(hWnd, "focus", -1) : "ERR|TabNotFound";
+        }
         if (a == "close")
         {
             PostMessage(hWnd, 0x0010, IntPtr.Zero, IntPtr.Zero);

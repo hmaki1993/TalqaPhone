@@ -3410,7 +3410,7 @@ async function handleHttpRequest(req, res) {
     const pcWinIconCache = global.__talqaPcWinIconCache || (global.__talqaPcWinIconCache = new Map());
 
     if (p === '/api/pc-files/windows') {
-      const out = await sendPcRemoteCmd('WINDOWS', 3000);
+      const out = await sendPcRemoteCmd('WINDOWS', 4000);
       const windows = [];
       if (out && out.startsWith('WINS|')) {
         const raw = out.slice(5);
@@ -3424,11 +3424,11 @@ async function handleHttpRequest(req, res) {
             const title = ps[3] ? Buffer.from(ps[3], 'base64').toString('utf8') : '';
             const active = ps[4] === '1';
             const minimized = ps[5] === '1';
-            if (title) windows.push({ hwnd, pid, proc, title, active, minimized });
+            const tabIdx = (ps.length >= 7 && ps[6] !== '') ? parseInt(ps[6], 10) : -1;
+            if (title) windows.push({ hwnd, pid, proc, title, active, minimized, tabIdx: isNaN(tabIdx) ? -1 : tabIdx });
           }
         }
       }
-      windows.sort((a, b) => (a.active === b.active ? 0 : (a.active ? -1 : 1)));
       return json(res, { ok: true, windows });
     }
 
@@ -3529,10 +3529,12 @@ async function handleHttpRequest(req, res) {
       const body = await readJsonBody(req);
       const hwnd = String(body.hwnd || '').trim();
       const action = String(body.action || '').trim().toLowerCase();
+      const tabIdx = (typeof body.tabIdx === 'number' && Number.isInteger(body.tabIdx) && body.tabIdx >= 0) ? body.tabIdx : -1;
       if (!/^-?\d+$/.test(hwnd) || !['focus', 'close', 'min', 'max'].includes(action)) {
         return json(res, { ok: false, error: 'Invalid hwnd or action' }, 400);
       }
-      const out = await sendPcRemoteCmd(`WIN_ACT|${hwnd}|${action}`, 3000);
+      const cmd = tabIdx >= 0 ? `WIN_ACT|${hwnd}|${action}|${tabIdx}` : `WIN_ACT|${hwnd}|${action}`;
+      const out = await sendPcRemoteCmd(cmd, 3500);
       return json(res, { ok: !!(out && out.startsWith('OK')) });
     }
 

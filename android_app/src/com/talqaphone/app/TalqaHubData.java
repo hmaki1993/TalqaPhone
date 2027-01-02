@@ -1591,6 +1591,8 @@ public class TalqaHubData {
         public String title = "";
         public boolean active = false;
         public boolean minimized = false;
+        public int tabIdx = -1;
+        public boolean isTab() { return tabIdx >= 0; }
     }
 
     public static class PcAppShortcut {
@@ -1617,6 +1619,7 @@ public class TalqaHubData {
                     w.title = o.optString("title", "");
                     w.active = o.optBoolean("active", false);
                     w.minimized = o.optBoolean("minimized", false);
+                    w.tabIdx = o.optInt("tabIdx", -1);
                     if (!w.hwnd.isEmpty() && !w.title.isEmpty()) out.add(w);
                 }
             }
@@ -1636,10 +1639,15 @@ public class TalqaHubData {
     }
 
     public static boolean pcWindowAction(Context ctx, String hwnd, String action) {
+        return pcWindowAction(ctx, hwnd, action, -1);
+    }
+
+    public static boolean pcWindowAction(Context ctx, String hwnd, String action, int tabIdx) {
         try {
             JSONObject j = new JSONObject();
             j.put("hwnd", hwnd);
             j.put("action", action);
+            if (tabIdx >= 0) j.put("tabIdx", tabIdx);
             return pcPostJson(ctx, "/api/pc-files/window-action", j.toString());
         } catch (Exception e) {
             return false;
