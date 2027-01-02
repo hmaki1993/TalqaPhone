@@ -7541,9 +7541,9 @@ server.on('upgrade', async (req, socket) => {
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
       const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup)
-        ? (isLowBw ? Math.min(maxKbps, 4200) : Math.max(Math.min(maxKbps, 9500), 8000))
+        ? (isLowBw ? Math.min(maxKbps, 4800) : Math.max(Math.min(maxKbps, 12000), 12000))
         : maxKbps;
-      const effCq = (!canNvenc && !isEco) ? Math.max(14, cq - (isLowBw ? 2 : 4)) : cq;
+      const effCq = (!canNvenc && !isEco) ? Math.max(13, cq - (isLowBw ? 3 : 6)) : cq;
       // CRITICAL: ddagrab dup_frames=0 skips pointer-only updates (dropping mouse cursor to ~1.6 FPS!).
       // Only allow VFR dup_frames=0 when drawMouse === 0 (e.g. TalqaViewer with local cursor).
       // Whenever drawMouse === 1 (mobile Live Screen), force dup_frames=1 + CFR (-r fps) for locked 60fps cursor!
@@ -7577,31 +7577,39 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = useVfrDda ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(2000, Math.round(effMaxKbps * 0.75));
-        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfrDda) ? 'superfast' : 'ultrafast';
+        const bufKbps = useVfrDda ? Math.max(1600, Math.round(effMaxKbps * 0.5)) : Math.max(3000, Math.round(effMaxKbps * 0.75));
+        const x264Preset = isEco ? 'ultrafast' : 'superfast';
+        const colorScale = (outW < sw)
+          ? `,scale=${outW}:${outH}:out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int`
+          : `,scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int`;
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : ['-fps_mode', 'passthrough']),
-          '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
+          '-vf', `hwdownload,format=bgra${colorScale},format=yuv420p`,
+          '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
           '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=1:deblock=-1,-1',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=2:aq-strength=1.1:deblock=-2,-2',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasX264) {
-        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1600, Math.round(effMaxKbps * 0.75));
-        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfr) ? 'superfast' : 'ultrafast';
+        const bufKbps = useVfr ? Math.max(1600, Math.round(effMaxKbps * 0.5)) : Math.max(3000, Math.round(effMaxKbps * 0.75));
+        const x264Preset = isEco ? 'ultrafast' : 'superfast';
+        const colorScale = (outW < sw)
+          ? `scale=${outW}:${outH}:out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int,`
+          : `scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,`;
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
-          '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
+          '-vf', `${colorScale}format=yuv420p`,
+          '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
           '-c:v', 'libx264', '-profile:v', 'high', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=1:deblock=-1,-1',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:cabac=1:8x8dct=1:aq-mode=2:aq-strength=1.1:deblock=-2,-2',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
