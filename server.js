@@ -7527,12 +7527,15 @@ server.on('upgrade', async (req, socket) => {
 
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
-      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, 4200) : maxKbps;
+      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, 4800) : maxKbps;
       const effCq = cq;
-      const effGop = useVfr ? 120 : (isLowBw ? Math.min(Math.max(gop, 36), 60) : gop);
-      const useVfrDda = useVfr || !!ffInfo.hasDdaDup;
+      // CRITICAL: ddagrab dup_frames=0 skips pointer-only updates (dropping mouse cursor to ~1.6 FPS!).
+      // Only allow VFR dup_frames=0 when drawMouse === 0 (e.g. TalqaViewer with local cursor).
+      // Whenever drawMouse === 1 (mobile Live Screen), force dup_frames=1 + CFR (-r fps) for locked 60fps cursor!
+      const useVfrDda = useVfr && drawMouse === 0 && !!ffInfo.hasDdaDup;
+      const effGop = useVfrDda ? 120 : (isLowBw ? Math.min(Math.max(gop, 30), 45) : Math.min(gop, 30));
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=0`
+        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=${useVfrDda ? 0 : 1}`
         : `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=lanczos` : '';
 
@@ -7546,25 +7549,25 @@ server.on('upgrade', async (req, socket) => {
           '-fflags', 'nobuffer',
           '-f', 'lavfi', '-i', ddaSrc,
           ...(outW < sw ? ['-vf', `hwdownload,format=bgra${scaleFilter},format=nv12`] : []),
-          ...(isLowBw ? ['-fps_mode', 'vfr'] : []),
+          ...(useVfrDda ? ['-fps_mode', 'vfr'] : ['-r', String(fps)]),
           '-c:v', 'h264_nvenc', '-profile:v', prof, '-preset', nvPreset, '-tune', 'ull',
           '-zerolatency', '1', '-delay', '0', '-surfaces', '2', '-dpb_size', '1', '-rc-lookahead', '0',
           ...(isLowBw ? ['-spatial-aq', '1', '-aq-strength', '8'] : []), '-temporal-aq', '0', '-b_adapt', '0',
           '-rc', 'vbr', '-cq', String(effCq), '-b:v', '0', '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0', '-forced-idr', '1', '-no-scenecut', '1',
           '-flags', '+low_delay',
-          ...(isLowBw ? ['-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0'] : []),
+          ...(useVfrDda ? ['-bsf:v', 'h264_metadata=fixed_frame_rate_flag=0'] : []),
           '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
           '-f', 'flv', 'pipe:1'
         ];
       } else if (ffInfo.hasDda && ffInfo.hasX264) {
-        const bufKbps = useVfr ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(1600, Math.round(effMaxKbps * 0.75));
-        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfr) ? 'superfast' : 'ultrafast';
+        const bufKbps = useVfrDda ? Math.max(1200, Math.round(effMaxKbps * 0.45)) : Math.max(2000, Math.round(effMaxKbps * 0.75));
+        const x264Preset = (fps <= 30 && maxKbps <= 4000 && !useVfrDda) ? 'superfast' : 'ultrafast';
         args = [
           '-hide_banner', '-loglevel', 'warning',
           '-fflags', '+nobuffer+flush_packets',
           '-f', 'lavfi', '-i', ddaSrc,
-          ...(useVfrDda ? ['-fps_mode', 'vfr'] : []),
+          ...(useVfrDda ? ['-fps_mode', 'vfr'] : ['-r', String(fps)]),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
           '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
@@ -7725,7 +7728,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = (useVfr || ffInfo.hasDdaDup) ? 160 * 1024 : ((maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024);
+            const maxQ = useVfrDda ? 260 * 1024 : ((maxKbps && maxKbps <= 2200) ? 320 * 1024 : 768 * 1024);
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
