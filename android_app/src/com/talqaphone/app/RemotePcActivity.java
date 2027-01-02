@@ -6772,25 +6772,13 @@ public class RemotePcActivity extends Activity {
             int limit = topRightMode ? 12 : 11;
             for (java.util.List<TalqaHubData.PcWindow> grp : groups) {
                 if (stackWins.size() >= limit) break;
-                if (topRightMode) {
-                    // Landscape (top-down): parent on top, tabs directly underneath it
-                    for (TalqaHubData.PcWindow item : grp) {
-                        if (stackWins.size() >= limit) break;
-                        stackWins.add(item);
+                if (grp.size() > 1) {
+                    // Browser has 2+ tabs: show ONLY the tab rows (with Chrome/Edge icon) and omit the redundant parent row!
+                    for (int ti = 1; ti < grp.size() && stackWins.size() < limit; ti++) {
+                        stackWins.add(grp.get(ti));
                     }
                 } else {
-                    // Portrait (bottom-up: idx 0 is lowest, idx++ goes upward):
-                    // add tabs in reverse first, then parent above them so tabs appear visually UNDER Chrome!
-                    int rem = limit - stackWins.size();
-                    if (grp.size() == 1 || rem <= 1) {
-                        stackWins.add(grp.get(0));
-                    } else {
-                        int maxTabs = Math.min(grp.size() - 1, rem - 1);
-                        for (int ti = maxTabs; ti >= 1; ti--) {
-                            stackWins.add(grp.get(ti));
-                        }
-                        stackWins.add(grp.get(0));
-                    }
+                    stackWins.add(grp.get(0));
                 }
             }
         }
@@ -6854,7 +6842,6 @@ public class RemotePcActivity extends Activity {
                     int count = Math.min(fresh.size(), 14);
                     for (int i = 0; i < count; i++) {
                         final TalqaHubData.PcWindow pw = fresh.get(i);
-                        if (pw.isTab()) continue;
                         final String ck = (pw.proc != null ? pw.proc : "") + "#" + pw.pid;
                         if (!winIconCache.containsKey(ck)) {
                             final Bitmap bmp = TalqaHubData.fetchPcWindowIcon(RemotePcActivity.this, pw.pid, pw.proc);
@@ -6965,8 +6952,9 @@ public class RemotePcActivity extends Activity {
                 close(true);
                 infoExec.execute(new Runnable() {
                     @Override public void run() {
+                        java.util.HashSet<String> closedHwnds = new java.util.HashSet<String>();
                         for (TalqaHubData.PcWindow w : toClose) {
-                            if (!w.isTab()) {
+                            if (w != null && w.hwnd != null && closedHwnds.add(w.hwnd)) {
                                 TalqaHubData.pcWindowAction(RemotePcActivity.this, w.hwnd, "close", -1);
                             }
                         }
@@ -7093,8 +7081,7 @@ public class RemotePcActivity extends Activity {
                 removeCallbacks(longMaxTask);
                 if (confirmCloseIdx >= 0 && confirmCloseIdx < stackWins.size()) {
                     computeCapsuleRect(confirmCloseIdx, totalSlots(), tmpRowRect);
-                    float subIndent = stackWins.get(confirmCloseIdx).isTab() ? dp(18) : 0f;
-                    if (lx >= tmpRowRect.left + subIndent - dp(6) && lx <= tmpRowRect.left + subIndent + dp(48)
+                    if (lx >= tmpRowRect.left - dp(6) && lx <= tmpRowRect.left + dp(48)
                             && ly >= tmpRowRect.top - dp(4) && ly <= tmpRowRect.bottom + dp(4)) {
                         triggerTaptic(HAPTIC_CONFIRM, this);
                         executeSlot(confirmCloseIdx, 3);
@@ -7236,8 +7223,6 @@ public class RemotePcActivity extends Activity {
                 float curH = tmpRowRect.height();
 
                 boolean isCloseAll = (idx == stackWins.size());
-                boolean isSubTab = (!isCloseAll && idx < stackWins.size() && stackWins.get(idx).isTab());
-                float subIndent = isSubTab ? dp(18) : 0f;
 
                 if (idx < stackWins.size() && rowSwipe > dp(8)) {
                     float availW = rowSwipe - dp(6);
@@ -7245,7 +7230,7 @@ public class RemotePcActivity extends Activity {
                         boolean armed = (idx == confirmCloseIdx && rowSwipe > dp(68));
                         float dia = Math.min(dp(armed ? 36 : 32), Math.min(availW, curH - dp(6)));
                         float r = dia * 0.5f;
-                        float cx = tmpRowRect.left + subIndent + Math.min(availW * 0.5f, r + dp(4));
+                        float cx = tmpRowRect.left + Math.min(availW * 0.5f, r + dp(4));
                         float cy = curY;
                         // Translucent frosted crimson circle fitting tightly around the trash icon
                         pillBgPaint.setColor(Color.argb(Math.round((armed ? 128f : 62f) * cItemP), 229, 9, 20));
@@ -7275,13 +7260,6 @@ public class RemotePcActivity extends Activity {
 
                 pillRect.set(curL, curY - curH * 0.5f, curR, curY + curH * 0.5f);
 
-                if (isSubTab) {
-                    // Indent browser sub-tab capsule neatly under its parent browser row
-                    pillRect.left += subIndent;
-                    pillRect.top += dp(3);
-                    pillRect.bottom -= dp(3);
-                }
-
                 canvas.save();
                 canvas.scale(itemScales[idx] * (0.86f + 0.14f * cItemP), itemScales[idx] * (0.86f + 0.14f * cItemP),
                         topRightMode ? pillRect.right : pillRect.left, pillRect.centerY());
@@ -7292,14 +7270,12 @@ public class RemotePcActivity extends Activity {
                 shadowPaint.setColor(Color.argb(Math.round(96f * cItemP), 0, 0, 0));
                 canvas.drawRoundRect(shadowRect, pillRad, pillRad, shadowPaint);
 
-                int capAlpha = Math.round((hov ? 246f : (isSubTab ? 220f : 234f)) * cItemP);
-                tileBgPaint.setColor(isSubTab
-                        ? Color.argb(capAlpha, 14, 16, 24)
-                        : Color.argb(capAlpha, 18, 20, 29));
+                int capAlpha = Math.round((hov ? 246f : 234f) * cItemP);
+                tileBgPaint.setColor(Color.argb(capAlpha, 18, 20, 29));
                 canvas.drawRoundRect(pillRect, pillRad, pillRad, tileBgPaint);
 
-                float icoBoxSz = dp(isSubTab ? 22 : 28);
-                float icx = pillRect.left + dp(isSubTab ? 18 : 22);
+                float icoBoxSz = dp(28);
+                float icx = pillRect.left + dp(22);
                 float icy = pillRect.centerY();
                 glossRect.set(icx - icoBoxSz * 0.5f, icy - icoBoxSz * 0.5f, icx + icoBoxSz * 0.5f, icy + icoBoxSz * 0.5f);
 
@@ -7314,17 +7290,9 @@ public class RemotePcActivity extends Activity {
                     ico.setAlpha(Math.round(255f * cItemP));
                     ico.setBounds(Math.round(icx) - half, Math.round(icy) - half, Math.round(icx) + half, Math.round(icy) + half);
                     ico.draw(canvas);
-                } else if (isSubTab) {
-                    TalqaHubData.PcWindow w = stackWins.get(idx);
-                    lbl = (w.title != null && !w.title.isEmpty()) ? w.title : "Tab";
-                    // Sleek crimson dot for active tab, subtle slate dot for background tab
-                    activeDotPaint.setColor(w.active ? Color.parseColor("#E50914") : Color.parseColor("#6B7280"));
-                    activeDotPaint.setAlpha(Math.round(255f * cItemP));
-                    canvas.drawCircle(icx, icy, dp(w.active ? 4 : 3), activeDotPaint);
-                    activeDotPaint.setColor(Color.parseColor("#E50914"));
                 } else {
                     TalqaHubData.PcWindow w = stackWins.get(idx);
-                    lbl = cleanWinAppName(w);
+                    lbl = w.isTab() ? ((w.title != null && !w.title.isEmpty()) ? w.title : "Tab") : cleanWinAppName(w);
                     String pLow = w.proc != null ? w.proc.toLowerCase(Locale.US) : "";
                     String tLow = w.title != null ? w.title.toLowerCase(Locale.US) : "";
                     boolean isFolder = pLow.contains("explorer");
@@ -7373,10 +7341,10 @@ public class RemotePcActivity extends Activity {
                     }
                 }
 
-                labelPaint.setColor(hov ? Color.WHITE : (isSubTab ? Color.parseColor("#CBD5E1") : Color.parseColor("#E5E7EB")));
+                labelPaint.setColor(hov ? Color.WHITE : Color.parseColor("#E5E7EB"));
                 labelPaint.setAlpha(Math.round(255f * cItemP));
-                float textX = pillRect.left + dp(isSubTab ? 32 : 43);
-                float maxTextW = pillRect.width() - dp(isSubTab ? 44 : 58);
+                float textX = pillRect.left + dp(43);
+                float maxTextW = pillRect.width() - dp(58);
                 String drawnLbl = android.text.TextUtils.ellipsize(lbl, new android.text.TextPaint(labelPaint), maxTextW, android.text.TextUtils.TruncateAt.END).toString();
                 float ty = icy - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(drawnLbl, textX, ty, labelPaint);
