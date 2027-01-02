@@ -110,32 +110,31 @@ public class PullToRefreshLayout extends FrameLayout {
             orbitAnim = null;
         }
         orbitBadge.setCompleted(true);
-        labelTv.setText(TalqaTheme.t(ctx, "Updated \u2713", "\u062a\u0645 \u0627\u0644\u062a\u062d\u062f\u064a\u062b \u2713"));
+        labelTv.setText(TalqaTheme.t(ctx, "Updated", "\u062a\u0645 \u0627\u0644\u062a\u062d\u062f\u064a\u062b"));
+        // Slide content and indicator back together in perfect sync (zero snap/jump)
+        DecelerateInterpolator smooth = new DecelerateInterpolator(1.6f);
         if (contentView != null) {
-            contentView.animate().translationY(0f).setDuration(260)
-                    .setInterpolator(new DecelerateInterpolator()).start();
+            contentView.animate().cancel();
+            contentView.animate()
+                    .translationY(0f)
+                    .setDuration(320)
+                    .setInterpolator(smooth)
+                    .start();
         }
-        pill.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (refreshing || dragging) return;
-                pill.animate()
-                        .translationY(restHiddenY)
-                        .alpha(0f)
-                        .scaleX(0.88f)
-                        .scaleY(0.88f)
-                        .setDuration(220)
-                        .withEndAction(new Runnable() {
-                            @Override public void run() {
-                                if (!refreshing && !dragging) {
-                                    pill.setVisibility(GONE);
-                                    pill.setScaleX(1f);
-                                    pill.setScaleY(1f);
-                                    orbitBadge.setCompleted(false);
-                                }
-                            }
-                        }).start();
-            }
-        }, 280L);
+        pill.animate().cancel();
+        pill.animate()
+                .translationY(restHiddenY)
+                .alpha(0f)
+                .setDuration(320)
+                .setInterpolator(smooth)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (!refreshing && !dragging) {
+                            pill.setVisibility(GONE);
+                            orbitBadge.setCompleted(false);
+                        }
+                    }
+                }).start();
     }
 
     private boolean isAtTop() {
@@ -188,19 +187,12 @@ public class PullToRefreshLayout extends FrameLayout {
                 contentView.setTranslationY(pullDist);
             }
             orbitBadge.setCompleted(false);
-            orbitBadge.setPullProgress(frac, pullDist * 3.6f);
+            orbitBadge.setPullProgress(frac, pullDist * 1.4f);
 
             boolean ready = pullDist >= thresholdPx;
             if (ready && !thresholdHapticFired) {
                 thresholdHapticFired = true;
                 try { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {}
-                pill.animate().scaleX(1.06f).scaleY(1.06f).setDuration(90)
-                        .withEndAction(new Runnable() {
-                            @Override public void run() {
-                                pill.animate().scaleX(1f).scaleY(1f).setDuration(120)
-                                        .setInterpolator(new OvershootInterpolator(1.6f)).start();
-                            }
-                        }).start();
             } else if (!ready) {
                 thresholdHapticFired = false;
             }
@@ -213,16 +205,19 @@ public class PullToRefreshLayout extends FrameLayout {
             if (act == MotionEvent.ACTION_UP && pullDist >= thresholdPx) {
                 refreshing = true;
                 labelTv.setText(TalqaTheme.t(ctx, "Refreshing...", "\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u062d\u062f\u064a\u062b..."));
-                int openH = TalqaTheme.dp(ctx, 74);
-                pill.animate().translationY(TalqaTheme.dp(ctx, 8)).alpha(1f).setDuration(170)
-                        .setInterpolator(new DecelerateInterpolator()).start();
+                int openH = TalqaTheme.dp(ctx, 72);
+                DecelerateInterpolator smooth = new DecelerateInterpolator(1.5f);
+                pill.animate().cancel();
+                pill.animate().translationY(TalqaTheme.dp(ctx, 6)).alpha(1f).setDuration(220)
+                        .setInterpolator(smooth).start();
                 if (contentView != null) {
-                    contentView.animate().translationY(openH).setDuration(170)
-                            .setInterpolator(new DecelerateInterpolator()).start();
+                    contentView.animate().cancel();
+                    contentView.animate().translationY(openH).setDuration(220)
+                            .setInterpolator(smooth).start();
                 }
                 if (orbitAnim != null) orbitAnim.cancel();
                 orbitAnim = ValueAnimator.ofFloat(0f, 1f);
-                orbitAnim.setDuration(1100L);
+                orbitAnim.setDuration(2400L);
                 orbitAnim.setRepeatCount(ValueAnimator.INFINITE);
                 orbitAnim.setInterpolator(new LinearInterpolator());
                 orbitAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -233,14 +228,18 @@ public class PullToRefreshLayout extends FrameLayout {
                 orbitAnim.start();
                 onRefresh.run();
             } else {
+                DecelerateInterpolator smooth = new DecelerateInterpolator(1.5f);
                 if (contentView != null) {
-                    contentView.animate().translationY(0f).setDuration(200)
-                            .setInterpolator(new DecelerateInterpolator()).start();
+                    contentView.animate().cancel();
+                    contentView.animate().translationY(0f).setDuration(240)
+                            .setInterpolator(smooth).start();
                 }
+                pill.animate().cancel();
                 pill.animate()
                         .translationY(restHiddenY)
                         .alpha(0f)
-                        .setDuration(180)
+                        .setDuration(240)
+                        .setInterpolator(smooth)
                         .withEndAction(new Runnable() {
                             @Override public void run() {
                                 if (!refreshing && !dragging) pill.setVisibility(GONE);
@@ -287,11 +286,11 @@ public class PullToRefreshLayout extends FrameLayout {
             float d = c.getResources().getDisplayMetrics().density;
             haloPaint.setStyle(Paint.Style.FILL);
             trackPaint.setStyle(Paint.Style.STROKE);
-            trackPaint.setStrokeWidth(2.4f * d);
-            trackPaint.setColor(pal.dark ? 0x22FFFFFF : 0x18000000);
+            trackPaint.setStrokeWidth(1.6f * d);
+            trackPaint.setColor(pal.dark ? 0x1EFFFFFF : 0x16000000);
 
             arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeWidth(2.6f * d);
+            arcPaint.setStrokeWidth(1.8f * d);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
 
             arcPaint2.setStyle(Paint.Style.STROKE);
@@ -331,34 +330,21 @@ public class PullToRefreshLayout extends FrameLayout {
             float r = Math.min(w, h) * 0.5f - 3f * d;
 
             if (completed) {
-                haloPaint.setColor(0x28E50914);
-                canvas.drawCircle(cx, cy, r + 2f * d, haloPaint);
                 arcRect.set(cx - r, cy - r, cx + r, cy + r);
-                arcPaint.setColor(0xFFE50914);
+                arcPaint.setColor(0x99E50914);
                 canvas.drawArc(arcRect, 0f, 360f, false, arcPaint);
             } else if (spinning) {
-                float pulse = 0.5f + 0.5f * (float) Math.sin(spinPhase * Math.PI * 2.0);
-                haloPaint.setColor(Color.argb(Math.round(28 + pulse * 36), 229, 9, 20));
-                canvas.drawCircle(cx, cy, r + (1.5f + pulse * 1.5f) * d, haloPaint);
-
+                // Calm, minimal circular ring with no bright halo glow or sparks
                 arcRect.set(cx - r, cy - r, cx + r, cy + r);
                 canvas.drawCircle(cx, cy, r, trackPaint);
 
                 float a1 = spinPhase * 360f;
-                arcPaint.setColor(0xFFE50914);
-                canvas.drawArc(arcRect, a1, 130f, false, arcPaint);
-
-                float a2 = -spinPhase * 360f + 180f;
-                arcPaint2.setColor(pal.dark ? 0xCCFCA5A5 : 0xCCEF4444);
-                canvas.drawArc(arcRect, a2, 85f, false, arcPaint2);
-
-                double rad1 = Math.toRadians(a1 + 130f);
-                sparkPaint.setColor(0xFFFFFFFF);
-                canvas.drawCircle(cx + (float) Math.cos(rad1) * r, cy + (float) Math.sin(rad1) * r, 2.0f * d, sparkPaint);
+                arcPaint.setColor(0xB8E50914);
+                canvas.drawArc(arcRect, a1, 95f, false, arcPaint);
             } else {
                 arcRect.set(cx - r, cy - r, cx + r, cy + r);
                 canvas.drawCircle(cx, cy, r, trackPaint);
-                arcPaint.setColor(pullFrac >= 1f ? 0xFFE50914 : (pal.dark ? 0xCCFFFFFF : 0xCCE50914));
+                arcPaint.setColor(pullFrac >= 1f ? 0xB8E50914 : (pal.dark ? 0x88FFFFFF : 0x88E50914));
                 canvas.drawArc(arcRect, -90f, 360f * pullFrac, false, arcPaint);
             }
 

@@ -1626,7 +1626,7 @@ public class RemotePcActivity extends Activity {
                     ? ((float) h264VideoH / (float) h264VideoW)
                     : (900f / 1440f);
             int natH = Math.round(colW * aspect);
-            int targetH = Math.max(Math.round(natH * 1.06f), Math.round(fullH * 0.44f));
+            int targetH = Math.max(natH, Math.round(fullH * 0.42f));
             int maxH = Math.round(fullH * 0.54f);
             targetH = Math.max(dp(210), Math.min(maxH, targetH));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -7666,14 +7666,20 @@ public class RemotePcActivity extends Activity {
         }
 
         private float[] viewToNormalized(float vx, float vy) {
+            if (baseRect.width() <= 1f || baseRect.height() <= 1f) {
+                computeLayoutAndSyncVideo();
+            }
             if (baseRect.width() <= 1f || baseRect.height() <= 1f) return null;
             float cx = baseRect.centerX() + panX;
             float cy = baseRect.centerY() + panY;
             float w = baseRect.width() * zoom;
             float h = baseRect.height() * zoom;
+            // Ergonomic finger-parallax compensation (~5dp upward) so the cursor tip lands dead-center where you tap
+            float adjY = vy - dp(5);
             float nx = (vx - (cx - w * 0.5f)) / w;
-            float ny = (vy - (cy - h * 0.5f)) / h;
-            if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return null;
+            float ny = (adjY - (cy - h * 0.5f)) / h;
+            if (nx < 0f || nx > 1f || ny < -0.02f || ny > 1.02f) return null;
+            ny = Math.max(0f, Math.min(1f, ny));
             return new float[]{ nx, ny };
         }
 
@@ -7733,7 +7739,7 @@ public class RemotePcActivity extends Activity {
             if (!isLandscape) {
                 dw = vw;
                 float natDh = vw * (bh / bw);
-                dh = Math.min(vh, natDh * 1.06f);
+                dh = Math.min(vh, natDh);
                 l = 0f;
                 tTop = Math.max(0f, (vh - dh) * 0.5f);
             } else {
