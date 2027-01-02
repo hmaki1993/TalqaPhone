@@ -8037,23 +8037,23 @@ server.on('upgrade', async (req, socket) => {
 
     const chNow = conn.getStatusSnapshot({ autoSyncScreenshots, lastSeenScreenshot }).channel || 'wifi-direct';
     const isCloud = (chNow === 'remote-cloud');
-    let maxDim = 1280, bitrate = 5000000, fps = 60;
+    let maxDim = 960, bitrate = 1800000, fps = 45;
     if (reqQuality === 'ultra') {
-      maxDim = 1600; bitrate = isCloud ? 7500000 : 12000000; fps = 60;
+      maxDim = isCloud ? 1280 : 1600; bitrate = isCloud ? 3400000 : 12000000; fps = isCloud ? 50 : 60;
     } else if (reqQuality === 'hd') {
-      maxDim = 1280; bitrate = isCloud ? 4500000 : 7000000; fps = 60;
+      maxDim = isCloud ? 1080 : 1280; bitrate = isCloud ? 2400000 : 7000000; fps = isCloud ? 45 : 60;
     } else if (reqQuality === 'fast') {
-      maxDim = 960; bitrate = 2200000; fps = 60;
+      maxDim = isCloud ? 720 : 960; bitrate = isCloud ? 1000000 : 2500000; fps = isCloud ? 35 : 60;
     } else {
-      // Auto: crystal clear 1600p/10Mbps on LAN Wi-Fi/USB, ultra-fast 1280p/4.8Mbps on 4G/5G Cloud!
-      maxDim = isCloud ? 1280 : 1600;
-      bitrate = isCloud ? 4800000 : 10000000;
-      fps = 60;
+      // Auto: zero-bufferbloat 960p/1.6Mbps/45fps over 4G Cloud uplink, crystal 1600p/10Mbps/60fps on LAN!
+      maxDim = isCloud ? 960 : 1600;
+      bitrate = isCloud ? 1600000 : 10000000;
+      fps = isCloud ? 45 : 60;
     }
 
     let closed = false;
     let streamHandle = null;
-    let inputQueue = Promise.resolve();
+    let scrollInFlight = false;
     let dropUntilKey = false;
 
     const cleanupCompanion = () => {
@@ -8068,9 +8068,16 @@ server.on('upgrade', async (req, socket) => {
 
     const queueInput = (cmd) => {
       if (closed || !cmd) return;
-      inputQueue = inputQueue
-        .then(() => closed ? null : conn.companionJson('POST', '/screen-input', cmd, 1800))
-        .catch(() => {});
+      if (cmd.type === 'scroll') {
+        if (scrollInFlight) return;
+        scrollInFlight = true;
+        conn.companionJson('POST', '/screen-input', cmd, 1500)
+          .catch(() => {})
+          .finally(() => { scrollInFlight = false; });
+        return;
+      }
+      // Fire tap / gesture / key / text immediately over pooled tunnels without head-of-line blocking!
+      conn.companionJson('POST', '/screen-input', cmd, 2000).catch(() => {});
     };
 
     let wsAcc = Buffer.alloc(0);

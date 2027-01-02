@@ -215,7 +215,7 @@ public class ScreenMirrorService extends Service {
             ScreenMirrorService svc = instance;
             if (svc == null || svc.mediaProjection == null) return;
 
-            ArrayBlockingQueue<Frame> queue = new ArrayBlockingQueue<Frame>(42);
+            ArrayBlockingQueue<Frame> queue = new ArrayBlockingQueue<Frame>(6);
             try {
                 if (!svc.attachClientAndStart(queue, clampedMaxDim, clampedBitrate, clampedFps)) {
                     writeFrame(out, (byte) 4, "{\"state\":\"encoder_error\"}".getBytes(StandardCharsets.UTF_8));
@@ -517,8 +517,8 @@ public class ScreenMirrorService extends Service {
         fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         fmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         fmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        fmt.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
+        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3);
+        fmt.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000L);
         if (ultraLowLatency) {
             fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
             if (Build.VERSION.SDK_INT >= 30) {
