@@ -275,9 +275,14 @@ function createRemoteTunnelManager(opts) {
   let cfProc = null;
   let remoteUrl = '';
   let remoteEdgeIp = '';
+  let remoteUrlAt = 0;
   let alive = true;
   let restartTimer = null;
   let republishTimer = null;
+  let healthTimer = null;
+  let healthChecking = false;
+  let healthFailStreak = 0;
+  let lastHealthTickAt = Date.now();
   let askReq = null;
   let askIdleTimer = null;
   let askReconnectTimer = null;
@@ -617,6 +622,8 @@ function createRemoteTunnelManager(opts) {
           clearTimeout(startupWatchdog);
           remoteUrl = foundUrl;
           remoteEdgeIp = '';
+          remoteUrlAt = Date.now();
+          healthFailStreak = 0;
           backoffMs = 2000;
           lastPublishedKey = '';
           (async () => {
@@ -673,6 +680,96 @@ function createRemoteTunnelManager(opts) {
     } catch (_) {}
   }
 
+  function probeTunnelOnce(urlStr, edgeIp) {
+    return new Promise((resolve) => {
+      try {
+        const u = new URL(urlStr);
+        const host = u.hostname;
+        const connectHost = edgeIp || host;
+        const req = https.request({
+          host: connectHost,
+          port: 443,
+          servername: host,
+          path: '/api/pc-remote/info',
+          method: 'GET',
+          headers: {
+            'Host': host,
+            'User-Agent': 'TalqaPhone-Watchdog/1.0',
+            'Connection': 'close'
+          },
+          timeout: 6500
+        }, (res) => {
+          const code = res.statusCode || 0;
+          res.resume();
+          // Any response < 500 (including 401 Unauthorized) proves traffic reached our local server.js through Cloudflare!
+          resolve({ ok: code > 0 && code < 500, code });
+        });
+        req.on('error', () => resolve({ ok: false, code: 0 }));
+        req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve({ ok: false, code: 0 }); });
+        req.end();
+      } catch (_) {
+        resolve({ ok: false, code: 0 });
+      }
+    });
+  }
+
+  async function runTunnelHealthCheck() {
+    if (!alive || healthChecking || launchingCf) return;
+    if (!cfProc || cfProc.killed || !remoteUrl) return;
+    // Allow 22s grace period after a fresh tunnel starts for Cloudflare Edge propagation
+    if (Date.now() - remoteUrlAt < 22000) return;
+
+    healthChecking = true;
+    try {
+      const targetUrl = remoteUrl;
+      const targetProc = cfProc;
+      let edgeIp = remoteEdgeIp;
+      if (!edgeIp) {
+        try {
+          edgeIp = await resolveViaDoH(new URL(targetUrl).hostname);
+          if (edgeIp && remoteUrl === targetUrl) {
+            remoteEdgeIp = edgeIp;
+            publishEncryptedEndpoint(true);
+          }
+        } catch (_) {}
+      }
+      const res = await probeTunnelOnce(targetUrl, edgeIp);
+      if (!alive || cfProc !== targetProc || remoteUrl !== targetUrl) return;
+
+      if (res.ok) {
+        healthFailStreak = 0;
+        return;
+      }
+
+      // First failure -> fast confirmation probe after 6s to ignore momentary Wi-Fi blips
+      healthFailStreak++;
+      if (healthFailStreak < 2) {
+        await new Promise(r => setTimeout(r, 6000));
+        if (!alive || cfProc !== targetProc || remoteUrl !== targetUrl) return;
+        const retry = await probeTunnelOnce(targetUrl, edgeIp);
+        if (retry.ok) {
+          healthFailStreak = 0;
+          return;
+        }
+        healthFailStreak++;
+      }
+
+      // Confirmed zombie tunnel (e.g. HTTP 530 / 502 / dead edge) -> kill & auto-respawn immediately!
+      if (alive && cfProc === targetProc && !targetProc.killed) {
+        healthFailStreak = 0;
+        backoffMs = 1500;
+        remoteUrl = '';
+        remoteEdgeIp = '';
+        lastPublishedKey = '';
+        try { targetProc.kill('SIGKILL'); } catch (_) {
+          try { targetProc.kill(); } catch (__) {}
+        }
+      }
+    } finally {
+      healthChecking = false;
+    }
+  }
+
   function start() {
     launchCloudflared();
     startAskListener();
@@ -681,6 +778,20 @@ function createRemoteTunnelManager(opts) {
       if (alive && remoteUrl) publishEncryptedEndpoint(true);
     }, 25 * 60 * 1000);
     if (republishTimer.unref) republishTimer.unref();
+
+    // Auto-Heal Watchdog: verify tunnel reachability from outside every 45s (and immediately after PC wake from sleep)
+    lastHealthTickAt = Date.now();
+    healthTimer = setInterval(() => {
+      const now = Date.now();
+      const wokeFromSleep = (now - lastHealthTickAt) > 120000;
+      lastHealthTickAt = now;
+      if (wokeFromSleep) {
+        setTimeout(() => runTunnelHealthCheck(), 3500);
+      } else {
+        runTunnelHealthCheck();
+      }
+    }, 45000);
+    if (healthTimer.unref) healthTimer.unref();
   }
 
   function onTokenChanged() {
@@ -701,6 +812,7 @@ function createRemoteTunnelManager(opts) {
     alive = false;
     clearTimeout(restartTimer);
     clearInterval(republishTimer);
+    clearInterval(healthTimer);
     stopAskListener();
     if (cfProc && !cfProc.killed) {
       try { cfProc.kill(); } catch (_) {}
