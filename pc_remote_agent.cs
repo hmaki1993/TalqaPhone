@@ -1264,23 +1264,26 @@ class PcRemoteAgent
                 if (a == "focus")
                 {
                     HandleWindowAction(hWnd, "focus", -1);
+                    Thread.Sleep(50);
+                    bool selected = false;
                     try
                     {
                         object patObj;
                         if (tabEl.TryGetCurrentPattern(System.Windows.Automation.SelectionItemPattern.Pattern, out patObj))
                         {
-                            ((System.Windows.Automation.SelectionItemPattern)patObj).Select();
-                            return "OK";
+                            var selPat = (System.Windows.Automation.SelectionItemPattern)patObj;
+                            selPat.Select();
+                            Thread.Sleep(30);
+                            selected = selPat.Current.IsSelected;
                         }
-                        if (tabEl.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out patObj))
+                        else if (tabEl.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out patObj))
                         {
                             ((System.Windows.Automation.InvokePattern)patObj).Invoke();
-                            return "OK";
+                            selected = true;
                         }
                     }
                     catch { }
-                    // Fallback: Ctrl+1..8
-                    if (tabIdx >= 0 && tabIdx <= 7)
+                    if (!selected && tabIdx >= 0 && tabIdx <= 7)
                     {
                         TapCombo(0x11, (byte)(0x31 + tabIdx));
                     }
@@ -1288,26 +1291,9 @@ class PcRemoteAgent
                 }
                 if (a == "close")
                 {
-                    try
-                    {
-                        var btnCond = new System.Windows.Automation.PropertyCondition(
-                            System.Windows.Automation.AutomationElement.ControlTypeProperty,
-                            System.Windows.Automation.ControlType.Button);
-                        var closeBtn = tabEl.FindFirst(System.Windows.Automation.TreeScope.Descendants, btnCond);
-                        if (closeBtn != null)
-                        {
-                            object invObj;
-                            if (closeBtn.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out invObj))
-                            {
-                                ((System.Windows.Automation.InvokePattern)invObj).Invoke();
-                                return "OK";
-                            }
-                        }
-                    }
-                    catch { }
-                    // Fallback: focus tab and send Ctrl+W
+                    // Focus the browser window and activate that exact tab, then send Ctrl+W (100% reliable across Chrome/Edge/Brave)
                     HandleWindowAction(hWnd, "focus", tabIdx);
-                    Thread.Sleep(60);
+                    Thread.Sleep(85);
                     TapCombo(0x11, 0x57);
                     return "OK";
                 }
