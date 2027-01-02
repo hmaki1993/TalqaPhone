@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -24,6 +25,7 @@ import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,10 +42,13 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     public interface Listener {
         void onCommitText(String text);
+        void onLiveEdit(int deleteCount, String appendText);
         void onKeyAction(String namedKey);
         void onScroll(int delta);
         void onToggleStickyMod(String modName);
         boolean isStickyModActive(String modName);
+        void onRequestMicPermission();
+        void onTogglePcInputLock();
         void onCloseRequested();
     }
 
@@ -59,10 +64,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private static final int MAX_WIDTH_DP = 560;
     private static final int MIN_HEIGHT_DP = 165;
     private static final int MAX_HEIGHT_DP = 340;
-    private static final int DEFAULT_PORTRAIT_W_DP = 286;
-    private static final int DEFAULT_PORTRAIT_H_DP = 204;
-    private static final int DEFAULT_LANDSCAPE_W_DP = 360;
-    private static final int DEFAULT_LANDSCAPE_H_DP = 192;
+    private static final int DEFAULT_PORTRAIT_W_DP = 312;
+    private static final int DEFAULT_PORTRAIT_H_DP = 216;
+    private static final int DEFAULT_LANDSCAPE_W_DP = 380;
+    private static final int DEFAULT_LANDSCAPE_H_DP = 200;
 
     private static final class FkbTheme {
         final String name;
@@ -91,11 +96,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     }
 
     private static final FkbTheme[] THEMES = new FkbTheme[] {
-        new FkbTheme("AMOLED",  0xEE090A0E, 0xFF282A30, 0xFF1A1C21, 0xFF4A4D57, 0xFFFFFFFF, 0xFFF2F2F7, 0xFF111216, 0xFF0C0C0E, false),
-        new FkbTheme("Dark",    0xF01C1D22, 0xFF3C3F46, 0xFF2A2C32, 0xFF565A64, 0xFFF5F6FA, 0xFFE5E7EB, 0xFF15161A, 0xFF23252A, false),
-        new FkbTheme("Crimson", 0xEE0B090A, 0xFF2B2527, 0xFF1C1819, 0xFF4B3D41, 0xFFFFFFFF, 0xFFE50914, 0xFFFFFFFF, 0xFF140F11, false),
-        new FkbTheme("Emerald", 0xF00B1C12, 0xFF234D34, 0xFF173623, 0xFF34734D, 0xFFFFFFFF, 0xFF34C759, 0xFF071A0E, 0xFF0F2618, false),
-        new FkbTheme("Light",   0xF4E8EBEF, 0xFFFFFFFF, 0xFFD4D8E0, 0xFFBCC2CE, 0xFF1A1C20, 0xFF2C2E35, 0xFFFFFFFF, 0xFFF2F4F8, true)
+        new FkbTheme("Dark",    0xFA1B1C1F, 0xFF42454A, 0xFF2E3136, 0xFF4F5462, 0xFFF5F6FA, 0xFFE5E7EB, 0xFF15161A, 0xFF23252A, false),
+        new FkbTheme("AMOLED",  0xFA000000, 0xFF2D2E33, 0xFF1D1E22, 0xFF383E4E, 0xFFFFFFFF, 0xFFF2F2F7, 0xFF111216, 0xFF0C0C0E, false),
+        new FkbTheme("Light",   0xFAE5E9F0, 0xFFFFFFFF, 0xFFD3DAE4, 0xFFCFD6E2, 0xFF1F2329, 0xFF1F2329, 0xFFFFFFFF, 0xFFF2F4F8, true),
+        new FkbTheme("Crimson", 0xFA0B090A, 0xFF2B2527, 0xFF1C1819, 0xFF4B3D41, 0xFFFFFFFF, 0xFFE50914, 0xFFFFFFFF, 0xFF140F11, false),
+        new FkbTheme("Sunset",  0xFA1C120C, 0xFF543624, 0xFF3A2316, 0xFF6E4730, 0xFFFFFFFF, 0xFFFB923C, 0xFF181920, 0xFF261810, false),
+        new FkbTheme("Emerald", 0xFA0A2214, 0xFF2E734A, 0xFF1F5234, 0xFF3A8A5B, 0xFFFFFFFF, 0xFF34D399, 0xFF071A0E, 0xFF0F2D1A, false),
+        new FkbTheme("Ocean",   0xFA0B172E, 0xFF30558E, 0xFF223E69, 0xFF3E69AD, 0xFFFFFFFF, 0xFF38BDF8, 0xFF081426, 0xFF10203D, false),
+        new FkbTheme("Rose",    0xFA1F0C10, 0xFF692B36, 0xFF4A1D25, 0xFF823644, 0xFFFFFFFF, 0xFFFB7185, 0xFF181920, 0xFF291015, false)
     };
 
     private final Listener listener;
@@ -120,6 +128,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private boolean resizeMode = false;
     private boolean navPadMode = false;
     private boolean numpadActive = false;
+    private boolean pcInputLockActive = false;
     private boolean mouseGhosted = false;
     private static final int NAV_PAD_W_DP = 218;
     private static final int NAV_PAD_H_DP = 202;
@@ -138,14 +147,60 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     };
 
     private final LinearLayout cardRoot;
+    private final FrameLayout topBarSlot;
+    private final View topBarDivider;
     private final LinearLayout toolbarRow;
     private final View dragGripPill;
     private final TextView langBtn;
     private final ToolbarIconView navPadBtn;
     private final TextView numPadBtn;
+    private final ToolbarIconView micBtn;
+    private final ToolbarIconView lockBtn;
     private final ToolbarIconView themeBtn;
     private final ToolbarIconView resizeBtn;
     private final ToolbarIconView closeBtn;
+
+    private final LinearLayout voiceBarRow;
+    private final View voiceRecDot;
+    private final View[] voiceWaveBars = new View[5];
+    private final GradientDrawable[] voiceWaveDrawables = new GradientDrawable[5];
+    private final TextView voiceTimerTxt;
+    private final TextView voiceHintTxt;
+    private final ToolbarIconView voiceStopBtn;
+    private final FashaVoiceEngine voiceEngine;
+    private boolean voiceActive = false;
+    private boolean pendingVoiceStartAfterPerm = false;
+    private long voiceStartMs = 0L;
+    private float currentVoiceLevel = 0.08f;
+    private int voiceWaveStep = 0;
+
+    private final Runnable voiceTickTask = new Runnable() {
+        @Override public void run() {
+            if (!voiceActive) return;
+            long sec = Math.max(0L, (System.currentTimeMillis() - voiceStartMs) / 1000L);
+            voiceTimerTxt.setText(String.format(java.util.Locale.US, "%d:%02d", sec / 60L, sec % 60L));
+            voiceRecDot.setAlpha(((sec % 2L) == 0L) ? 1f : 0.35f);
+            uiHandler.postDelayed(this, 500L);
+        }
+    };
+
+    private final Runnable voiceWaveTask = new Runnable() {
+        @Override public void run() {
+            if (!voiceActive) return;
+            voiceWaveStep++;
+            float lvl = currentVoiceLevel;
+            for (int i = 0; i < voiceWaveBars.length; i++) {
+                float phase = (float) Math.sin(voiceWaveStep * 0.45 + i * 0.95);
+                float hFrac = clampFloat(0.24f + lvl * (0.62f + 0.28f * phase), 0.20f, 1.0f);
+                ViewGroup.LayoutParams lp = voiceWaveBars[i].getLayoutParams();
+                if (lp != null) {
+                    lp.height = Math.max(dp(4), Math.round(dp(18) * hFrac));
+                    voiceWaveBars[i].setLayoutParams(lp);
+                }
+            }
+            uiHandler.postDelayed(this, 65L);
+        }
+    };
 
     private final LinearLayout resizePresetRow;
     private final List<TextView> presetChips = new ArrayList<TextView>();
@@ -169,18 +224,22 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         cardRoot = new LinearLayout(ctx);
         cardRoot.setOrientation(LinearLayout.VERTICAL);
-        cardRoot.setPadding(dp(6), dp(6), dp(6), dp(10));
+        cardRoot.setPadding(0, 0, 0, dp(6));
         cardRoot.setClickable(true);
         cardRoot.setClipChildren(false);
         cardRoot.setClipToPadding(false);
         if (Build.VERSION.SDK_INT >= 21) cardRoot.setElevation(dp(22));
         addView(cardRoot, new LayoutParams(dp(kbWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // ─── 1. Clean iOS Minimalist Toolbar + Drag Handle ───
+        // ─── 1. Fasha Top Suggestion/Toolbar Strip (40dp edge-to-edge + inline voice recording) ───
+        topBarSlot = new FrameLayout(ctx);
+        topBarSlot.setClipChildren(false);
+        topBarSlot.setClipToPadding(false);
+
         toolbarRow = new LinearLayout(ctx);
         toolbarRow.setOrientation(LinearLayout.HORIZONTAL);
         toolbarRow.setGravity(Gravity.CENTER_VERTICAL);
-        toolbarRow.setPadding(dp(4), dp(1), dp(4), dp(4));
+        toolbarRow.setPadding(dp(8), 0, dp(8), 0);
 
         langBtn = makeToolPill(isArabic ? "ع" : "EN", new OnClickListener() {
             @Override public void onClick(View v) {
@@ -188,7 +247,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 setArabic(!isArabic);
             }
         });
-        toolbarRow.addView(langBtn, new LinearLayout.LayoutParams(dp(34), dp(30)));
+        toolbarRow.addView(langBtn, new LinearLayout.LayoutParams(dp(32), dp(30)));
 
         navPadBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_ARROWS, new OnClickListener() {
             @Override public void onClick(View v) {
@@ -206,7 +265,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 setNumpadMode(!numpadActive);
             }
         });
-        numPadBtn.setTextSize(11f);
+        numPadBtn.setTextSize(11.5f);
         LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(dp(34), dp(30));
         numLp.setMarginStart(dp(4));
         toolbarRow.addView(numPadBtn, numLp);
@@ -214,9 +273,21 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         // Center Drag Handle
         FrameLayout dragArea = new FrameLayout(ctx);
         dragGripPill = new View(ctx);
-        dragArea.addView(dragGripPill, new FrameLayout.LayoutParams(dp(32), dp(4), Gravity.CENTER));
+        dragArea.addView(dragGripPill, new FrameLayout.LayoutParams(dp(26), dp(3), Gravity.CENTER));
         dragArea.setOnTouchListener(cardDragTouchListener);
-        toolbarRow.addView(dragArea, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        toolbarRow.addView(dragArea, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        lockBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_UNLOCK, new OnClickListener() {
+            @Override public void onClick(View v) {
+                taptic(v);
+                if (FloatingFashaKeyboardView.this.listener != null) {
+                    FloatingFashaKeyboardView.this.listener.onTogglePcInputLock();
+                }
+            }
+        });
+        LinearLayout.LayoutParams lkLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        lkLp.setMarginEnd(dp(3));
+        toolbarRow.addView(lockBtn, lkLp);
 
         themeBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_PALETTE, new OnClickListener() {
             @Override public void onClick(View v) {
@@ -227,7 +298,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
         });
         LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        thLp.setMarginEnd(dp(4));
+        thLp.setMarginEnd(dp(3));
         toolbarRow.addView(themeBtn, thLp);
 
         resizeBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_RESIZE, new OnClickListener() {
@@ -237,7 +308,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
         });
         LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        rsLp.setMarginEnd(dp(4));
+        rsLp.setMarginEnd(dp(3));
         toolbarRow.addView(resizeBtn, rsLp);
 
         closeBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_CLOSE, new OnClickListener() {
@@ -248,16 +319,149 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 }
             }
         });
-        toolbarRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        clLp.setMarginEnd(dp(6));
+        toolbarRow.addView(closeBtn, clLp);
 
-        cardRoot.addView(toolbarRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+        micBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_MIC, null);
+        micBtn.setOnTouchListener(new OnTouchListener() {
+            private long downAt = 0L;
+            private boolean stoppedOnDown = false;
+
+            @Override public boolean onTouch(View v, MotionEvent ev) {
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                    taptic(v);
+                    if (voiceEngine.isActive()) {
+                        stoppedOnDown = true;
+                        voiceEngine.stopListening();
+                    } else {
+                        stoppedOnDown = false;
+                        downAt = System.currentTimeMillis();
+                        voiceEngine.setEnglishFrankoMode(!isArabic);
+                        voiceEngine.startListening();
+                    }
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                    if (stoppedOnDown) {
+                        stoppedOnDown = false;
+                    } else if (voiceEngine.isActive() && (System.currentTimeMillis() - downAt) >= 650L) {
+                        voiceEngine.stopListening();
+                    }
+                    return true;
+                }
+                return true;
+            }
+        });
+        toolbarRow.addView(micBtn, new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+        topBarSlot.addView(toolbarRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Inline Voice Recording Strip inside the exact same 40dp top bar (zero vertical jump!)
+        voiceBarRow = new LinearLayout(ctx);
+        voiceBarRow.setOrientation(LinearLayout.HORIZONTAL);
+        voiceBarRow.setGravity(Gravity.CENTER_VERTICAL);
+        voiceBarRow.setPadding(dp(10), 0, dp(8), 0);
+        voiceBarRow.setVisibility(GONE);
+
+        voiceRecDot = new View(ctx);
+        voiceRecDot.setBackground(makePillBg(0xFFFF3B30, 99));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        dotLp.setMarginEnd(dp(6));
+        voiceBarRow.addView(voiceRecDot, dotLp);
+
+        for (int i = 0; i < voiceWaveBars.length; i++) {
+            View bar = new View(ctx);
+            GradientDrawable bd = new GradientDrawable();
+            bd.setColor(0xFFFF3B30);
+            bd.setCornerRadius(dp(99));
+            voiceWaveDrawables[i] = bd;
+            bar.setBackground(bd);
+            voiceWaveBars[i] = bar;
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(3), dp(6));
+            blp.setMarginEnd(dp(2));
+            voiceBarRow.addView(bar, blp);
+        }
+
+        voiceTimerTxt = new TextView(ctx);
+        voiceTimerTxt.setText("0:00");
+        voiceTimerTxt.setTextSize(11.5f);
+        voiceTimerTxt.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.setMarginStart(dp(5));
+        tLp.setMarginEnd(dp(8));
+        voiceBarRow.addView(voiceTimerTxt, tLp);
+
+        voiceHintTxt = new TextView(ctx);
+        voiceHintTxt.setTextSize(12.5f);
+        voiceHintTxt.setSingleLine(true);
+        voiceHintTxt.setEllipsize(TextUtils.TruncateAt.START);
+        voiceHintTxt.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        voiceBarRow.addView(voiceHintTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        voiceStopBtn = new ToolbarIconView(ctx, ToolbarIconView.ICON_STOP, new OnClickListener() {
+            @Override public void onClick(View v) {
+                taptic(v);
+                voiceEngine.stopListening();
+            }
+        });
+        LinearLayout.LayoutParams vstLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        vstLp.setMarginStart(dp(6));
+        voiceBarRow.addView(voiceStopBtn, vstLp);
+
+        topBarSlot.addView(voiceBarRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        cardRoot.addView(topBarSlot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        topBarDivider = new View(ctx);
+        cardRoot.addView(topBarDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
 
         // ─── 2. Instant Preset Templates Bar (shown in Resize Mode) ───
         resizePresetRow = buildPresetBar(ctx);
         resizePresetRow.setVisibility(GONE);
         cardRoot.addView(resizePresetRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        voiceEngine = new FashaVoiceEngine(ctx, new FashaVoiceEngine.Callback() {
+            @Override public void onVoiceStateChanged(boolean active, boolean ready) {
+                setVoiceUiActive(active, ready);
+            }
+            @Override public void onVoiceRms(float normalized) {
+                currentVoiceLevel = normalized > currentVoiceLevel
+                        ? normalized
+                        : clampFloat(currentVoiceLevel * 0.65f + normalized * 0.35f, 0.08f, 1f);
+            }
+            @Override public void onVoiceLivePreview(String previewText) {
+                if (voiceActive && previewText != null && !previewText.trim().isEmpty()) {
+                    voiceHintTxt.setText(previewText.trim());
+                }
+            }
+            @Override public void onVoiceIncrementalEdit(int deleteCount, String appendText) {
+                if (FloatingFashaKeyboardView.this.listener != null) {
+                    FloatingFashaKeyboardView.this.listener.onLiveEdit(deleteCount, appendText);
+                }
+            }
+            @Override public void onVoiceWordCommitted(String committedText) {}
+            @Override public void onVoiceError(String message) {
+                if (message != null && !message.trim().isEmpty()) {
+                    Toast.makeText(getContext().getApplicationContext(), message, Toast.LENGTH_SHORT).show();
+                }
+            }
+            @Override public void onPermissionRequired() {
+                pendingVoiceStartAfterPerm = true;
+                if (FloatingFashaKeyboardView.this.listener != null) {
+                    FloatingFashaKeyboardView.this.listener.onRequestMicPermission();
+                }
+            }
+        });
 
         // ─── 3. Fasha/iOS-Styled Key Grid ───
         keyGrid = new FashaMiniGridView(ctx);
@@ -458,6 +662,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     public void beginMouseGhost() {
         if (getVisibility() != VISIBLE || resizeMode) return;
+        if (voiceEngine != null) voiceEngine.preWarm();
         uiHandler.removeCallbacks(restoreGhostTask);
         if (!mouseGhosted) {
             mouseGhosted = true;
@@ -473,6 +678,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     public void scheduleMouseGhostRestore(long delayMs) {
         if (!mouseGhosted || getVisibility() != VISIBLE) return;
+        if (voiceEngine != null) voiceEngine.preWarm();
         uiHandler.removeCallbacks(restoreGhostTask);
         uiHandler.postDelayed(restoreGhostTask, delayMs);
     }
@@ -687,26 +893,92 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     private void setArabic(boolean ar) {
         isArabic = ar;
         prefs.edit().putBoolean(KEY_LANG_AR, isArabic).apply();
+        if (voiceEngine != null) voiceEngine.setEnglishFrankoMode(!isArabic);
         if (numpadActive) setNumpadMode(false);
         keyGrid.setArabic(isArabic);
         updateToolbarStates();
     }
 
+    public void onMicPermissionResult(boolean granted) {
+        if (granted && pendingVoiceStartAfterPerm) {
+            pendingVoiceStartAfterPerm = false;
+            voiceEngine.setEnglishFrankoMode(!isArabic);
+            voiceEngine.startListening();
+        } else {
+            pendingVoiceStartAfterPerm = false;
+        }
+    }
+
+    public void stopVoiceIfActive() {
+        if (voiceEngine != null && voiceEngine.isActive()) {
+            voiceEngine.cancelImmediate();
+        }
+    }
+
+    public void destroyVoice() {
+        if (voiceEngine != null) {
+            voiceEngine.destroy();
+        }
+    }
+
+    private void setVoiceUiActive(boolean active, boolean ready) {
+        voiceActive = active;
+        setKeepScreenOn(active);
+        if (active) {
+            if (voiceBarRow.getVisibility() != VISIBLE) {
+                voiceStartMs = System.currentTimeMillis();
+                currentVoiceLevel = 0.14f;
+                voiceTimerTxt.setText("0:00");
+                toolbarRow.setVisibility(GONE);
+                voiceBarRow.setVisibility(VISIBLE);
+                uiHandler.removeCallbacks(voiceTickTask);
+                uiHandler.postDelayed(voiceTickTask, 500L);
+                uiHandler.removeCallbacks(voiceWaveTask);
+                uiHandler.post(voiceWaveTask);
+            }
+            voiceHintTxt.setText(ready
+                    ? (isArabic ? "🎙️ اتكلم دلوقتي!" : "🎙️ Speak now!")
+                    : (isArabic ? "🎙️ اتكلم..." : "🎙️ Listening..."));
+        } else {
+            uiHandler.removeCallbacks(voiceTickTask);
+            uiHandler.removeCallbacks(voiceWaveTask);
+            voiceBarRow.setVisibility(GONE);
+            toolbarRow.setVisibility(VISIBLE);
+        }
+        updateToolbarStates();
+    }
+
     private void applyTheme() {
         FkbTheme t = THEMES[themeIdx];
-        int strokeCol = t.light ? 0x1C000000 : 0x28FFFFFF;
+        int strokeCol = t.light ? 0x1C000000 : 0x22FFFFFF;
+        float rad = dp(16);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(t.bg);
-        bg.setCornerRadius(dp(24));
+        bg.setCornerRadius(rad);
         bg.setStroke(Math.max(1, dp(1)), strokeCol);
         cardRoot.setBackground(bg);
 
-        dragGripPill.setBackground(makePillBg(t.light ? 0x3A000000 : 0x44FFFFFF, 99));
+        GradientDrawable topBg = new GradientDrawable();
+        topBg.setColor(t.toolbarBg);
+        topBg.setCornerRadii(new float[] { rad, rad, rad, rad, 0f, 0f, 0f, 0f });
+        topBarSlot.setBackground(topBg);
+        topBarDivider.setBackgroundColor(t.light ? 0x16000000 : 0x18FFFFFF);
+
+        dragGripPill.setBackground(makePillBg(t.light ? 0x33000000 : 0x38FFFFFF, 99));
+        if (voiceTimerTxt != null) voiceTimerTxt.setTextColor(t.text);
+        if (voiceHintTxt != null) voiceHintTxt.setTextColor(t.light ? 0xFF2C2D35 : 0xFFE4E4E7);
+        if (voiceStopBtn != null) styleMicRingBtn(voiceStopBtn, true, t);
         keyGrid.setTheme(t);
         navPadGrid.setTheme(t);
         resizeFrameOverlay.setTheme(t);
         updateToolbarStates();
         updatePresetHighlights();
+    }
+
+    public void setPcInputLockActive(boolean active) {
+        if (this.pcInputLockActive == active) return;
+        this.pcInputLockActive = active;
+        updateToolbarStates();
     }
 
     private void updateToolbarStates() {
@@ -716,6 +988,24 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         styleToolPill(numPadBtn, numpadActive, t);
 
         styleIconBtn(navPadBtn, navPadMode, false, t);
+        if (micBtn != null) {
+            micBtn.setKind(voiceActive ? ToolbarIconView.ICON_STOP : ToolbarIconView.ICON_MIC);
+            styleMicRingBtn(micBtn, voiceActive, t);
+        }
+        if (lockBtn != null) {
+            lockBtn.setKind(pcInputLockActive ? ToolbarIconView.ICON_LOCK : ToolbarIconView.ICON_UNLOCK);
+            if (pcInputLockActive) {
+                GradientDrawable d = new GradientDrawable();
+                d.setShape(GradientDrawable.OVAL);
+                d.setColor(0x38F5A623);
+                d.setStroke(Math.max(1, dp(1)), 0xCCF5A623);
+                lockBtn.setBackground(d);
+                lockBtn.setColors(0xFFF5A623);
+            } else {
+                lockBtn.setBackground(null);
+                lockBtn.setColors(t.light ? 0xFF44474E : 0xFFD4D4D8);
+            }
+        }
         styleIconBtn(themeBtn, false, false, t);
         styleIconBtn(resizeBtn, resizeMode, false, t);
         styleIconBtn(closeBtn, false, true, t);
@@ -723,32 +1013,48 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private void styleToolPill(TextView tv, boolean active, FkbTheme t) {
         if (tv == null) return;
-        GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(dp(10));
+        int idleTint = t.light ? 0xFF44474E : 0xFFD4D4D8;
         if (active) {
+            GradientDrawable d = new GradientDrawable();
+            d.setCornerRadius(dp(9));
             d.setColor(t.accent);
             tv.setTextColor(t.accentInk);
+            tv.setBackground(d);
         } else {
-            d.setColor(t.specialBg);
-            tv.setTextColor(t.text);
+            tv.setTextColor(idleTint);
+            tv.setBackground(null);
         }
-        tv.setBackground(d);
     }
 
-    private void styleIconBtn(ToolbarIconView iv, boolean active, boolean isRedClose, FkbTheme t) {
+    private void styleIconBtn(ToolbarIconView iv, boolean active, boolean isClose, FkbTheme t) {
         if (iv == null) return;
-        GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(dp(10));
-        if (isRedClose) {
-            d.setColor(0x33FF3B30);
-            d.setStroke(Math.max(1, dp(1)), 0x66FF3B30);
-            iv.setColors(t.light ? 0xFFFF3B30 : 0xFFFF453A);
-        } else if (active) {
+        int idleTint = t.light ? 0xFF44474E : 0xFFD4D4D8;
+        if (active) {
+            GradientDrawable d = new GradientDrawable();
+            d.setCornerRadius(dp(9));
             d.setColor(t.accent);
             iv.setColors(t.accentInk);
+            iv.setBackground(d);
+        } else if (isClose) {
+            iv.setColors(t.light ? 0xCC44474E : 0xCCD4D4D8);
+            iv.setBackground(null);
         } else {
-            d.setColor(t.specialBg);
-            iv.setColors(t.text);
+            iv.setColors(idleTint);
+            iv.setBackground(null);
+        }
+    }
+
+    private void styleMicRingBtn(ToolbarIconView iv, boolean recording, FkbTheme t) {
+        if (iv == null) return;
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        if (recording) {
+            d.setColor(0xFFFF3B30);
+            iv.setColors(0xFFFFFFFF);
+        } else {
+            d.setColor(Color.TRANSPARENT);
+            d.setStroke(Math.max(1, dp(1)), t.light ? 0x26000000 : 0x36FFFFFF);
+            iv.setColors(t.light ? 0xFF44474E : 0xFFD4D4D8);
         }
         iv.setBackground(d);
     }
@@ -758,6 +1064,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     }
 
     public void showAnimated() {
+        if (voiceEngine != null) voiceEngine.preWarm();
         uiHandler.removeCallbacks(restoreGhostTask);
         mouseGhosted = false;
         if (Build.VERSION.SDK_INT >= 21) {
@@ -789,6 +1096,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     }
 
     public void hideAnimated() {
+        if (voiceEngine != null) voiceEngine.preWarm();
         uiHandler.removeCallbacks(restoreGhostTask);
         mouseGhosted = false;
         if (resizeMode) setResizeMode(false);
@@ -904,6 +1212,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
     private void commitTextDirect(String text) {
         if (text == null || text.isEmpty() || listener == null) return;
+        if (voiceEngine != null && voiceEngine.isActive()) voiceEngine.onManualEdit();
         listener.onCommitText(text);
     }
 
@@ -935,8 +1244,12 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         static final int ICON_RESIZE = 2;
         static final int ICON_CLOSE = 3;
         static final int ICON_ARROWS = 4;
+        static final int ICON_MIC = 5;
+        static final int ICON_STOP = 6;
+        static final int ICON_LOCK = 7;
+        static final int ICON_UNLOCK = 8;
 
-        private final int kind;
+        private int kind;
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
@@ -950,7 +1263,14 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             strokePaint.setStrokeCap(Paint.Cap.ROUND);
             strokePaint.setStrokeJoin(Paint.Join.ROUND);
             fillPaint.setStyle(Paint.Style.FILL);
-            setOnClickListener(click);
+            if (click != null) setOnClickListener(click);
+        }
+
+        void setKind(int newKind) {
+            if (this.kind != newKind) {
+                this.kind = newKind;
+                invalidate();
+            }
         }
 
         void setColors(int color) {
@@ -1024,6 +1344,45 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     path.moveTo(cx - arm + ah, cy - ah); path.lineTo(cx - arm, cy); path.lineTo(cx - arm + ah, cy + ah);
                     path.moveTo(cx + arm - ah, cy - ah); path.lineTo(cx + arm, cy); path.lineTo(cx + arm - ah, cy + ah);
                     c.drawPath(path, strokePaint);
+                }
+            } else if (kind == ICON_MIC) {
+                strokePaint.setColor(iconColor);
+                strokePaint.setStrokeWidth(1.75f * d);
+                tmpRect.set(cx - 2.6f * d, cy - 6.6f * d, cx + 2.6f * d, cy + 1.4f * d);
+                c.drawRoundRect(tmpRect, 2.6f * d, 2.6f * d, strokePaint);
+                tmpRect.set(cx - 4.8f * d, cy - 3.6f * d, cx + 4.8f * d, cy + 4.0f * d);
+                c.drawArc(tmpRect, 0f, 180f, false, strokePaint);
+                c.drawLine(cx, cy + 4.0f * d, cx, cy + 6.8f * d, strokePaint);
+                c.drawLine(cx - 2.8f * d, cy + 6.8f * d, cx + 2.8f * d, cy + 6.8f * d, strokePaint);
+            } else if (kind == ICON_STOP) {
+                fillPaint.setColor(iconColor);
+                float half = 4.2f * d;
+                tmpRect.set(cx - half, cy - half, cx + half, cy + half);
+                c.drawRoundRect(tmpRect, 1.8f * d, 1.8f * d, fillPaint);
+            } else if (kind == ICON_LOCK || kind == ICON_UNLOCK) {
+                strokePaint.setColor(iconColor);
+                strokePaint.setStrokeWidth(1.65f * d);
+                fillPaint.setColor(iconColor);
+                // Padlock body
+                float bw = 10.0f * d, bh = 7.4f * d;
+                float topBody = cy - 0.6f * d;
+                tmpRect.set(cx - bw * 0.5f, topBody, cx + bw * 0.5f, topBody + bh);
+                if (kind == ICON_LOCK) {
+                    c.drawRoundRect(tmpRect, 2.0f * d, 2.0f * d, fillPaint);
+                } else {
+                    c.drawRoundRect(tmpRect, 2.0f * d, 2.0f * d, strokePaint);
+                }
+                // Shackle arch (closed for LOCK, slightly lifted/open for UNLOCK)
+                float shR = 3.0f * d;
+                if (kind == ICON_LOCK) {
+                    tmpRect.set(cx - shR, topBody - shR * 1.9f, cx + shR, topBody + shR * 0.2f);
+                    c.drawArc(tmpRect, 180f, 180f, false, strokePaint);
+                    c.drawLine(cx - shR, topBody - shR * 0.85f, cx - shR, topBody + 0.3f * d, strokePaint);
+                    c.drawLine(cx + shR, topBody - shR * 0.85f, cx + shR, topBody + 0.3f * d, strokePaint);
+                } else {
+                    tmpRect.set(cx - shR, topBody - shR * 2.15f, cx + shR, topBody - shR * 0.05f);
+                    c.drawArc(tmpRect, 180f, 165f, false, strokePaint);
+                    c.drawLine(cx - shR, topBody - shR * 1.1f, cx - shR, topBody + 0.2f * d, strokePaint);
                 }
             }
         }
@@ -1251,7 +1610,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             frameRect.set(ins, ins, w - ins, h - ins);
             int strokeCol = theme.light ? 0xCC1A1C20 : 0xCCFFFFFF;
             dashPaint.setColor(strokeCol);
-            c.drawRoundRect(frameRect, 24f * d, 24f * d, dashPaint);
+            c.drawRoundRect(frameRect, 16f * d, 16f * d, dashPaint);
 
             handleFillPaint.setColor(theme.accent);
             handleStrokePaint.setColor(theme.accentInk);
@@ -1289,7 +1648,9 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             if (act == MotionEvent.ACTION_DOWN) {
                 if (isInsideChild(closeBtn, x, y) || isInsideChild(resizeBtn, x, y)
-                        || isInsideChild(themeBtn, x, y) || isInsideChild(langBtn, x, y)) {
+                        || isInsideChild(themeBtn, x, y) || isInsideChild(langBtn, x, y)
+                        || isInsideChild(navPadBtn, x, y) || isInsideChild(numPadBtn, x, y)
+                        || isInsideChild(micBtn, x, y)) {
                     return false;
                 }
                 for (TextView chip : presetChips) {
@@ -1451,12 +1812,15 @@ public class FloatingFashaKeyboardView extends FrameLayout {
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private final Paint popupPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path iconPath = new Path();
         private final Rect textBounds = new Rect();
         private final RectF tmpRect = new RectF();
+        private final RectF smileArcRect = new RectF();
+        private final Typeface regularTf = Typeface.create("sans-serif", Typeface.NORMAL);
         private final Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final Typeface boldTf = Typeface.create("sans-serif-medium", Typeface.BOLD);
 
@@ -1501,6 +1865,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             borderPaint.setStyle(Paint.Style.STROKE);
             textPaint.setTextAlign(Paint.Align.CENTER);
             subPaint.setTextAlign(Paint.Align.CENTER);
+            hintPaint.setTextAlign(Paint.Align.RIGHT);
             iconStrokePaint.setStyle(Paint.Style.STROKE);
             iconStrokePaint.setStrokeCap(Paint.Cap.ROUND);
             iconStrokePaint.setStrokeJoin(Paint.Join.ROUND);
@@ -1551,8 +1916,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             float d = getResources().getDisplayMetrics().density;
             float sideM = 3.5f * d;
-            float gapX = 3.2f * d;
-            float gapY = 4.4f * d;
+            float gapX = 4.2f * d;
+            float gapY = 6.2f * d;
             float availW = w - sideM * 2f;
 
             if (emojiMode) {
@@ -1593,25 +1958,29 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             if (numpadMode) {
                 String[][] numRows = new String[][] {
-                    { "1", "2", "3", "⌫" },
-                    { "4", "5", "6", "-" },
-                    { "7", "8", "9", "+" },
+                    { "1", "2", "3", "-" },
+                    { "4", "5", "6", "+" },
+                    { "7", "8", "9", "⌫" },
                     { "ABC", "0", ".", "↵" }
                 };
-                float topM = 5f * d, botM = 9f * d;
-                float nGapX = 5.5f * d, nGapY = 5.5f * d;
-                float nSide = 6f * d;
+                float topM = 6f * d, botM = 6f * d;
+                float nGapX = 6f * d, nGapY = 6f * d;
+                float actionGapX = nGapX * 1.25f;
+                float nSide = 7f * d;
                 float nAvailW = w - nSide * 2f;
                 float nAvailH = Math.max(60f, h - topM - botM - 3f * nGapY);
-                float cellW = (nAvailW - 3f * nGapX) / 4f;
+                float specialColW = clampFloat(nAvailW * 0.222f, 40f * d, 84f * d);
+                float numW = (nAvailW - 2f * nGapX - actionGapX - specialColW) / 3f;
                 float cellH = nAvailH / 4f;
+                float specialX = nSide + 3f * numW + 2f * nGapX + actionGapX;
                 for (int r = 0; r < 4; r++) {
                     float yTop = topM + r * (cellH + nGapY);
                     for (int c = 0; c < 4; c++) {
                         String lbl = numRows[r][c];
-                        float x = nSide + c * (cellW + nGapX);
+                        float x = (c == 3) ? specialX : (nSide + c * (numW + nGapX));
+                        float cw = (c == 3) ? specialColW : numW;
                         boolean spec = (c == 3) || "ABC".equals(lbl);
-                        cells.add(new KeyCell(lbl, new RectF(x, yTop, x + cellW, yTop + cellH), spec));
+                        cells.add(new KeyCell(lbl, new RectF(x, yTop, x + cw, yTop + cellH), spec));
                     }
                 }
                 return;
@@ -1624,9 +1993,9 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             int rowCount = rows.length;
             boolean hasNum = rowCount == 5 && ("1".equals(rows[0][0]) || "١".equals(rows[0][0]));
-            float topM = 3f * d, botM = 9f * d;
+            float topM = 5f * d, botM = 5f * d;
             float availH = Math.max(60f, h - topM - botM - (rowCount - 1) * gapY);
-            float numWeight = hasNum ? 0.94f : 1.0f;
+            float numWeight = hasNum ? 0.85f : 1.0f;
             float totWeight = hasNum ? (rowCount - 1) + numWeight : rowCount;
             float unitH = availH / totWeight;
             float stdW = (availW - gapX * 9f) / 10f;
@@ -1689,7 +2058,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                             cells.add(new KeyCell(row[c], new RectF(x, yTop, x + stdW, yBot), false));
                         }
                     } else {
-                        float arGap = 2.6f * d;
+                        float arGap = 3.2f * d;
                         float arW = (availW - 10 * arGap) / 11f;
                         for (int c = 0; c < row.length; c++) {
                             float x = sideM + c * (arW + arGap);
@@ -1723,31 +2092,113 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     || "ABC".equals(l) || "=\\<".equals(l) || "↵".equals(l) || "😊".equals(l);
         }
 
+        private String cornerHintFor(String label) {
+            if (".".equals(label)) return arabicMode ? "؟" : "?";
+            if (",".equals(label)) return "!";
+            if ("،".equals(label)) return "؟";
+            if (":".equals(label)) return "؛";
+            return null;
+        }
+
+        private String numericSubLabel(String digit) {
+            if ("2".equals(digit)) return "ABC";
+            if ("3".equals(digit)) return "DEF";
+            if ("4".equals(digit)) return "GHI";
+            if ("5".equals(digit)) return "JKL";
+            if ("6".equals(digit)) return "MNO";
+            if ("7".equals(digit)) return "PQRS";
+            if ("8".equals(digit)) return "TUV";
+            if ("9".equals(digit)) return "WXYZ";
+            return null;
+        }
+
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density;
-            float rad = 9.5f * d;
+            float rad = 5.5f * d;
 
             if (emojiMode) {
                 drawEmojiGrid(c, d, rad);
                 return;
             }
 
-            shadowPaint.setColor(theme.light ? 0x22000000 : 0x50000000);
-            borderPaint.setStrokeWidth(0.7f * d);
-            borderPaint.setColor(theme.light ? 0x16000000 : 0x1CFFFFFF);
+            shadowPaint.setColor(theme.light ? 0x30000000 : 0x78000000);
+            borderPaint.setStrokeWidth(0.75f * d);
+            borderPaint.setColor(theme.light ? 0x18000000 : ("AMOLED".equals(theme.name) ? 0x26FFFFFF : 0x18FFFFFF));
 
             for (KeyCell cell : cells) {
                 boolean pressed = (cell == pressedCell) || (cell == spaceCell && isSpaceDown);
                 boolean isEnter = "↵".equals(cell.label);
                 boolean isShiftActive = "⇧".equals(cell.label) && (shiftOnce || capsLock);
+                boolean isAccentKey = isEnter || isShiftActive;
+                float topOff = pressed ? 1.0f * d : 0f;
+                RectF dr = tmpRect;
+                dr.set(cell.rect.left, cell.rect.top + topOff, cell.rect.right, cell.rect.bottom + topOff);
 
-                tmpRect.set(cell.rect.left, cell.rect.top + 1.2f * d, cell.rect.right, cell.rect.bottom + 1.2f * d);
-                c.drawRoundRect(tmpRect, rad, rad, shadowPaint);
+                if (numpadMode) {
+                    boolean isDigit = cell.label.length() == 1 && Character.isDigit(cell.label.charAt(0));
+                    boolean isSpecialSurface = !isDigit && !isEnter;
+                    float inset = pressed ? 1.0f * d : 0f;
+                    dr.set(cell.rect.left + inset, cell.rect.top + inset + (pressed ? 0.7f * d : 0f),
+                            cell.rect.right - inset, cell.rect.bottom - inset + (pressed ? 0.7f * d : 0f));
+                    float pillRad = Math.min(dr.width(), dr.height()) * (isSpecialSurface ? 0.50f : 0.46f);
+                    float shOff = pressed ? 0.25f * d : (isEnter ? 1.7f * d : 1.35f * d);
+                    c.drawRoundRect(dr.left, dr.top + shOff, dr.right, dr.bottom + shOff, pillRad, pillRad, shadowPaint);
+                    keyPaint.setColor(pressed && isEnter ? darkenColor(theme.accent, 0.78f)
+                            : (pressed ? theme.pressedBg : (isEnter ? theme.accent : (isSpecialSurface ? theme.specialBg : theme.keyBg))));
+                    c.drawRoundRect(dr, pillRad, pillRad, keyPaint);
+                    if (!isEnter) c.drawRoundRect(dr, pillRad, pillRad, borderPaint);
 
-                if (isEnter) {
-                    keyPaint.setColor(pressed ? darkenColor(theme.accent, 0.8f) : theme.accent);
-                } else if (isShiftActive) {
-                    keyPaint.setColor(theme.accent);
+                    int ink = isEnter ? theme.accentInk : theme.text;
+                    float cx = dr.centerX(), cy = dr.centerY();
+                    if ("⌫".equals(cell.label)) {
+                        drawBackspaceIcon(c, dr, ink, d);
+                    } else if ("↵".equals(cell.label)) {
+                        drawReturnIcon(c, dr, ink, d);
+                    } else if ("-".equals(cell.label)) {
+                        iconStrokePaint.setColor(ink);
+                        iconStrokePaint.setStrokeWidth(2.1f * d);
+                        float hw = 6.2f * d;
+                        c.drawLine(cx - hw, cy, cx + hw, cy, iconStrokePaint);
+                    } else if ("+".equals(cell.label)) {
+                        iconStrokePaint.setColor(ink);
+                        iconStrokePaint.setStrokeWidth(2.1f * d);
+                        float arm = 5.8f * d;
+                        c.drawLine(cx - arm, cy, cx + arm, cy, iconStrokePaint);
+                        c.drawLine(cx, cy - arm, cx, cy + arm, iconStrokePaint);
+                    } else if (".".equals(cell.label)) {
+                        iconFillPaint.setColor(ink);
+                        c.drawCircle(cx, cy, 2.6f * d, iconFillPaint);
+                    } else if ("ABC".equals(cell.label)) {
+                        String lbl = arabicMode ? "أ ب ج" : "ABC";
+                        textPaint.setColor(ink);
+                        textPaint.setTypeface(regularTf);
+                        textPaint.setTextSize(Math.min(13.0f * d, dr.height() * 0.38f));
+                        textPaint.getTextBounds(lbl, 0, lbl.length(), textBounds);
+                        c.drawText(lbl, cx, cy - textBounds.exactCenterY(), textPaint);
+                    } else {
+                        String sub = dr.height() >= 38f * d ? numericSubLabel(cell.label) : null;
+                        textPaint.setColor(ink);
+                        textPaint.setTypeface(regularTf);
+                        textPaint.setTextSize(Math.min(sub != null ? 20.5f * d : 22.0f * d, dr.height() * 0.56f));
+                        float dCy = sub != null ? (cy - 4.2f * d) : cy;
+                        textPaint.getTextBounds(cell.label, 0, cell.label.length(), textBounds);
+                        c.drawText(cell.label, cx, dCy - textBounds.exactCenterY(), textPaint);
+                        if (sub != null) {
+                            subPaint.setColor(theme.light ? 0x841F2329 : 0x80E2E8F0);
+                            subPaint.setTypeface(regularTf);
+                            subPaint.setTextSize(7.6f * d);
+                            subPaint.getTextBounds(sub, 0, sub.length(), textBounds);
+                            c.drawText(sub, cx, cy + 9.5f * d - textBounds.exactCenterY(), subPaint);
+                        }
+                    }
+                    continue;
+                }
+
+                float shOff = pressed ? 0.2f * d : 1.15f * d;
+                c.drawRoundRect(dr.left, dr.top + shOff, dr.right, dr.bottom + shOff, rad, rad, shadowPaint);
+
+                if (isAccentKey) {
+                    keyPaint.setColor(pressed ? darkenColor(theme.accent, 0.78f) : theme.accent);
                 } else if (pressed) {
                     keyPaint.setColor(theme.pressedBg);
                 } else if (cell.isSpecial) {
@@ -1755,70 +2206,102 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 } else {
                     keyPaint.setColor(theme.keyBg);
                 }
-                c.drawRoundRect(cell.rect, rad, rad, keyPaint);
-                c.drawRoundRect(cell.rect, rad, rad, borderPaint);
+                c.drawRoundRect(dr, rad, rad, keyPaint);
+                if (!isAccentKey) {
+                    c.drawRoundRect(dr, rad, rad, borderPaint);
+                }
 
-                int ink = (isEnter || isShiftActive) ? theme.accentInk : theme.text;
+                int ink = isAccentKey ? theme.accentInk : theme.text;
                 if (" ".equals(cell.label)) {
-                    String spLabel = arabicMode ? "العربية" : "English";
-                    subPaint.setColor(theme.light ? 0xAA1A1C20 : 0xBBFFFFFF);
-                    subPaint.setTypeface(mediumTf);
-                    subPaint.setTextSize(Math.min(13.5f * d, cell.rect.height() * 0.42f));
+                    String spLabel = (pressed && isSpaceSwiped)
+                            ? (arabicMode ? "‹  العربية  ›" : "‹  English  ›")
+                            : (arabicMode ? "العربية" : "English");
+                    subPaint.setColor(theme.light ? 0xFF4B5563 : 0xFFD1D5E0);
+                    subPaint.setTypeface(regularTf);
+                    subPaint.setTextSize(Math.min(13.2f * d, dr.height() * 0.40f));
                     subPaint.getTextBounds(spLabel, 0, spLabel.length(), textBounds);
-                    c.drawText(spLabel, cell.rect.centerX(), cell.rect.centerY() - textBounds.exactCenterY(), subPaint);
+                    c.drawText(spLabel, dr.centerX(), dr.centerY() - textBounds.exactCenterY(), subPaint);
                 } else if ("⇧".equals(cell.label)) {
-                    drawShiftIcon(c, cell.rect, ink, shiftOnce || capsLock, capsLock, d);
+                    drawShiftIcon(c, dr, ink, shiftOnce || capsLock, capsLock, d);
                 } else if ("⌫".equals(cell.label)) {
-                    drawBackspaceIcon(c, cell.rect, ink, d);
+                    drawBackspaceIcon(c, dr, ink, d);
                 } else if ("↵".equals(cell.label)) {
-                    drawReturnIcon(c, cell.rect, ink, d);
+                    drawReturnIcon(c, dr, ink, d);
+                } else if ("😊".equals(cell.label)) {
+                    drawEmojiIcon(c, dr, ink, d);
                 } else {
                     String disp = displayLabel(cell.label);
+                    if ("ABC".equals(disp) && arabicMode && (symbolsMode || advSymbolsMode)) {
+                        disp = "أ ب ج";
+                    }
                     boolean smallFn = disp.length() > 1 && !"لا".equals(disp);
                     float ts = smallFn
-                            ? Math.min(16.5f * d, Math.min(cell.rect.height() * 0.44f, cell.rect.width() * 0.34f))
-                            : Math.min(28f * d, Math.min(cell.rect.height() * 0.64f, cell.rect.width() * 0.72f));
+                            ? Math.min(13.8f * d, Math.min(dr.height() * 0.42f, dr.width() * 0.34f))
+                            : Math.min(22.0f * d, Math.min(dr.height() * 0.62f, dr.width() * 0.72f));
                     textPaint.setTextSize(ts);
-                    textPaint.setTypeface(smallFn ? boldTf : mediumTf);
+                    textPaint.setTypeface(regularTf);
                     textPaint.setColor(ink);
                     textPaint.getTextBounds(disp, 0, disp.length(), textBounds);
-                    c.drawText(disp, cell.rect.centerX(), cell.rect.centerY() - textBounds.exactCenterY(), textPaint);
+                    c.drawText(disp, dr.centerX(), dr.centerY() - textBounds.exactCenterY(), textPaint);
+
+                    if (!symbolsMode && !advSymbolsMode) {
+                        String hint = cornerHintFor(cell.label);
+                        if (hint != null) {
+                            hintPaint.setColor(theme.light ? 0xA53C4043 : 0xA5BDC1C6);
+                            hintPaint.setTypeface(regularTf);
+                            hintPaint.setTextSize(clampFloat(9.5f * d, 6.5f * d, 11.2f * d));
+                            c.drawText(hint, dr.right - 3.5f * d, dr.top + dr.height() * 0.28f, hintPaint);
+                        }
+                    }
                 }
             }
 
-            // Floating key preview popup (only for non-special single-char keys)
-            if (pressedCell != null && variationKey == null && !pressedCell.isSpecial && !" ".equals(pressedCell.label)) {
+            // Fasha Circular Floating Key Tap Preview Popup (only for non-special single-char keys)
+            if (!numpadMode && pressedCell != null && variationKey == null && !pressedCell.isSpecial && !" ".equals(pressedCell.label)) {
                 String disp = displayLabel(pressedCell.label);
-                float pw = Math.max(pressedCell.rect.width() * 1.22f, 32f * d);
-                float ph = pressedCell.rect.height() * 1.15f;
-                float cx = pressedCell.rect.centerX();
-                float top = pressedCell.rect.top - ph - 3f * d;
-                tmpRect.set(cx - pw * 0.5f, top, cx + pw * 0.5f, top + ph);
-                popupPaint.setColor(theme.light ? Color.WHITE : 0xFF2B2F3C);
-                c.drawRoundRect(tmpRect, 10f * d, 10f * d, popupPaint);
-                c.drawRoundRect(tmpRect, 10f * d, 10f * d, borderPaint);
-                textPaint.setTextSize(Math.min(24f * d, ph * 0.58f));
-                textPaint.setTypeface(mediumTf);
-                textPaint.setColor(theme.text);
+                float circleR = Math.min(24f * d, Math.max(pressedCell.rect.width() * 0.68f, 18f * d));
+                float minCx = circleR + 3f * d;
+                float maxCx = Math.max(minCx, getWidth() - circleR - 3f * d);
+                float cx = clampFloat(pressedCell.rect.centerX(), minCx, maxCx);
+                float cy = pressedCell.rect.top - circleR - 4f * d;
+                popupPaint.setColor(theme.light ? 0x35000000 : 0x60000000);
+                c.drawCircle(cx, cy + 2.5f * d, circleR, popupPaint);
+                popupPaint.setColor(theme.light ? Color.WHITE : 0xFF202430);
+                c.drawCircle(cx, cy, circleR, popupPaint);
+                borderPaint.setColor(theme.light ? 0x22000000 : 0x38FFFFFF);
+                c.drawCircle(cx, cy, circleR, borderPaint);
+                textPaint.setTextSize(Math.min(23f * d, circleR * 1.12f));
+                textPaint.setTypeface(regularTf);
+                textPaint.setColor(theme.light ? 0xFF1B1C22 : Color.WHITE);
                 textPaint.getTextBounds(disp, 0, disp.length(), textBounds);
-                c.drawText(disp, tmpRect.centerX(), tmpRect.centerY() - textBounds.exactCenterY(), textPaint);
+                c.drawText(disp, cx, cy - textBounds.exactCenterY(), textPaint);
             }
 
-            // Long-press variation bubble
+            // Fasha Stadium-Pill Long-Press Variation Bubble
             if (variationKey != null && variations != null && !variations.isEmpty()) {
-                popupPaint.setColor(theme.light ? Color.WHITE : 0xFF252836);
-                c.drawRoundRect(variationRect, 11f * d, 11f * d, popupPaint);
-                c.drawRoundRect(variationRect, 11f * d, 11f * d, borderPaint);
+                float popRad = variationRect.height() * 0.5f;
+                popupPaint.setColor(0x66000000);
+                tmpRect.set(variationRect.left, variationRect.top + 3f * d, variationRect.right, variationRect.bottom + 3f * d);
+                c.drawRoundRect(tmpRect, popRad, popRad, popupPaint);
+                int popBg = theme.light ? Color.WHITE : 0xFF202430;
+                popupPaint.setColor(popBg);
+                c.drawRoundRect(variationRect, popRad, popRad, popupPaint);
+                borderPaint.setColor(theme.light ? 0x2D000000 : 0x46FFFFFF);
+                c.drawRoundRect(variationRect, popRad, popRad, borderPaint);
                 for (int i = 0; i < variations.size() && i < variationSlotRects.size(); i++) {
                     RectF sr = variationSlotRects.get(i);
+                    float slotR = Math.min(sr.width(), sr.height()) * 0.5f - 1.5f * d;
                     if (i == selectedVarIdx) {
                         keyPaint.setColor(theme.accent);
-                        c.drawRoundRect(sr, 8f * d, 8f * d, keyPaint);
+                        c.drawCircle(sr.centerX(), sr.centerY(), slotR * 1.08f, keyPaint);
+                    } else {
+                        keyPaint.setColor(theme.light ? 0x10000000 : 0x19FFFFFF);
+                        c.drawCircle(sr.centerX(), sr.centerY(), slotR, keyPaint);
                     }
                     String v = (shiftOnce || capsLock) ? variations.get(i).toUpperCase() : variations.get(i);
-                    textPaint.setTextSize(Math.min(20f * d, sr.height() * 0.56f));
-                    textPaint.setTypeface(mediumTf);
-                    textPaint.setColor(i == selectedVarIdx ? theme.accentInk : theme.text);
+                    textPaint.setTextSize(i == selectedVarIdx ? Math.min(20f * d, sr.height() * 0.58f) : Math.min(17.5f * d, sr.height() * 0.50f));
+                    textPaint.setTypeface(regularTf);
+                    textPaint.setColor(i == selectedVarIdx ? theme.accentInk : (theme.light ? 0xFF1B1C22 : 0xFFE6E9F4));
                     textPaint.getTextBounds(v, 0, v.length(), textBounds);
                     c.drawText(v, sr.centerX(), sr.centerY() - textBounds.exactCenterY(), textPaint);
                 }
@@ -1905,24 +2388,47 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             }
         }
 
-        private void drawBackspaceIcon(Canvas c, RectF r, int ink, float d) {
-            float sz = Math.min(r.height() * 0.46f, r.width() * 0.50f);
+        private void drawEmojiIcon(Canvas c, RectF r, int ink, float d) {
+            float scale = Math.min(r.height() / (44f * d), r.width() / (32f * d));
+            scale = clampFloat(scale, 0.55f, 1.20f);
             float cx = r.centerX(), cy = r.centerY();
-            float w = sz * 1.15f, h = sz * 0.78f;
-            float l = cx - w * 0.5f, right = cx + w * 0.5f, t = cy - h * 0.5f, b = cy + h * 0.5f;
-            float tipX = l + w * 0.26f;
+            float rad = 7.6f * d * scale;
             iconStrokePaint.setColor(ink);
-            iconStrokePaint.setStrokeWidth(Math.max(1.8f * d, sz * 0.11f));
+            iconStrokePaint.setStrokeWidth(1.45f * d * scale);
+            iconFillPaint.setColor(ink);
+            c.drawCircle(cx, cy, rad, iconStrokePaint);
+            float eyeDist = 2.8f * d * scale;
+            float eyeY = cy - 1.7f * d * scale;
+            float eyeR = 1.05f * d * scale;
+            c.drawCircle(cx - eyeDist, eyeY, eyeR, iconFillPaint);
+            c.drawCircle(cx + eyeDist, eyeY, eyeR, iconFillPaint);
+            float smW = 4.1f * d * scale;
+            float smH = 3.2f * d * scale;
+            smileArcRect.set(cx - smW, cy - 0.8f * d * scale, cx + smW, cy + smH);
+            c.drawArc(smileArcRect, 30f, 120f, false, iconStrokePaint);
+        }
+
+        private void drawBackspaceIcon(Canvas c, RectF r, int ink, float d) {
+            float sz = Math.min(r.height() * 0.44f, r.width() * 0.48f);
+            float cx = r.centerX(), cy = r.centerY();
+            float w = sz * 1.12f, h = sz * 0.76f;
+            float l = cx - w * 0.5f, right = cx + w * 0.5f, t = cy - h * 0.5f, b = cy + h * 0.5f;
+            float tipX = l + w * 0.28f;
+            float cr = 2.0f * d;
+            iconStrokePaint.setColor(ink);
+            iconStrokePaint.setStrokeWidth(Math.max(1.55f * d, sz * 0.10f));
             iconPath.reset();
             iconPath.moveTo(l, cy);
             iconPath.lineTo(tipX, t);
-            iconPath.lineTo(right, t);
-            iconPath.lineTo(right, b);
+            iconPath.lineTo(right - cr, t);
+            iconPath.quadTo(right, t, right, t + cr);
+            iconPath.lineTo(right, b - cr);
+            iconPath.quadTo(right, b, right - cr, b);
             iconPath.lineTo(tipX, b);
             iconPath.close();
             c.drawPath(iconPath, iconStrokePaint);
             float xOff = (tipX + right) * 0.5f;
-            float xr = h * 0.23f;
+            float xr = h * 0.22f;
             c.drawLine(xOff - xr, cy - xr, xOff + xr, cy + xr, iconStrokePaint);
             c.drawLine(xOff + xr, cy - xr, xOff - xr, cy + xr, iconStrokePaint);
         }
@@ -2465,6 +2971,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     @Override
     protected void onDetachedFromWindow() {
         navPadGrid.cancelRepeat();
+        destroyVoice();
         uiHandler.removeCallbacksAndMessages(null);
         super.onDetachedFromWindow();
     }

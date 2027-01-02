@@ -135,6 +135,7 @@ public class RemotePcActivity extends Activity {
     private volatile int h264FrameCount = 0;
     private long lastBackPressMs = 0L;
     private volatile boolean privacyOn = false;
+    private volatile boolean inputLockOn = false;
     private volatile String activeBaseUrl = "";
     private volatile String activeEdgeIp = "";
     private volatile long lastUserActionMs = 0L;
@@ -193,6 +194,7 @@ public class RemotePcActivity extends Activity {
     private FrameLayout screenStageWrap;
     private LinearLayout portraitPadSection;
     private FrameLayout liveTrackpadArea;
+    private static final int REQ_MIC_PERM = 9102;
     private FloatingFashaKeyboardView floatingKb = null;
     private volatile boolean pcAudioOn = false;
     private volatile WsTunnelSocket pcAudioWs = null;
@@ -498,6 +500,7 @@ public class RemotePcActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (floatingKb != null) floatingKb.stopVoiceIfActive();
         keepVisibleInRecents();
         releaseAllStickyMods();
         if (screenCanvas != null) screenCanvas.cancelActiveDrag();
@@ -516,6 +519,7 @@ public class RemotePcActivity extends Activity {
         stopPcAudio();
         if (scrollWheelBar != null) scrollWheelBar.releaseAudio();
         releaseH264Decoder();
+        if (floatingKb != null) floatingKb.destroyVoice();
         closePcInputWebSocket();
     }
 
@@ -527,6 +531,7 @@ public class RemotePcActivity extends Activity {
         stopPcAudio();
         if (scrollWheelBar != null) scrollWheelBar.releaseAudio();
         releaseH264Decoder();
+        if (floatingKb != null) floatingKb.destroyVoice();
         closePcInputWebSocket();
         mainHandler.removeCallbacksAndMessages(null);
         try { inputExec.shutdownNow(); } catch (Exception ignored) {}
@@ -2235,6 +2240,10 @@ public class RemotePcActivity extends Activity {
                 notifyUserActivity();
                 sendLiveEdit(0, text);
             }
+            @Override public void onLiveEdit(int deleteCount, String appendText) {
+                notifyUserActivity();
+                sendLiveEdit(deleteCount, appendText);
+            }
             @Override public void onKeyAction(String namedKey) {
                 notifyUserActivity();
                 if ("backspace".equals(namedKey)) {
@@ -2255,6 +2264,14 @@ public class RemotePcActivity extends Activity {
                 if ("alt".equals(modName)) return modAlt;
                 if ("win".equals(modName)) return modWin;
                 return false;
+            }
+            @Override public void onRequestMicPermission() {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    requestPermissions(new String[] { android.Manifest.permission.RECORD_AUDIO }, REQ_MIC_PERM);
+                }
+            }
+            @Override public void onTogglePcInputLock() {
+                togglePcInputLock();
             }
             @Override public void onCloseRequested() {
                 hideLiveKeyboard();
@@ -3264,6 +3281,16 @@ public class RemotePcActivity extends Activity {
         }, 35L);
     }
 
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC_PERM) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if (floatingKb != null) floatingKb.onMicPermissionResult(granted);
+        }
+    }
+
     private void showLiveKeyboard() {
         keyboardOpen = true;
         kbPeekScreen = false;
@@ -3285,6 +3312,7 @@ public class RemotePcActivity extends Activity {
 
     private void hideLiveKeyboard() {
         keyboardOpen = false;
+        if (floatingKb != null) floatingKb.stopVoiceIfActive();
         lastManualKbHideMs = SystemClock.uptimeMillis();
         setKbKeysExpanded(false);
         releaseAllStickyMods();
@@ -3642,6 +3670,36 @@ public class RemotePcActivity extends Activity {
                     act ? TalqaTheme.calmActivePill(this, pal, 12) : TalqaTheme.card(this, pal.surface2, 12),
                     pal.ripple));
         }
+    }
+
+    private void updateInputLockUi() {
+        if (floatingKb != null) {
+            floatingKb.setPcInputLockActive(inputLockOn);
+        }
+    }
+
+    private void togglePcInputLock() {
+        final boolean target = !inputLockOn;
+        infoExec.execute(new Runnable() {
+            @Override
+            public void run() {
+                JSONObject resp = postPcApiJson("/api/pc-remote/input-lock", "{\"enabled\":" + target + "}");
+                final boolean ok = resp != null && resp.optBoolean("ok", false);
+                if (ok) inputLockOn = resp.optBoolean("enabled", target);
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        updateInputLockUi();
+                        if (ok) {
+                            Toast.makeText(RemotePcActivity.this,
+                                    inputLockOn
+                                            ? t("PC Keyboard & Mouse Locked — Mobile control active!", "\u062a\u0645 \u0642\u0641\u0644 \u0643\u064a\u0628\u0648\u0631\u062f \u0648\u0645\u0627\u0648\u0633 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u2014 \u0627\u0644\u062a\u062d\u0643\u0645 \u0645\u0646 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644 \u0634\u063a\u0627\u0644!")
+                                            : t("PC Keyboard & Mouse Unlocked", "\u062a\u0645 \u0641\u0643 \u0642\u0641\u0644 \u0643\u064a\u0628\u0648\u0631\u062f \u0648\u0645\u0627\u0648\u0633 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631"),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void updatePrivacyUi() {
@@ -4350,6 +4408,7 @@ public class RemotePcActivity extends Activity {
                     if (pcWs != null && !base.equals(pcWsUrl)) closePcInputWebSocket();
                     pcOnline = true;
                     privacyOn = j.optBoolean("privacy", false);
+                    inputLockOn = j.optBoolean("inputLock", false);
                     if (!qualityUserPicked) {
                         qualityMode = QUAL_FAST;
                     }
@@ -4368,6 +4427,7 @@ public class RemotePcActivity extends Activity {
                             setStatusDotColor("#E50914");
                             updateQualityButtonStyle();
                             updatePrivacyUi();
+                            updateInputLockUi();
                             if (macInfoTxt != null && !pcMac.isEmpty()) macInfoTxt.setText("MAC: " + pcMac);
                         }
                     });

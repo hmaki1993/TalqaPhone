@@ -2379,6 +2379,7 @@ const LAN_PHONE_ROUTES = new Set([
   '/api/pc-remote/input',
   '/api/pc-remote/power',
   '/api/pc-remote/privacy',
+  '/api/pc-remote/input-lock',
   '/api/pc-remote/open',
   '/api/web-session/create',
   '/api/web-session/list',
@@ -2735,12 +2736,13 @@ async function handleHttpRequest(req, res) {
 
     if (p === '/api/pc-remote/info') {
       const infoRaw = await sendPcRemoteCmd('INFO', 3000);
-      let sw = 1920, sh = 1080, privacy = false;
+      let sw = 1920, sh = 1080, privacy = false, inputLock = false;
       if (infoRaw && infoRaw.startsWith('OK|')) {
         const ps = infoRaw.split('|');
         sw = parseInt(ps[1], 10) || 1920;
         sh = parseInt(ps[2], 10) || 1080;
         privacy = ps[3] === '1';
+        inputLock = ps[4] === '1';
       }
       return json(res, {
         ok: true,
@@ -2750,6 +2752,7 @@ async function handleHttpRequest(req, res) {
         screenW: sw,
         screenH: sh,
         privacy,
+        inputLock,
         remoteUrl: remoteTunnel.getRemoteUrl() || '',
         remoteEdgeIp: (typeof remoteTunnel.getRemoteEdgeIp === 'function' ? remoteTunnel.getRemoteEdgeIp() : '') || ''
       });
@@ -2761,6 +2764,17 @@ async function handleHttpRequest(req, res) {
       if (body.toggle) arg = 'toggle';
       else if (typeof body.enabled === 'boolean') arg = body.enabled ? 'on' : 'off';
       const out = await sendPcRemoteCmd('PRIVACY|' + arg, 3500);
+      const ok = !!(out && out.startsWith('OK|'));
+      const enabled = ok ? out.split('|')[1] === '1' : false;
+      return json(res, { ok, enabled });
+    }
+
+    if (p === '/api/pc-remote/input-lock' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      let arg = 'status';
+      if (body.toggle) arg = 'toggle';
+      else if (typeof body.enabled === 'boolean') arg = body.enabled ? 'on' : 'off';
+      const out = await sendPcRemoteCmd('INPUTLOCK|' + arg, 3500);
       const ok = !!(out && out.startsWith('OK|'));
       const enabled = ok ? out.split('|')[1] === '1' : false;
       return json(res, { ok, enabled });

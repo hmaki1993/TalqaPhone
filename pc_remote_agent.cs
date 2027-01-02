@@ -55,7 +55,12 @@ class PcRemoteAgent
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
     [DllImport("powrprof.dll", SetLastError = true)] static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto)] static extern IntPtr GetModuleHandle(string lpModuleName);
 
+    delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
     delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -332,6 +337,190 @@ class PcRemoteAgent
         }
     }
 
+    // ─── PC Physical Input Lock (Blocks physical KB & Mouse, ALLOWS injected TalqaPhone mobile input!) ───
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_KEYDOWN_LL = 0x0100;
+    private const int WM_KEYUP_LL = 0x0101;
+    private const int WM_SYSKEYDOWN_LL = 0x0104;
+    private const int WM_SYSKEYUP_LL = 0x0105;
+    private const uint LLKHF_INJECTED = 0x00000010;
+    private const uint LLKHF_LOWER_IL_INJECTED = 0x00000002;
+    private const uint LLMHF_INJECTED = 0x00000001;
+    private const uint LLMHF_LOWER_IL_INJECTED = 0x00000002;
+
+    private static readonly object inputLockSync = new object();
+    private static volatile bool inputLockActive = false;
+    private static Thread inputLockThread = null;
+    private static Form inputLockPumpForm = null;
+    private static IntPtr inputLockKbHook = IntPtr.Zero;
+    private static IntPtr inputLockMouseHook = IntPtr.Zero;
+    private static LowLevelHookProc inputLockKbProc = null;
+    private static LowLevelHookProc inputLockMouseProc = null;
+    private static bool physCtrlDown = false;
+    private static bool physAltDown = false;
+
+    private static IntPtr InputLockMouseCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && inputLockActive)
+            {
+                // MSLLHOOKSTRUCT: pt.x (0), pt.y (4), mouseData (8), flags (12)
+                uint flags = (uint)Marshal.ReadInt32(lParam, 12);
+                if ((flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0)
+                {
+                    // Allow remote mouse input injected by TalqaPhone mobile!
+                    return CallNextHookEx(inputLockMouseHook, nCode, wParam, lParam);
+                }
+                return (IntPtr)1;
+            }
+        }
+        catch { }
+        return CallNextHookEx(inputLockMouseHook, nCode, wParam, lParam);
+    }
+
+    private static IntPtr InputLockKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && inputLockActive)
+            {
+                // KBDLLHOOKSTRUCT: vkCode (0), scanCode (4), flags (8)
+                int vkCode = Marshal.ReadInt32(lParam, 0);
+                uint flags = (uint)Marshal.ReadInt32(lParam, 8);
+                if ((flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0)
+                {
+                    // Allow remote keyboard input injected by TalqaPhone mobile!
+                    return CallNextHookEx(inputLockKbHook, nCode, wParam, lParam);
+                }
+
+                // Emergency local PC unlock: physical Ctrl + Alt + Esc
+                int msg = wParam.ToInt32();
+                bool isDown = (msg == WM_KEYDOWN_LL || msg == WM_SYSKEYDOWN_LL);
+                bool isUp = (msg == WM_KEYUP_LL || msg == WM_SYSKEYUP_LL);
+                if (vkCode == 0xA2 || vkCode == 0xA3 || vkCode == 0x11) { if (isDown) physCtrlDown = true; else if (isUp) physCtrlDown = false; }
+                if (vkCode == 0xA4 || vkCode == 0xA5 || vkCode == 0x12) { if (isDown) physAltDown = true; else if (isUp) physAltDown = false; }
+                if (isDown && vkCode == 0x1B && physCtrlDown && physAltDown)
+                {
+                    physCtrlDown = false;
+                    physAltDown = false;
+                    ThreadPool.QueueUserWorkItem(_ => SetInputLock(false));
+                    return (IntPtr)1;
+                }
+
+                return (IntPtr)1;
+            }
+        }
+        catch { }
+        return CallNextHookEx(inputLockKbHook, nCode, wParam, lParam);
+    }
+
+    static string SetInputLock(bool enable)
+    {
+        lock (inputLockSync)
+        {
+            if (enable)
+            {
+                if (inputLockActive && inputLockPumpForm != null && !inputLockPumpForm.IsDisposed)
+                    return "OK|1";
+
+                physCtrlDown = false;
+                physAltDown = false;
+                var ready = new ManualResetEventSlim(false);
+                string errMsg = null;
+
+                inputLockThread = new Thread(() =>
+                {
+                    try
+                    {
+                        var pump = new Form
+                        {
+                            ShowInTaskbar = false,
+                            FormBorderStyle = FormBorderStyle.None,
+                            Opacity = 0,
+                            Size = new Size(1, 1),
+                            StartPosition = FormStartPosition.Manual,
+                            Location = new Point(-32000, -32000)
+                        };
+                        inputLockPumpForm = pump;
+                        pump.Load += (s, e) =>
+                        {
+                            try
+                            {
+                                IntPtr hMod = GetModuleHandle(null);
+                                inputLockKbProc = InputLockKeyboardCallback;
+                                inputLockMouseProc = InputLockMouseCallback;
+                                inputLockKbHook = SetWindowsHookEx(WH_KEYBOARD_LL, inputLockKbProc, hMod, 0);
+                                inputLockMouseHook = SetWindowsHookEx(WH_MOUSE_LL, inputLockMouseProc, hMod, 0);
+                                if (inputLockKbHook != IntPtr.Zero && inputLockMouseHook != IntPtr.Zero)
+                                {
+                                    inputLockActive = true;
+                                }
+                                else
+                                {
+                                    errMsg = "hook_install_failed";
+                                    if (inputLockKbHook != IntPtr.Zero) { UnhookWindowsHookEx(inputLockKbHook); inputLockKbHook = IntPtr.Zero; }
+                                    if (inputLockMouseHook != IntPtr.Zero) { UnhookWindowsHookEx(inputLockMouseHook); inputLockMouseHook = IntPtr.Zero; }
+                                    pump.Close();
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                errMsg = ex.Message;
+                                inputLockActive = false;
+                                try { pump.Close(); } catch { }
+                            }
+                            finally
+                            {
+                                try { ready.Set(); } catch (ObjectDisposedException) { }
+                            }
+                        };
+                        pump.FormClosed += (s, e) =>
+                        {
+                            inputLockActive = false;
+                            if (inputLockKbHook != IntPtr.Zero) { try { UnhookWindowsHookEx(inputLockKbHook); } catch { } inputLockKbHook = IntPtr.Zero; }
+                            if (inputLockMouseHook != IntPtr.Zero) { try { UnhookWindowsHookEx(inputLockMouseHook); } catch { } inputLockMouseHook = IntPtr.Zero; }
+                            if (inputLockPumpForm == pump) inputLockPumpForm = null;
+                        };
+                        Application.Run(pump);
+                    }
+                    catch (Exception ex)
+                    {
+                        errMsg = ex.Message;
+                        inputLockActive = false;
+                        try { ready.Set(); } catch (ObjectDisposedException) { }
+                    }
+                });
+                inputLockThread.SetApartmentState(ApartmentState.STA);
+                inputLockThread.IsBackground = true;
+                inputLockThread.Start();
+
+                bool signaled = ready.Wait(2000);
+                ready.Dispose();
+                return (signaled && inputLockActive) ? "OK|1" : ("ERR|InputLockFailed:" + (errMsg ?? "timeout"));
+            }
+            else
+            {
+                inputLockActive = false;
+                physCtrlDown = false;
+                physAltDown = false;
+                var f = inputLockPumpForm;
+                if (f != null && !f.IsDisposed)
+                {
+                    try
+                    {
+                        if (f.IsHandleCreated)
+                            f.BeginInvoke(new Action(() => { try { f.Close(); } catch { } }));
+                    }
+                    catch { }
+                }
+                inputLockPumpForm = null;
+                return "OK|0";
+            }
+        }
+    }
+
     static void Main(string[] args)
     {
         try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch { }
@@ -354,6 +543,7 @@ class PcRemoteAgent
             {
                 ReleaseAllHeldMods();
                 SetPrivacyMode(false);
+                SetInputLock(false);
                 break;
             }
             try
@@ -373,6 +563,7 @@ class PcRemoteAgent
         }
         ReleaseAllHeldMods();
         SetPrivacyMode(false);
+        SetInputLock(false);
     }
 
     static string HandleCommand(string cmd)
@@ -384,7 +575,7 @@ class PcRemoteAgent
         {
             int sw = GetSystemMetrics(0);
             int sh = GetSystemMetrics(1);
-            return "OK|" + sw + "|" + sh + "|" + (privacyActive ? "1" : "0");
+            return "OK|" + sw + "|" + sh + "|" + (privacyActive ? "1" : "0") + "|" + (inputLockActive ? "1" : "0");
         }
         if (op == "PRIVACY" && parts.Length >= 2)
         {
@@ -393,6 +584,14 @@ class PcRemoteAgent
             if (m == "off" || m == "0" || m == "false") return SetPrivacyMode(false);
             if (m == "toggle") return SetPrivacyMode(!privacyActive);
             return "OK|" + (privacyActive ? "1" : "0");
+        }
+        if (op == "INPUTLOCK" && parts.Length >= 2)
+        {
+            string m = parts[1].ToLowerInvariant();
+            if (m == "on" || m == "1" || m == "true") return SetInputLock(true);
+            if (m == "off" || m == "0" || m == "false") return SetInputLock(false);
+            if (m == "toggle") return SetInputLock(!inputLockActive);
+            return "OK|" + (inputLockActive ? "1" : "0");
         }
         if (op == "SCREEN_MEM" && parts.Length >= 3)
         {
