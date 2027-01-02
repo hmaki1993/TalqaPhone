@@ -41,6 +41,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
     public interface Listener {
         void onCommitText(String text);
         void onKeyAction(String namedKey);
+        void onScroll(int delta);
         void onToggleStickyMod(String modName);
         boolean isStickyModActive(String modName);
         void onCloseRequested();
@@ -1461,6 +1462,10 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
         private boolean delHoldActive = false;
         private boolean downCommitted = false;
+        private boolean isKbScrolling = false;
+        private float kbScrollX = 0f, kbScrollY = 0f, kbScrollLastY = 0f, kbScrollAccY = 0f;
+        private float kbScrollAlpha = 0f, kbScrollWheelOffset = 0f;
+        private long kbScrollLastSendMs = 0L;
         private final Runnable delRepeatTask = new Runnable() {
             @Override public void run() {
                 if (!delHoldActive) return;
@@ -1818,6 +1823,58 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     c.drawText(v, sr.centerX(), sr.centerY() - textBounds.exactCenterY(), textPaint);
                 }
             }
+
+            // Embedded on-finger Scroll Wheel Bar (appears under finger on vertical swipe anywhere on keyboard, melts away on release)
+            float targetScrollA = isKbScrolling ? 1f : 0f;
+            if (Math.abs(targetScrollA - kbScrollAlpha) > 0.01f) {
+                kbScrollAlpha += (targetScrollA - kbScrollAlpha) * (isKbScrolling ? 0.34f : 0.22f);
+                if (kbScrollAlpha < 0.02f && !isKbScrolling) kbScrollAlpha = 0f;
+                postInvalidateOnAnimation();
+            }
+            if (kbScrollAlpha > 0.02f) {
+                float a = kbScrollAlpha;
+                // Subtle dim veil over keys while scrolling
+                popupPaint.setColor(Color.argb(Math.round(92f * a), 8, 9, 14));
+                c.drawRoundRect(0f, 0f, getWidth(), getHeight(), 12f * d, 12f * d, popupPaint);
+
+                float barW = 28f * d;
+                float barH = Math.min(getHeight() - 16f * d, Math.max(96f * d, getHeight() * 0.80f));
+                float barCx = clampFloat(kbScrollX, barW * 0.5f + 8f * d, getWidth() - barW * 0.5f - 8f * d);
+                float barTop = (getHeight() - barH) * 0.5f;
+                float barBot = barTop + barH;
+                tmpRect.set(barCx - barW * 0.5f, barTop, barCx + barW * 0.5f, barBot);
+
+                // Frosted dark glass capsule
+                popupPaint.setColor(Color.argb(Math.round(236f * a), 16, 18, 26));
+                c.drawRoundRect(tmpRect, barW * 0.5f, barW * 0.5f, popupPaint);
+
+                // Hairline crimson border
+                iconStrokePaint.setColor(Color.argb(Math.round(165f * a), 229, 9, 20));
+                iconStrokePaint.setStrokeWidth(1.2f * d);
+                c.drawRoundRect(tmpRect, barW * 0.5f, barW * 0.5f, iconStrokePaint);
+
+                // Moving precision wheel grip ticks inside capsule
+                c.save();
+                c.clipRect(tmpRect.left + 3f * d, barTop + 10f * d, tmpRect.right - 3f * d, barBot - 10f * d);
+                float tickGap = 11f * d;
+                float startY = barTop + ((kbScrollWheelOffset % tickGap) + tickGap) % tickGap;
+                iconStrokePaint.setStrokeWidth(1.5f * d);
+                for (float ty = startY; ty <= barBot; ty += tickGap) {
+                    float distF = Math.abs(ty - kbScrollY) / (barH * 0.45f);
+                    float intensity = Math.max(0.18f, 1f - distF);
+                    iconStrokePaint.setColor(Color.argb(Math.round(140f * intensity * a), 229, 231, 235));
+                    float halfTw = (4.5f + 2.5f * intensity) * d;
+                    c.drawLine(barCx - halfTw, ty, barCx + halfTw, ty, iconStrokePaint);
+                }
+                c.restore();
+
+                // Active crimson thumb tracking finger Y
+                float thumbH = 26f * d;
+                float thumbCy = clampFloat(kbScrollY, barTop + thumbH * 0.5f + 4f * d, barBot - thumbH * 0.5f - 4f * d);
+                tmpRect.set(barCx - 3f * d, thumbCy - thumbH * 0.5f, barCx + 3f * d, thumbCy + thumbH * 0.5f);
+                keyPaint.setColor(Color.argb(Math.round(235f * a), 229, 9, 20));
+                c.drawRoundRect(tmpRect, 3f * d, 3f * d, keyPaint);
+            }
         }
 
         private void drawShiftIcon(Canvas c, RectF r, int ink, boolean active, boolean locked, float d) {
@@ -1972,6 +2029,8 @@ public class FloatingFashaKeyboardView extends FrameLayout {
 
             if (act == MotionEvent.ACTION_DOWN) {
                 touchDownX = x; touchDownY = y;
+                isKbScrolling = false;
+                kbScrollX = x; kbScrollY = y; kbScrollLastY = y; kbScrollAccY = 0f;
                 pressedCell = findCell(x, y);
                 isSpaceDown = (pressedCell != null && pressedCell == spaceCell);
                 isSpaceSwiped = false;
@@ -1984,23 +2043,15 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     taptic(this);
                     String lbl = pressedCell.label;
                     if ("⌫".equals(lbl)) {
-                        downCommitted = true;
-                        if (listener != null) listener.onKeyAction("backspace");
-                        uiHandler.postDelayed(longPressTask, 135L);
-                    } else if ("↵".equals(lbl)) {
-                        downCommitted = true;
-                        if (listener != null) listener.onKeyAction("enter");
-                    } else if (!isSpaceDown && !"⇧".equals(lbl) && !"?123".equals(lbl) && !"؟١٢٣".equals(lbl)
+                        uiHandler.postDelayed(longPressTask, 210L);
+                    } else if (!"↵".equals(lbl) && !isSpaceDown && !"⇧".equals(lbl) && !"?123".equals(lbl) && !"؟١٢٣".equals(lbl)
                             && !"=\\<".equals(lbl) && !"ABC".equals(lbl) && !"😊".equals(lbl)) {
                         String lk = lbl.length() == 1 ? lbl.toLowerCase() : lbl;
                         List<String> vars = VARIATIONS.get(lk);
-                        if (vars == null || vars.isEmpty()) {
-                            downCommitted = true;
-                            handleKeyTap(pressedCell);
-                        } else {
-                            uiHandler.postDelayed(longPressTask, 230L);
+                        if (vars != null && !vars.isEmpty()) {
+                            uiHandler.postDelayed(longPressTask, 240L);
                         }
-                    } else {
+                    } else if (isSpaceDown) {
                         uiHandler.postDelayed(longPressTask, 260L);
                     }
                 }
@@ -2060,6 +2111,44 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     }
                     return true;
                 }
+                if (!isKbScrolling && !delHoldActive && !isSpaceSwiped) {
+                    float moveDx = x - touchDownX;
+                    float moveDy = y - touchDownY;
+                    if (Math.abs(moveDy) >= 14f * d && Math.abs(moveDy) > Math.abs(moveDx) * 1.15f) {
+                        isKbScrolling = true;
+                        pressedCell = null;
+                        isSpaceDown = false;
+                        uiHandler.removeCallbacks(longPressTask);
+                        uiHandler.removeCallbacks(delRepeatTask);
+                        kbScrollX = x;
+                        kbScrollY = y;
+                        kbScrollLastY = y;
+                        kbScrollAccY = 0f;
+                        kbScrollLastSendMs = SystemClock.uptimeMillis();
+                        taptic(this);
+                        invalidate();
+                        return true;
+                    }
+                }
+                if (isKbScrolling) {
+                    float stepDy = y - kbScrollLastY;
+                    kbScrollLastY = y;
+                    kbScrollY = y;
+                    kbScrollAccY += stepDy;
+                    kbScrollWheelOffset += stepDy;
+                    long nowMs = SystemClock.uptimeMillis();
+                    if (nowMs - kbScrollLastSendMs >= 12L) {
+                        int dv = Math.round((kbScrollAccY / d) * 5.2f);
+                        if (Math.abs(dv) >= 4) {
+                            dv = Math.max(-180, Math.min(180, dv));
+                            kbScrollAccY -= (dv / 5.2f) * d;
+                            kbScrollLastSendMs = nowMs;
+                            if (listener != null) listener.onScroll(dv);
+                        }
+                    }
+                    invalidate();
+                    return true;
+                }
                 if (isSpaceDown && Math.abs(x - spaceDownX) > 26f * d) {
                     isSpaceSwiped = true;
                     uiHandler.removeCallbacks(longPressTask);
@@ -2072,6 +2161,20 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 uiHandler.removeCallbacks(delRepeatTask);
                 boolean wasDelHold = delHoldActive;
                 delHoldActive = false;
+
+                if (isKbScrolling) {
+                    int remDv = Math.round((kbScrollAccY / d) * 5.2f);
+                    if (Math.abs(remDv) >= 4 && listener != null) {
+                        listener.onScroll(Math.max(-180, Math.min(180, remDv)));
+                    }
+                    kbScrollAccY = 0f;
+                    isKbScrolling = false;
+                    pressedCell = null;
+                    isSpaceDown = false;
+                    isSpaceSwiped = false;
+                    invalidate();
+                    return true;
+                }
 
                 if (act == MotionEvent.ACTION_UP) {
                     if (variationKey != null && variations != null && selectedVarIdx >= 0 && selectedVarIdx < variations.size()) {

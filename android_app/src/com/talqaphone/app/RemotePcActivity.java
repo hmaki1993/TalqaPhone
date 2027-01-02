@@ -2243,6 +2243,10 @@ public class RemotePcActivity extends Activity {
                     sendKey(namedKey);
                 }
             }
+            @Override public void onScroll(int delta) {
+                notifyUserActivity();
+                sendCoalescedScroll(delta);
+            }
             @Override public void onToggleStickyMod(String modName) {
                 toggleStickyMod(modName);
             }
