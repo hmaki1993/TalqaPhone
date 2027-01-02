@@ -1746,21 +1746,30 @@ public class RemotePcActivity extends Activity {
             }
         }
         if (scrollWheelBar != null) {
-            if (activeTab != TAB_SCREEN && scrollWheelBar.isOpen()) {
-                scrollWheelBar.close();
-            } else if (scrollWheelBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) scrollWheelBar.getLayoutParams();
-                wlp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
-                int wantRm = isLandscape ? (dp(74) + Math.max(0, lastInsetRight)) : dp(8);
-                if (wlp.rightMargin != wantRm) {
-                    wlp.rightMargin = wantRm;
-                    scrollWheelBar.setLayoutParams(wlp);
+            boolean wantOpen = getSharedPreferences("talqa_phone", MODE_PRIVATE).getBoolean("scroll_bar_open", true);
+            if (activeTab != TAB_SCREEN) {
+                if (scrollWheelBar.isOpen()) scrollWheelBar.close(false);
+            } else {
+                if (wantOpen && !scrollWheelBar.isOpen()) {
+                    scrollWheelBar.show(false);
                 }
-                scrollWheelBar.post(new Runnable() {
-                    @Override public void run() {
-                        if (scrollWheelBar != null) scrollWheelBar.clampCurrentPosition();
+                if (scrollWheelBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) scrollWheelBar.getLayoutParams();
+                    wlp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+                    int wantRm = isLandscape ? (dp(74) + Math.max(0, lastInsetRight)) : dp(8);
+                    if (wlp.rightMargin != wantRm) {
+                        wlp.rightMargin = wantRm;
+                        scrollWheelBar.setLayoutParams(wlp);
                     }
-                });
+                    scrollWheelBar.post(new Runnable() {
+                        @Override public void run() {
+                            if (scrollWheelBar != null) {
+                                scrollWheelBar.restoreSavedPosition();
+                                scrollWheelBar.clampCurrentPosition();
+                            }
+                        }
+                    });
+                }
             }
         }
         if (openAppsOverlay != null && openAppsOverlay.isOpen() && (activeTab != TAB_SCREEN || (keyboardOpen && isLandscape))) {
@@ -2271,9 +2280,11 @@ public class RemotePcActivity extends Activity {
         orbLp.bottomMargin = dp(12);
         screenTabWrap.addView(radialOrbBtn, orbLp);
 
-        // Persistent Floating 3D Glass Mouse-Wheel Scroll Bar (stays open until user taps X, slim & draggable)
+        // Persistent Floating 3D Glass Mouse-Wheel Scroll Bar (visible by default unless user closes it; saves position per orientation)
         scrollWheelBar = new ScrollWheelBarView(this);
-        scrollWheelBar.setVisibility(View.GONE);
+        boolean scrollWantOpen = getSharedPreferences("talqa_phone", MODE_PRIVATE).getBoolean("scroll_bar_open", true);
+        scrollWheelBar.setVisibility(scrollWantOpen ? View.VISIBLE : View.GONE);
+        if (scrollWantOpen) scrollWheelBar.setOpenDirect(true);
         if (Build.VERSION.SDK_INT >= 21) scrollWheelBar.setElevation(dp(17));
         FrameLayout.LayoutParams swbLp = new FrameLayout.LayoutParams(dp(40), dp(216), Gravity.END | Gravity.CENTER_VERTICAL);
         swbLp.rightMargin = dp(8);
@@ -6453,20 +6464,30 @@ public class RemotePcActivity extends Activity {
 
         boolean isOpen() { return open; }
 
+        void setOpenDirect(boolean on) { open = on; }
+
         void toggle() {
-            if (open) close();
-            else show();
+            if (open) close(true);
+            else show(true);
         }
 
-        void show() {
+        void show() { show(true); }
+
+        void show(boolean persist) {
             removeCallbacks(inertiaTask);
             open = true;
+            if (persist) {
+                getSharedPreferences("talqa_phone", MODE_PRIVATE).edit().putBoolean("scroll_bar_open", true).apply();
+            }
             vel = 0f;
             accY = 0f;
             hapticAcc = 0f;
             setVisibility(View.VISIBLE);
             post(new Runnable() {
-                @Override public void run() { clampCurrentPosition(); }
+                @Override public void run() {
+                    restoreSavedPosition();
+                    clampCurrentPosition();
+                }
             });
             setAlpha(0f);
             setScaleX(0.85f);
@@ -6475,8 +6496,13 @@ public class RemotePcActivity extends Activity {
                     .setInterpolator(new android.view.animation.OvershootInterpolator(1.18f)).start();
         }
 
-        void close() {
+        void close() { close(true); }
+
+        void close(boolean persist) {
             removeCallbacks(inertiaTask);
+            if (persist) {
+                getSharedPreferences("talqa_phone", MODE_PRIVATE).edit().putBoolean("scroll_bar_open", false).apply();
+            }
             if (!open && getVisibility() != View.VISIBLE) return;
             open = false;
             vel = 0f;
@@ -6488,10 +6514,15 @@ public class RemotePcActivity extends Activity {
                     }).start();
         }
 
+        private String orientKeySuffix() { return isLandscape ? "_l" : "_p"; }
+
         void restoreSavedPosition() {
             SharedPreferences sp = getSharedPreferences("talqa_phone", MODE_PRIVATE);
-            setTranslationX(sp.getFloat("scroll_bar_tx", 0f));
-            setTranslationY(sp.getFloat("scroll_bar_ty", 0f));
+            String sfx = orientKeySuffix();
+            float tx = sp.contains("scroll_bar_tx" + sfx) ? sp.getFloat("scroll_bar_tx" + sfx, 0f) : 0f;
+            float ty = sp.contains("scroll_bar_ty" + sfx) ? sp.getFloat("scroll_bar_ty" + sfx, 0f) : 0f;
+            setTranslationX(tx);
+            setTranslationY(ty);
         }
 
         void clampCurrentPosition() {
@@ -6510,9 +6541,10 @@ public class RemotePcActivity extends Activity {
 
         private void saveAndClampPosition() {
             clampCurrentPosition();
+            String sfx = orientKeySuffix();
             getSharedPreferences("talqa_phone", MODE_PRIVATE).edit()
-                    .putFloat("scroll_bar_tx", getTranslationX())
-                    .putFloat("scroll_bar_ty", getTranslationY())
+                    .putFloat("scroll_bar_tx" + sfx, getTranslationX())
+                    .putFloat("scroll_bar_ty" + sfx, getTranslationY())
                     .apply();
         }
 
@@ -6834,7 +6866,7 @@ public class RemotePcActivity extends Activity {
         }
 
         private int totalSlots() {
-            return stackWins.isEmpty() ? 1 : (stackWins.size() + 2); // apps + Menu + Close App Tabs
+            return stackWins.isEmpty() ? 0 : (stackWins.size() + 1); // apps + Close App Tabs
         }
 
         private void computeCapsuleRect(int idx, int total, RectF out) {
@@ -6885,7 +6917,7 @@ public class RemotePcActivity extends Activity {
         }
 
         private void executeSlot(final int idx, final int actBtn) {
-            if (idx == stackWins.size() + 1) {
+            if (idx == stackWins.size()) {
                 final java.util.List<TalqaHubData.PcWindow> toClose = new java.util.ArrayList<TalqaHubData.PcWindow>(stackWins);
                 stackWins.clear();
                 cachedOpenWindows = new java.util.ArrayList<TalqaHubData.PcWindow>();
@@ -6905,11 +6937,6 @@ public class RemotePcActivity extends Activity {
                         refreshDrawerWindowsAsync();
                     }
                 });
-                return;
-            }
-            if (idx == stackWins.size()) {
-                close(true);
-                setTopMenuOpen(true);
                 return;
             }
             if (idx >= 0 && idx < stackWins.size()) {
@@ -7210,8 +7237,7 @@ public class RemotePcActivity extends Activity {
                 tileBgPaint.setColor(Color.argb(capAlpha, 18, 20, 29));
                 canvas.drawRoundRect(pillRect, curH * 0.5f, curH * 0.5f, tileBgPaint);
 
-                boolean isCloseAll = (idx == stackWins.size() + 1);
-                boolean isMenu = (idx == stackWins.size());
+                boolean isCloseAll = (idx == stackWins.size());
                 float icoBoxSz = dp(28);
                 float icx = pillRect.left + dp(22);
                 float icy = pillRect.centerY();
@@ -7224,16 +7250,6 @@ public class RemotePcActivity extends Activity {
                     lbl = t("Close App Tabs", "\u0625\u063a\u0644\u0627\u0642 \u0643\u0644 \u0627\u0644\u062a\u0628\u0648\u064a\u0628\u0627\u062a");
                     int icoSz = dp(16);
                     Drawable ico = TalqaTheme.icon(RemotePcActivity.this, "close", 16, Color.parseColor("#FCA5A5"));
-                    int half = icoSz / 2;
-                    ico.setAlpha(Math.round(255f * cItemP));
-                    ico.setBounds(Math.round(icx) - half, Math.round(icy) - half, Math.round(icx) + half, Math.round(icy) + half);
-                    ico.draw(canvas);
-                } else if (isMenu) {
-                    pillBgPaint.setColor(Color.argb(Math.round(44f * cItemP), 229, 9, 20));
-                    canvas.drawRoundRect(glossRect, dp(9), dp(9), pillBgPaint);
-                    lbl = t("Menu & Settings", "\u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0648\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a");
-                    int icoSz = dp(16);
-                    Drawable ico = TalqaTheme.icon(RemotePcActivity.this, "sliders", 16, Color.WHITE);
                     int half = icoSz / 2;
                     ico.setAlpha(Math.round(255f * cItemP));
                     ico.setBounds(Math.round(icx) - half, Math.round(icy) - half, Math.round(icx) + half, Math.round(icy) + half);
