@@ -7527,12 +7527,12 @@ server.on('upgrade', async (req, socket) => {
 
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
-      const effMaxKbps = maxKbps;
+      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, 4200) : maxKbps;
       const effCq = cq;
       const effGop = useVfr ? 120 : (isLowBw ? Math.min(Math.max(gop, 36), 60) : gop);
-      const useVfrDda = useVfr;
+      const useVfrDda = useVfr || !!ffInfo.hasDdaDup;
       const ddaSrc = ffInfo.hasDdaDup
-        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=${useVfr ? 0 : 1}`
+        ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=0`
         : `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}`;
       const scaleFilter = (outW < sw) ? `,scale=${outW}:${outH}:flags=lanczos` : '';
 
@@ -7725,7 +7725,7 @@ server.on('upgrade', async (req, socket) => {
             sendPacket(0x03, Buffer.concat(parts));
           } else {
             const qBytes = (socket.writableLength || 0) + (ws.writableLength || 0);
-            const maxQ = useVfr ? 140 * 1024 : ((maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024);
+            const maxQ = (useVfr || ffInfo.hasDdaDup) ? 160 * 1024 : ((maxKbps && maxKbps <= 2200) ? 260 * 1024 : 512 * 1024);
             if (qBytes > maxQ) {
               h264WaitingIdr = true;
               continue;
