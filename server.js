@@ -8269,6 +8269,7 @@ server.on('upgrade', async (req, socket) => {
   let retryTimer = null;
   let ctrlTimer = null;
   let clipSeq = 1;
+  let pendingDisplayPower = null;
 
   const sendTouch = (action, x, y) => {
     if (!ctrlSock || ctrlSock.destroyed || !ctrlSock.writable) return;
@@ -8343,9 +8344,13 @@ server.on('upgrade', async (req, socket) => {
   };
 
   const sendDisplayPower = (on) => {
+    pendingDisplayPower = !!on;
     if (!ctrlSock || ctrlSock.destroyed || !ctrlSock.writable) return;
     // scrcpy 2.0-3.x SET_DISPLAY_POWER (2 bytes: [10, 0=OFF / 1=ON])
-    try { ctrlSock.write(Buffer.from([10, on ? 1 : 0])); } catch (_) {}
+    try {
+      ctrlSock.write(Buffer.from([10, on ? 1 : 0]));
+      pendingDisplayPower = null;
+    } catch (_) {}
   };
 
   const cleanup = () => {
@@ -8438,6 +8443,10 @@ server.on('upgrade', async (req, socket) => {
         c.on('error', () => {});
         c.on('connect', () => {
           sendKeyEvent(224);
+          if (pendingDisplayPower !== null) {
+            const wantOn = pendingDisplayPower;
+            setTimeout(() => { if (!closed) sendDisplayPower(wantOn); }, 120);
+          }
         });
         ctrlSock = c;
       }, 60);

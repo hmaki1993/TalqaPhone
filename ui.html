@@ -6582,7 +6582,7 @@
       <div class="side-divider" style="margin:2px 0 4px;"></div>
       <div class="section-title" style="margin:0 0 2px;padding:0;" data-i18n="secSettings">الإعدادات</div>
       <label class="toggle-row"><span data-i18n="optAutoShot">نسخ سكرين شوت الموبايل تلقائياً</span><input type="checkbox" id="optAutoShot" checked onchange="toggleAutoShot(this.checked)" /></label>
-      <label class="toggle-row"><span data-i18n="optScreenOff">إطفاء شاشة الموبايل</span><input type="checkbox" id="optScreenOff" checked onchange="sendCtrl({type:'power',on:!this.checked})" /></label>
+      <label class="toggle-row"><span data-i18n="optScreenOff">إطفاء شاشة الموبايل</span><input type="checkbox" id="optScreenOff" checked onchange="setPhoneDisplayBlackout(this.checked, false)" /></label>
       <label class="toggle-row"><span data-i18n="optFps">سلاسة عالية 60fps</span><input type="checkbox" id="optFps" checked /></label>
       <label class="toggle-row"><span data-i18n="optTop">تثبيت فوق النوافذ</span><input type="checkbox" id="optTop" /></label>
       <label class="toggle-row"><span data-i18n="optAudio">صوت الموبايل (Scrcpy)</span><input type="checkbox" id="optAudio" /></label>
@@ -6733,6 +6733,10 @@
           <button class="screen-q-btn" data-q="hd" onclick="setScreenQuality('hd')">HD</button>
           <button class="screen-q-btn" data-q="fast" onclick="setScreenQuality('fast')">Fast</button>
         </div>
+        <button class="icon-btn" id="btnPhoneBlackout" style="border-radius:999px;padding:6px 12px;font-size:12px;" onclick="togglePhoneDisplayBlackout()" data-title-ar="إطفاء شاشة الموبايل (عتمة) مع استمرار التحكم" data-title-en="Turn phone display pitch-black while controlling">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          <span id="btnPhoneBlackoutTxt">Screen Off</span>
+        </button>
         <button class="icon-btn" style="border-radius:999px;padding:6px 12px;font-size:12px;" onclick="closePhoneScreenMirror()">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           <span id="screenCloseTxt" data-i18n="closeBtn">إغلاق</span>
@@ -8773,7 +8777,45 @@
       startScreenStream(fc);
     }
 
+    let phoneDisplayBlackout = false;
+    function updatePhoneBlackoutBtn() {
+      const b = document.getElementById('btnPhoneBlackout');
+      const tEl = document.getElementById('btnPhoneBlackoutTxt');
+      if (b) {
+        b.style.background = phoneDisplayBlackout ? 'rgba(229,9,20,0.22)' : '';
+        b.style.borderColor = phoneDisplayBlackout ? 'rgba(229,9,20,0.65)' : '';
+        b.style.color = phoneDisplayBlackout ? '#FCA5A5' : '';
+      }
+      if (tEl) {
+        tEl.textContent = phoneDisplayBlackout
+          ? L('الشاشة مطفية', 'Screen Off')
+          : L('إطفاء الشاشة', 'Blackout');
+      }
+    }
+    function setPhoneDisplayBlackout(off, silent) {
+      if (screenEngine !== 'adb') {
+        if (!silent) showToast(L('إطفاء الشاشة بالكامل متاح في وضع الواي فاي / USB (ADB)', 'Full display blackout requires Wi-Fi / USB ADB mode'));
+        return;
+      }
+      phoneDisplayBlackout = !!off;
+      sendCtrl({ type: 'power', on: !phoneDisplayBlackout });
+      updatePhoneBlackoutBtn();
+      if (!silent) {
+        showToast(phoneDisplayBlackout
+          ? L('تم إطفاء شاشة الموبايل (عتمة) مع استمرار التحكم', 'Phone display turned pitch-black — keep controlling from PC')
+          : L('تم تشغيل إضاءة شاشة الموبايل', 'Phone display turned back on'));
+      }
+    }
+    function togglePhoneDisplayBlackout() {
+      setPhoneDisplayBlackout(!phoneDisplayBlackout, false);
+    }
+
     function closePhoneScreenMirror() {
+      if (phoneDisplayBlackout && screenEngine === 'adb') {
+        sendCtrl({ type: 'power', on: true });
+        phoneDisplayBlackout = false;
+        updatePhoneBlackoutBtn();
+      }
       if (typeof phoneCameraActive !== 'undefined' && phoneCameraActive) closeDocScannerModal();
       if (document.fullscreenElement) { try { document.exitFullscreen().catch(() => {}); } catch (_) {} }
       stopScreenStream();
@@ -8906,9 +8948,8 @@
 
       ws.onopen = () => {
         if (ws !== screenWs) return;
-        if (document.getElementById('optScreenOff')?.checked) {
-          setTimeout(() => { if (ws === screenWs && screenEngine === 'adb') sendCtrl({ type: 'power', on: false }); }, 450);
-        }
+        phoneDisplayBlackout = false;
+        updatePhoneBlackoutBtn();
       };
 
       ws.onmessage = (ev) => {
@@ -8926,6 +8967,13 @@
                 ? L('إنترنت (Cloud)', 'Cloud Internet')
                 : (screenEngine === 'adb' ? L('مباشر فائق السرعة', 'Ultra Direct') : L('واي فاي مباشر', 'Wi-Fi Direct'));
               if (modeTag) modeTag.textContent = chLabel;
+              if (screenEngine === 'adb' && document.getElementById('optScreenOff')?.checked) {
+                phoneDisplayBlackout = true;
+                sendCtrl({ type: 'power', on: false });
+              } else {
+                phoneDisplayBlackout = false;
+              }
+              updatePhoneBlackoutBtn();
               if (!screenControlReady && screenEngine === 'companion') {
                 showToast(L('وضع المشاهدة السريعة (60 FPS) — للتحكم باللمس فعّل USB/Wi-Fi ADB', 'Fast Mirroring (60 FPS) — connect USB/Wi-Fi ADB for touch control'));
               }
