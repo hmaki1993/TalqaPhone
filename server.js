@@ -8,6 +8,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
+try { os.setPriority(process.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch (_) {}
 const { execFile, execFileSync, spawn } = require('child_process');
 const { createConnectionManager } = require('./connection_manager');
 const { createRemoteTunnelManager, upgradeToWsDuplex } = require('./remote_tunnel');
@@ -7617,6 +7618,7 @@ server.on('upgrade', async (req, socket) => {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       });
+      try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch (_) {}
       ffProc = proc;
       activeStreamProcs.add(proc);
 

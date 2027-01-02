@@ -334,6 +334,7 @@ class PcRemoteAgent
 
     static void Main(string[] args)
     {
+        try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch { }
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
         var utf8 = new UTF8Encoding(false);
         try { Console.InputEncoding = utf8; } catch { }
