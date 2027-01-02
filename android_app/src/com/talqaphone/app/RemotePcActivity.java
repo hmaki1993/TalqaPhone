@@ -1306,7 +1306,7 @@ public class RemotePcActivity extends Activity {
                     if (!startH264DecoderLocked(w, h, sps, pps)) return;
                 }
                 if (h264NeedKey && !isKey) return;
-                int inIdx = h264Codec.dequeueInputBuffer(3000L);
+                int inIdx = h264Codec.dequeueInputBuffer(12000L);
                 if (inIdx < 0) {
                     if (!isKey) {
                         h264NeedKey = true;
@@ -2072,7 +2072,7 @@ public class RemotePcActivity extends Activity {
         swBar.setBackground(TalqaTheme.card(this, Color.parseColor("#88E5E7EB"), 99));
         appSwitchPill.addView(swBar, new LinearLayout.LayoutParams(dp(56), dp(4)));
         appSwitchPill.setOnTouchListener(new View.OnTouchListener() {
-            float downRawX = 0f, stepAcc = 0f;
+            float downRawX = 0f;
             int curIdx = -1;
             boolean switchedAny = false;
             java.util.List<TalqaHubData.PcWindow> snapWins = null;
@@ -2082,7 +2082,6 @@ public class RemotePcActivity extends Activity {
                 if (act == MotionEvent.ACTION_DOWN) {
                     if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     downRawX = ev.getRawX();
-                    stepAcc = 0f;
                     switchedAny = false;
                     java.util.List<TalqaHubData.PcWindow> src = cachedOpenWindows;
                     snapWins = (src != null && !src.isEmpty())
@@ -2099,9 +2098,10 @@ public class RemotePcActivity extends Activity {
                     return true;
                 }
                 if (act == MotionEvent.ACTION_MOVE) {
-                    float nx = ev.getRawX();
-                    stepAcc += (nx - downRawX);
-                    downRawX = nx;
+                    float totalDx = ev.getRawX() - downRawX;
+                    float maxNudge = dp(10);
+                    swBar.setTranslationX(Math.max(-maxNudge, Math.min(maxNudge, totalDx * 0.25f)));
+                    if (switchedAny) return true;
                     if (snapWins == null || snapWins.size() < 2) {
                         java.util.List<TalqaHubData.PcWindow> src = cachedOpenWindows;
                         if (src != null && !src.isEmpty()) {
@@ -2112,46 +2112,28 @@ public class RemotePcActivity extends Activity {
                             }
                         }
                     }
-                    float stepPx = dp(38);
-                    while (stepAcc >= stepPx) {
-                        stepAcc -= stepPx;
-                        if (snapWins != null && snapWins.size() >= 2) {
-                            curIdx = (curIdx + 1) % snapWins.size();
-                            final String hwnd = snapWins.get(curIdx).hwnd;
-                            switchedAny = true;
-                            triggerTaptic(HAPTIC_TICK, v);
-                            infoExec.execute(new Runnable() {
-                                @Override public void run() {
-                                    TalqaHubData.pcWindowAction(RemotePcActivity.this, hwnd, "focus");
-                                    notifyUserActivity();
-                                    lastFrameHash = "";
-                                    wakeScreenLoopNow();
-                                }
-                            });
-                        }
-                    }
-                    while (stepAcc <= -stepPx) {
-                        stepAcc += stepPx;
-                        if (snapWins != null && snapWins.size() >= 2) {
-                            curIdx = (curIdx - 1 + snapWins.size()) % snapWins.size();
-                            final String hwnd = snapWins.get(curIdx).hwnd;
-                            switchedAny = true;
-                            triggerTaptic(HAPTIC_TICK, v);
-                            infoExec.execute(new Runnable() {
-                                @Override public void run() {
-                                    TalqaHubData.pcWindowAction(RemotePcActivity.this, hwnd, "focus");
-                                    notifyUserActivity();
-                                    lastFrameHash = "";
-                                    wakeScreenLoopNow();
-                                }
-                            });
-                        }
+                    float thresholdPx = dp(28);
+                    if (Math.abs(totalDx) >= thresholdPx && snapWins != null && snapWins.size() >= 2) {
+                        curIdx = totalDx > 0f
+                                ? (curIdx + 1) % snapWins.size()
+                                : (curIdx - 1 + snapWins.size()) % snapWins.size();
+                        final String hwnd = snapWins.get(curIdx).hwnd;
+                        switchedAny = true;
+                        triggerTaptic(HAPTIC_CONFIRM, v);
+                        infoExec.execute(new Runnable() {
+                            @Override public void run() {
+                                TalqaHubData.pcWindowAction(RemotePcActivity.this, hwnd, "focus");
+                                notifyUserActivity();
+                                lastFrameHash = "";
+                                wakeScreenLoopNow();
+                            }
+                        });
                     }
                     return true;
                 }
                 if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                     v.setAlpha(0.78f);
-                    swBar.animate().scaleX(1.0f).setDuration(120L).start();
+                    swBar.animate().scaleX(1.0f).translationX(0f).setDuration(140L).start();
                     if (switchedAny) {
                         mainHandler.postDelayed(new Runnable() {
                             @Override public void run() {
