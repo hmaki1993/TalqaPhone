@@ -7496,19 +7496,30 @@ server.on('upgrade', async (req, socket) => {
       const drawMouse = cfg.hideMouse ? 0 : 1;
       const useVfr = !!cfg.vfr;
 
-      let sw = 1440, sh = 900;
-      try {
-        const infoResp = await sendPcRemoteCmd('INFO', 1500);
-        if (infoResp && infoResp.startsWith('OK|')) {
-          const ps = infoResp.split('|');
-          const rw = parseInt(ps[1], 10);
-          const rh = parseInt(ps[2], 10);
-          if (rw >= 320 && rh >= 240) {
-            sw = rw & ~1;
-            sh = rh & ~1;
+      let sw = (global.__talqaCachedScreenW >= 320) ? global.__talqaCachedScreenW : 1440;
+      let sh = (global.__talqaCachedScreenH >= 240) ? global.__talqaCachedScreenH : 900;
+      const dimsFresh = global.__talqaCachedScreenTs && (Date.now() - global.__talqaCachedScreenTs < 120000);
+      if (!dimsFresh) {
+        const refreshDims = sendPcRemoteCmd('INFO', 1200).then((infoResp) => {
+          if (infoResp && infoResp.startsWith('OK|')) {
+            const ps = infoResp.split('|');
+            const rw = parseInt(ps[1], 10);
+            const rh = parseInt(ps[2], 10);
+            if (rw >= 320 && rh >= 240) {
+              global.__talqaCachedScreenW = rw & ~1;
+              global.__talqaCachedScreenH = rh & ~1;
+              global.__talqaCachedScreenTs = Date.now();
+            }
+          }
+        }).catch(() => {});
+        if (!global.__talqaCachedScreenTs) {
+          await Promise.race([refreshDims, new Promise((r) => setTimeout(r, 350))]);
+          if (global.__talqaCachedScreenW >= 320 && global.__talqaCachedScreenH >= 240) {
+            sw = global.__talqaCachedScreenW;
+            sh = global.__talqaCachedScreenH;
           }
         }
-      } catch (_) {}
+      }
       if (closed || !streamCfg.active || !useH264 || myReqGen !== ffReqGen) return;
 
       const isSwFast = (!canNvenc && sw > 1920 && maxKbps < 7000);

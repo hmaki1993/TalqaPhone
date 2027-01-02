@@ -107,6 +107,13 @@ public class RemotePcActivity extends Activity {
         }
     });
     private final ExecutorService infoExec = Executors.newSingleThreadExecutor();
+    private final ExecutorService streamCtrlExec = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "TalqaStreamCtrl");
+            t.setDaemon(true);
+            return t;
+        }
+    });
     private volatile long lastKeyframeReqMs = 0L;
     private static final int HAPTIC_OPEN = 1;
     private static final int HAPTIC_TICK = 2;
@@ -525,6 +532,7 @@ public class RemotePcActivity extends Activity {
         try { inputExec.shutdownNow(); } catch (Exception ignored) {}
         try { moveExec.shutdownNow(); } catch (Exception ignored) {}
         try { editExec.shutdownNow(); } catch (Exception ignored) {}
+        try { streamCtrlExec.shutdownNow(); } catch (Exception ignored) {}
         try { infoExec.shutdownNow(); } catch (Exception ignored) {}
         super.onDestroy();
     }
@@ -639,7 +647,7 @@ public class RemotePcActivity extends Activity {
                         boolean tls = "https".equalsIgnoreCase(u.getProtocol());
                         int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
                         String edge = tls ? activeEdgeIp : "";
-                        sock = WsTunnelSocket.connect(u.getHost(), edge, port, tls, "/ws-pc-input", authToken, Build.MODEL, tls ? 5000 : 2000);
+                        sock = WsTunnelSocket.connect(u.getHost(), edge, port, tls, "/ws-pc-input", authToken, Build.MODEL, tls ? 3500 : 900);
                         sock.setTcpNoDelay(true);
                         sock.setSoTimeout(0);
                         synchronized (inputWsLock) {
@@ -766,7 +774,7 @@ public class RemotePcActivity extends Activity {
     }
 
     private void sendStreamConfigToWs() {
-        infoExec.execute(new Runnable() {
+        streamCtrlExec.execute(new Runnable() {
             @Override
             public void run() {
                 if (!alive) return;
@@ -863,7 +871,7 @@ public class RemotePcActivity extends Activity {
                         boolean tls = "https".equalsIgnoreCase(u.getProtocol());
                         int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
                         String edge = tls ? activeEdgeIp : "";
-                        sock = WsTunnelSocket.connect(u.getHost(), edge, port, tls, "/ws-pc-remote", authToken, Build.MODEL, tls ? 5000 : 2000);
+                        sock = WsTunnelSocket.connect(u.getHost(), edge, port, tls, "/ws-pc-remote", authToken, Build.MODEL, tls ? 3500 : 900);
                         sock.setTcpNoDelay(true);
                         sock.setSoTimeout(35000);
                         synchronized (wsLock) {
@@ -986,9 +994,9 @@ public class RemotePcActivity extends Activity {
                             } else if (wasStreaming || uiShowingOnline) {
                                 showReconnectingUi();
                             }
-                            if (wsFailStreak >= 2) {
+                            if (wsFailStreak >= 1) {
+                                SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
                                 if (base.startsWith("http://")) {
-                                    SharedPreferences prefs = getSharedPreferences("talqa_phone", MODE_PRIVATE);
                                     String rem = prefs.getString("remote_url", "").trim();
                                     if (rem.endsWith("/")) rem = rem.substring(0, rem.length() - 1);
                                     if (rem.startsWith("https://")) {
@@ -997,14 +1005,20 @@ public class RemotePcActivity extends Activity {
                                         refreshPcInfoAsync();
                                     }
                                 } else {
-                                    refreshPcInfoAsync();
+                                    String h = prefs.getString("pc_host", "").trim();
+                                    int p = prefs.getInt("pc_port", 8780);
+                                    if (!h.isEmpty() && wsFailStreak == 1) {
+                                        activeBaseUrl = "http://" + h + ":" + p;
+                                    } else {
+                                        refreshPcInfoAsync();
+                                    }
                                 }
                             }
                         }
                         wakeScreenLoopNow();
                     }
                     if (alive && wsLoopGen.get() == myGen) {
-                        int sleepMs = wsFailStreak <= 1 ? 350 : (wsFailStreak == 2 ? 900 : 1800);
+                        int sleepMs = wsFailStreak <= 1 ? 80 : (wsFailStreak == 2 ? 350 : 1200);
                         SystemClock.sleep(sleepMs);
                     }
                 }
@@ -1200,10 +1214,10 @@ public class RemotePcActivity extends Activity {
                                         @Override public void run() { updateIslandPillLabel(); }
                                     });
                                 }
-                                if (!notifiedOnline && decodedFrames >= 2) {
+                                if (!notifiedOnline && decodedFrames >= 1) {
                                     notifiedOnline = true;
                                     pcOnline = true;
-                                    mainHandler.postDelayed(new Runnable() {
+                                    mainHandler.post(new Runnable() {
                                         @Override public void run() {
                                             if (!h264Running || !alive) return;
                                             h264Active = true;
@@ -1214,7 +1228,7 @@ public class RemotePcActivity extends Activity {
                                             }
                                             showOnlineUi();
                                         }
-                                    }, 65L);
+                                    });
                                 }
                             } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                                 MediaFormat outFmt = codec.getOutputFormat();
