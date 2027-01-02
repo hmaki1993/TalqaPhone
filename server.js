@@ -7538,13 +7538,14 @@ server.on('upgrade', async (req, socket) => {
 
       const isEco = (maxKbps <= 1800);
       const isLowBw = (maxKbps <= 4800);
-      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, 4800) : maxKbps;
+      const effMaxKbps = (!canNvenc && ffInfo.hasDdaDup) ? Math.min(maxKbps, isLowBw ? 4200 : 6000) : maxKbps;
       const effCq = cq;
       // CRITICAL: ddagrab dup_frames=0 skips pointer-only updates (dropping mouse cursor to ~1.6 FPS!).
       // Only allow VFR dup_frames=0 when drawMouse === 0 (e.g. TalqaViewer with local cursor).
       // Whenever drawMouse === 1 (mobile Live Screen), force dup_frames=1 + CFR (-r fps) for locked 60fps cursor!
       const useVfrDda = useVfr && drawMouse === 0 && !!ffInfo.hasDdaDup;
-      const effGop = useVfrDda ? 120 : (isLowBw ? Math.min(Math.max(gop, 30), 45) : Math.min(gop, 30));
+      // Long GOP over reliable TCP (5s on LAN, 2s on Cloud) eliminates rhythmic 0.5s IDR keyframe hitches!
+      const effGop = useVfrDda ? 120 : (isLowBw ? Math.max(gop, 90) : 300);
       const ddaSrc = ffInfo.hasDdaDup
         ? `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}:dup_frames=${useVfrDda ? 0 : 1}`
         : `ddagrab=framerate=${fps}:draw_mouse=${drawMouse}`;
@@ -7581,7 +7582,7 @@ server.on('upgrade', async (req, socket) => {
           ...(useVfrDda ? ['-fps_mode', 'vfr'] : ['-r', String(fps)]),
           '-vf', `hwdownload,format=bgra${scaleFilter},format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
@@ -7596,7 +7597,7 @@ server.on('upgrade', async (req, socket) => {
           '-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', String(drawMouse), '-i', 'desktop',
           '-vf', `${outW < sw ? `scale=${outW}:${outH}:flags=lanczos,` : ''}format=yuv420p`,
           '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', x264Preset, '-tune', 'zerolatency', '-threads', '4',
-          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:aq-mode=1:deblock=-1,-1',
+          '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=0:ref=1:bframes=0:scenecut=0:aq-mode=1:deblock=-1,-1',
           '-crf', String(effCq), '-maxrate', `${effMaxKbps}k`, '-bufsize', `${bufKbps}k`,
           '-g', String(effGop), '-bf', '0',
           '-flags', '+low_delay', '-flvflags', 'no_duration_filesize', '-flush_packets', '1',
