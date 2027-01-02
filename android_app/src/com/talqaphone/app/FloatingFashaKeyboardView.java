@@ -1827,7 +1827,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
             // Embedded on-finger Scroll Wheel Bar (appears under finger on vertical swipe anywhere on keyboard, melts away on release)
             float targetScrollA = isKbScrolling ? 1f : 0f;
             if (Math.abs(targetScrollA - kbScrollAlpha) > 0.01f) {
-                kbScrollAlpha += (targetScrollA - kbScrollAlpha) * (isKbScrolling ? 0.34f : 0.22f);
+                kbScrollAlpha += (targetScrollA - kbScrollAlpha) * (isKbScrolling ? 0.58f : 0.28f);
                 if (kbScrollAlpha < 0.02f && !isKbScrolling) kbScrollAlpha = 0f;
                 postInvalidateOnAnimation();
             }
@@ -2114,7 +2114,7 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 if (!isKbScrolling && !delHoldActive && !isSpaceSwiped) {
                     float moveDx = x - touchDownX;
                     float moveDy = y - touchDownY;
-                    if (Math.abs(moveDy) >= 14f * d && Math.abs(moveDy) > Math.abs(moveDx) * 1.15f) {
+                    if (Math.abs(moveDy) >= 9f * d && Math.abs(moveDy) > Math.abs(moveDx) * 1.05f) {
                         isKbScrolling = true;
                         pressedCell = null;
                         isSpaceDown = false;
@@ -2123,8 +2123,15 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                         kbScrollX = x;
                         kbScrollY = y;
                         kbScrollLastY = y;
-                        kbScrollAccY = 0f;
+                        kbScrollAccY = moveDy;
+                        kbScrollWheelOffset += moveDy;
                         kbScrollLastSendMs = SystemClock.uptimeMillis();
+                        int initDv = Math.round((kbScrollAccY / d) * 7.8f);
+                        if (Math.abs(initDv) >= 2 && listener != null) {
+                            initDv = Math.max(-220, Math.min(220, initDv));
+                            kbScrollAccY -= (initDv / 7.8f) * d;
+                            listener.onScroll(initDv);
+                        }
                         taptic(this);
                         invalidate();
                         return true;
@@ -2137,11 +2144,11 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                     kbScrollAccY += stepDy;
                     kbScrollWheelOffset += stepDy;
                     long nowMs = SystemClock.uptimeMillis();
-                    if (nowMs - kbScrollLastSendMs >= 12L) {
-                        int dv = Math.round((kbScrollAccY / d) * 5.2f);
-                        if (Math.abs(dv) >= 4) {
-                            dv = Math.max(-180, Math.min(180, dv));
-                            kbScrollAccY -= (dv / 5.2f) * d;
+                    if (nowMs - kbScrollLastSendMs >= 6L) {
+                        int dv = Math.round((kbScrollAccY / d) * 7.8f);
+                        if (Math.abs(dv) >= 2) {
+                            dv = Math.max(-220, Math.min(220, dv));
+                            kbScrollAccY -= (dv / 7.8f) * d;
                             kbScrollLastSendMs = nowMs;
                             if (listener != null) listener.onScroll(dv);
                         }
@@ -2163,9 +2170,9 @@ public class FloatingFashaKeyboardView extends FrameLayout {
                 delHoldActive = false;
 
                 if (isKbScrolling) {
-                    int remDv = Math.round((kbScrollAccY / d) * 5.2f);
-                    if (Math.abs(remDv) >= 4 && listener != null) {
-                        listener.onScroll(Math.max(-180, Math.min(180, remDv)));
+                    int remDv = Math.round((kbScrollAccY / d) * 7.8f);
+                    if (Math.abs(remDv) >= 2 && listener != null) {
+                        listener.onScroll(Math.max(-220, Math.min(220, remDv)));
                     }
                     kbScrollAccY = 0f;
                     isKbScrolling = false;
