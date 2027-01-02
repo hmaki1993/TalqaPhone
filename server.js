@@ -2411,7 +2411,11 @@ const LAN_PHONE_ROUTES = new Set([
 
 function findFfmpegForPcStream() {
   if (global.__cachedPcFfmpegInfo !== undefined) return global.__cachedPcFfmpegInfo;
-  const candidates = [path.join(__dirname, 'ffmpeg.exe'), 'ffmpeg'];
+  const candidates = [
+    path.join(__dirname, 'ffmpeg.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'),
+    'ffmpeg'
+  ];
   try {
     const capApps = path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'Apps');
     if (fs.existsSync(capApps)) {
@@ -2432,15 +2436,15 @@ function findFfmpegForPcStream() {
     if (exe !== 'ffmpeg' && !fs.existsSync(exe)) continue;
     const cwd = exe === 'ffmpeg' ? __dirname : path.dirname(exe);
     try {
-      const encOut = execFileSync(exe, ['-hide_banner', '-encoders'], { cwd, timeout: 2500, encoding: 'utf8', windowsHide: true });
-      const fltOut = execFileSync(exe, ['-hide_banner', '-filters'], { cwd, timeout: 2500, encoding: 'utf8', windowsHide: true });
+      const encOut = execFileSync(exe, ['-hide_banner', '-encoders'], { cwd, timeout: 6000, encoding: 'utf8', windowsHide: true });
+      const fltOut = execFileSync(exe, ['-hide_banner', '-filters'], { cwd, timeout: 6000, encoding: 'utf8', windowsHide: true });
       const probeEnc = (enc) => {
         try {
           execFileSync(exe, [
             '-hide_banner', '-loglevel', 'error',
             '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.04',
             '-frames:v', '1', '-c:v', enc, '-f', 'null', '-'
-          ], { cwd, timeout: 2500, encoding: 'utf8', windowsHide: true });
+          ], { cwd, timeout: 6000, encoding: 'utf8', windowsHide: true });
           return true;
         } catch (_) { return false; }
       };
@@ -2451,7 +2455,7 @@ function findFfmpegForPcStream() {
       let hasDdaDup = false;
       if (hasDda) {
         try {
-          const ddaHelp = execFileSync(exe, ['-hide_banner', '-h', 'filter=ddagrab'], { cwd, timeout: 2000, encoding: 'utf8', windowsHide: true });
+          const ddaHelp = execFileSync(exe, ['-hide_banner', '-h', 'filter=ddagrab'], { cwd, timeout: 4000, encoding: 'utf8', windowsHide: true });
           hasDdaDup = ddaHelp.includes('dup_frames');
         } catch (_) {}
       }
